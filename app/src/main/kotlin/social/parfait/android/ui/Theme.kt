@@ -1,0 +1,279 @@
+package social.parfait.android.ui
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import social.parfait.kit.Accent
+
+/**
+ * parfait's palette, as the web and the iOS app have it: paper, ink, three greys, a line, and one gold, as a mark
+ * (a like, a dot) and as ink (links, small words) that holds its contrast on paper.
+ */
+@Immutable
+data class Palette(
+    val paper: Color,
+    /** A step off the paper: a card, a field, a cover over what's hidden. */
+    val raised: Color,
+    val ink: Color,
+    /** Words that matter less than the post's own: a description, a count. */
+    val muted: Color,
+    /** Words to glance at: a handle, a time. */
+    val faint: Color,
+    val line: Color,
+    /** The edge of a picture, where it would otherwise melt into the paper. */
+    val edge: Color,
+    /** What floats over the page, off it by a soft shadow: the bar's pills, a page's sections. */
+    val lifted: Color,
+    val gold: Color,
+    val goldInk: Color,
+    /** Your own chat messages' ground: the gold, a breath of it on the paper. */
+    val bubble: Color,
+    val live: Color,
+    val code: Code,
+) {
+    /** Whether it's the dark palette, the accent's hue whatever it is. */
+    val dark: Boolean get() = paper.luminance() < 0.5f
+
+    /**
+     * The palette with the accent's three colours in a hue (see [Accent]), and its paper, ink and greys leaning toward
+     * `greys`, as the web's lean toward its gold: parfait's own, as tuned, at gold. The greys a hue of their own, as they
+     * turn only once a slide's let go, every screen being drawn in them.
+     */
+    fun accented(hue: Double, greys: Double = hue): Palette {
+        fun pick(both: Accent.Both) = Color(0xFF000000.toInt() or if (dark) both.dark else both.light)
+        fun turn(color: Color) = if (greys == Accent.GOLD) color else Color(
+            0xFF000000.toInt() or Accent.turned(color.toArgb() and 0xFFFFFF, greys),
+        ).copy(alpha = color.alpha)
+        val accent = if (hue == Accent.GOLD) this else Accent.shades(hue).let {
+            copy(gold = pick(it.gold), goldInk = pick(it.goldInk), bubble = pick(it.bubble))
+        }
+        if (greys == Accent.GOLD) return accent
+        return accent.copy(
+            paper = turn(paper), raised = turn(raised), ink = turn(ink), muted = turn(muted), faint = turn(faint), line = turn(line),
+            lifted = turn(lifted), code = code.copy(ground = turn(code.ground), comment = turn(code.comment)),
+        )
+    }
+
+    @Immutable
+    data class Code(
+        val ground: Color, val keyword: Color, val string: Color, val number: Color,
+        val function: Color, val type: Color, val property: Color, val comment: Color,
+    )
+
+    companion object {
+        val Light = Palette(
+            paper = Color(0xFFFDFCFA), raised = Color(0xFFF5F4F1), ink = Color(0xFF151411),
+            muted = Color(0xFF5D5A56), faint = Color(0xFF77746F), line = Color(0xFFE4E3DF), edge = Color(0x12000000),
+            lifted = Color.White, gold = Color(0xFFE79D00), goldInk = Color(0xFF8D6B33), bubble = Color(0xFFFBF3E3), live = Color(0xFFCC272E),
+            code = Code(
+                ground = Color(0xFFF1EFEC), keyword = Color(0xFFA6344F), string = Color(0xFF2F751D), number = Color(0xFFAA4D00),
+                function = Color(0xFF4158BD), type = Color(0xFF00767E), property = Color(0xFF076798), comment = Color(0xFF6E6B67),
+            ),
+        )
+        val Dark = Palette(
+            paper = Color(0xFF131311), raised = Color(0xFF1F1E1C), ink = Color(0xFFE6E4E0),
+            muted = Color(0xFFA5A39D), faint = Color(0xFF8A8883), line = Color(0xFF2E2C2A), edge = Color(0x1AFFFFFF),
+            lifted = Color(0xFF242321), gold = Color(0xFFDFB956), goldInk = Color(0xFFE5C370), bubble = Color(0xFF302B22), live = Color(0xFFDE3B3D),
+            code = Code(
+                ground = Color(0xFF0B0A09), keyword = Color(0xFFEF8D9D), string = Color(0xFF9FC988), number = Color(0xFFEFAF6F),
+                function = Color(0xFF9BB1F5), type = Color(0xFF79CBCA), property = Color(0xFFA2C7DD), comment = Color(0xFF918F8A),
+            ),
+        )
+    }
+}
+
+private val LocalPalette = staticCompositionLocalOf { Palette.Light }
+
+/** parfait's own colours, past Material's roles: `Parfait.colors.faint`. */
+object Parfait {
+    val colors: Palette
+        @Composable @ReadOnlyComposable get() = LocalPalette.current
+}
+
+/** Material's roles, filled from parfait's palette: its components, parfait's paper, ink and gold. */
+private fun scheme(p: Palette, dark: Boolean): ColorScheme = if (dark) darkColorScheme(
+    primary = p.goldInk, onPrimary = Color(0xFF2A1F05),
+    primaryContainer = Color(0xFF4A3A12), onPrimaryContainer = Color(0xFFF6E7C3),
+    secondary = p.muted, onSecondary = p.paper,
+    secondaryContainer = Color(0xFF2E2C2A), onSecondaryContainer = p.ink,
+    tertiary = p.code.type, onTertiary = p.paper,
+    background = p.paper, onBackground = p.ink, surface = p.paper, onSurface = p.ink,
+    surfaceVariant = p.raised, onSurfaceVariant = p.muted, surfaceTint = p.paper,
+    surfaceDim = Color(0xFF0E0E0C), surfaceBright = Color(0xFF2A2927),
+    surfaceContainerLowest = Color(0xFF0E0E0C), surfaceContainerLow = Color(0xFF1A1917), surfaceContainer = p.raised,
+    surfaceContainerHigh = Color(0xFF262523), surfaceContainerHighest = Color(0xFF2E2C2A),
+    inverseSurface = Color(0xFFE6E4E0), inverseOnSurface = Color(0xFF151411), inversePrimary = Color(0xFF8D6B33),
+    outline = p.faint, outlineVariant = p.line, error = p.live, onError = Color.White,
+    scrim = Color.Black,
+) else lightColorScheme(
+    primary = p.goldInk, onPrimary = Color.White,
+    primaryContainer = Color(0xFFF6E7C3), onPrimaryContainer = Color(0xFF2E2205),
+    secondary = p.muted, onSecondary = p.paper,
+    secondaryContainer = Color(0xFFECEAE6), onSecondaryContainer = p.ink,
+    tertiary = p.code.type, onTertiary = Color.White,
+    background = p.paper, onBackground = p.ink, surface = p.paper, onSurface = p.ink,
+    surfaceVariant = p.raised, onSurfaceVariant = p.muted, surfaceTint = p.paper,
+    surfaceDim = Color(0xFFE9E8E4), surfaceBright = p.paper,
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF9F8F5), surfaceContainer = p.raised,
+    surfaceContainerHigh = Color(0xFFEFEEEA), surfaceContainerHighest = Color(0xFFE9E8E4),
+    inverseSurface = Color(0xFF2A2927), inverseOnSurface = Color(0xFFF5F4F1), inversePrimary = Color(0xFFE5C370),
+    outline = p.faint, outlineVariant = p.line, error = p.live, onError = Color.White,
+    scrim = Color.Black,
+)
+
+/**
+ * The system's own typeface, set as parfait sets its text: a post at 16sp, close enough to read as a paragraph; the
+ * words around it (a handle, a time, a count) at 14sp; no letter-spacing, which Material adds and parfait doesn't.
+ */
+private val type = Typography().run {
+    fun TextStyle.plain(size: Int, line: Int, weight: FontWeight? = fontWeight) =
+        copy(fontSize = size.sp, lineHeight = line.sp, letterSpacing = 0.sp, fontWeight = weight)
+    copy(
+        headlineSmall = headlineSmall.plain(26, 32, FontWeight.SemiBold).copy(letterSpacing = (-0.4).sp),
+        titleLarge = titleLarge.plain(20, 26, FontWeight.SemiBold),
+        titleMedium = titleMedium.plain(16, 22, FontWeight.Medium),
+        titleSmall = titleSmall.plain(14, 20, FontWeight.Medium),
+        bodyLarge = bodyLarge.plain(16, 22),
+        bodyMedium = bodyMedium.plain(14, 20),
+        bodySmall = bodySmall.plain(12, 16),
+        labelLarge = labelLarge.plain(14, 20, FontWeight.Medium),
+        labelMedium = labelMedium.plain(12, 16, FontWeight.Medium),
+        labelSmall = labelSmall.plain(11, 16, FontWeight.Medium),
+    )
+}
+
+/** A post's words opened on its own, a size up: as the iOS app's title3. */
+val Typography.openPost: TextStyle get() = bodyLarge.copy(fontSize = 19.sp, lineHeight = 26.sp)
+
+/**
+ * Material 3, in parfait's colours: paper, ink and gold, in the phone's light or dark. Its expressive motion, as Android's
+ * own apps move now: menus, sheets, switches, chips and buttons settle on springs, a little lively, as the iOS app's do.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ParfaitTheme(dark: Boolean = isSystemInDarkTheme(), accent: Double = Accent.GOLD, greys: Double = accent, content: @Composable () -> Unit) {
+    val palette = remember(dark, accent, greys) { (if (dark) Palette.Dark else Palette.Light).accented(accent, greys) }
+    CompositionLocalProvider(LocalPalette provides palette) {
+        MaterialExpressiveTheme(colorScheme = scheme(palette, dark), motionScheme = MotionScheme.expressive(), typography = type, content = content)
+    }
+}
+
+/** Lifted off the page: a soft shadow, the lifted colour, a hairline edge. */
+@Composable
+fun Modifier.lifted(shape: Shape, press: Boolean = false): Modifier {
+    val colors = Parfait.colors
+    return (if (press) pressSpring() else this)
+        .shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.16f))
+        .clip(shape).background(colors.lifted).border(1.dp, colors.line.copy(alpha = 0.7f), shape)
+}
+
+/**
+ * Pressed, it gives a little, shadow and all, and springs back as it's let go, as Android's expressive buttons and the
+ * iOS app's do. The finger's watched, not taken, so what's pressed still does its own thing; only a layer's scale
+ * changes, so nothing's laid out or drawn again for it.
+ */
+fun Modifier.pressSpring(pressed: Float = 0.92f): Modifier = this then PressSpringElement(pressed)
+
+private data class PressSpringElement(val pressed: Float) : ModifierNodeElement<PressSpringNode>() {
+    override fun create() = PressSpringNode(pressed)
+
+    override fun update(node: PressSpringNode) {
+        node.pressed = pressed
+    }
+}
+
+private class PressSpringNode(var pressed: Float) : Modifier.Node(), LayoutModifierNode, PointerInputModifierNode {
+    private val scale = Animatable(1f)
+    private var down = false
+
+    private fun press(now: Boolean) {
+        if (now == down) return
+        down = now
+        coroutineScope.launch {
+            scale.animateTo(
+                if (now) pressed else 1f,
+                if (now) spring(stiffness = Spring.StiffnessHigh) else spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow),
+            )
+        }
+    }
+
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        if (pass != PointerEventPass.Initial) return
+        when {
+            pointerEvent.changes.any { it.changedToDownIgnoreConsumed() } -> press(true)
+            pointerEvent.changes.all { !it.pressed } -> press(false)
+        }
+    }
+
+    override fun onCancelPointerInput() = press(false)
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+        }
+    }
+}
+
+/** Wider than its place by `horizontal` on each side: a row of buttons whose icons line up with the text above. */
+fun Modifier.bleed(horizontal: Dp): Modifier = layout { measurable, constraints ->
+    val extra = horizontal.roundToPx()
+    val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + 2 * extra, minWidth = constraints.minWidth))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra, 0) }
+}
+
+/**
+ * Something on its way, as Android's own apps show it now: a shape turning, morphing from one to the next, in gold. Kept
+ * for waiting on a page or a list; a ring stays where something's being done in a button.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun Waiting(modifier: Modifier = Modifier, size: Dp = 44.dp) {
+    LoadingIndicator(modifier.size(size), color = Parfait.colors.gold)
+}

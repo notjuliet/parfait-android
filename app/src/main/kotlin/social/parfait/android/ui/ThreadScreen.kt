@@ -1,0 +1,655 @@
+package social.parfait.android.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.launch
+import social.parfait.android.AccountContext
+import social.parfait.android.ThreadPages
+import social.parfait.kit.FeedTuning
+import social.parfait.kit.PostView
+import social.parfait.kit.ReplySort
+import social.parfait.kit.ThreadPage
+import social.parfait.kit.ThreadShape
+import social.parfait.kit.Unavailable
+import social.parfait.kit.likers
+import social.parfait.kit.otherReplies
+import social.parfait.kit.quotes
+import social.parfait.kit.reposters
+import social.parfait.kit.thread
+
+/**
+ * Where a thread's posts are left out: its line, dotted, running on past them, and what's there, lined up with the
+ * posts' words; tapped, them shown. `last`, it ends the thread with a hairline.
+ */
+@Composable
+fun ThreadGap(
+    text: String, last: Boolean = false,
+    /** Beside it: a thread its author wrote, to read as one. */
+    trailing: (@Composable () -> Unit)? = null,
+    open: (() -> Unit)? = null,
+) {
+    val colors = Parfait.colors
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .then(if (open != null) Modifier.clickable(onClick = open) else Modifier)
+            .drawBehind {
+                val x = (16 + PostSize.AVATAR / 2).dp.toPx()
+                val dots = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 4.dp.toPx()))
+                drawLine(colors.line, Offset(x, 0f), Offset(x, if (last) size.height / 2 else size.height), 2.dp.toPx(), StrokeCap.Round, dots)
+                if (last) drawLine(colors.line, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
+            }
+            .padding(start = PostSize.TEXT.dp, top = 8.dp, bottom = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = if (open != null) colors.goldInk else colors.faint)
+            trailing?.invoke()
+        }
+    }
+}
+
+/** A post with the conversation around it: what it answers above, then each reply with the conversation it started. */
+class ThreadState(
+    val uri: String,
+    /** The post as it was tapped, shown at once at the top while its thread comes, held there as what it answers comes in above it. */
+    val preview: PostView? = null,
+) {
+    /** Whether the post's been put at the page's top yet, the first time its thread came. */
+    var placed = false
+
+    /** What's under the post a thread is open on, as the iOS app has it: its replies, and whatever else there's any of. */
+    enum class Section(val title: String) {
+        REPLIES("Replies"), QUOTES("Quotes"), REPOSTS("Reposts"), LIKES("Likes");
+
+        val icon: ImageVector
+            get() = when (this) {
+                REPLIES -> Icons.SectionReplies
+                QUOTES -> Icons.SectionQuotes
+                REPOSTS -> Icons.SectionReposts
+                LIKES -> Icons.SectionLikes
+            }
+    }
+
+    var shape by mutableStateOf<ThreadShape?>(null)
+    var error by mutableStateOf<String?>(null)
+    var order: List<String> = emptyList()
+
+    /**
+     * How it's asked for, as the phone keeps it, told by the page before it's read: its replies as a tree or not, and its
+     * quotes the most liked first or the newest.
+     */
+    var tree = false
+    var topQuotes = false
+
+    /** How it was last read: in which order, and whether as a tree. */
+    private var readAs: Pair<ReplySort, Boolean>? = null
+
+    fun readsAs(sort: ReplySort, tree: Boolean): Boolean = readAs == (sort to tree)
+
+    private fun show(page: ThreadPage, sort: ReplySort, asTree: Boolean) {
+        // In another order, as it comes; else each reply where it was, so none moves under you.
+        val read = ThreadShape.of(page.thread).let { if (readAs == null || readAs?.first == sort) it.keeping(order) else it }
+        readAs = sort to asTree
+        order = read.replyOrder
+        ownThreadLength = page.ownThreadLength
+        hasOthers = page.hasOtherReplies
+        others = null
+        shape = read
+    }
+
+    /** How long its author's own thread is, as far as the stretch loaded shows: worth reading as one from three. */
+    var ownThreadLength by mutableIntStateOf(0)
+        private set
+
+    /**
+     * Whether Bluesky keeps some replies apart (ones the author hid, ones from accounts you've muted, ones it ranks too
+     * low to show at first), and those, once asked for: fetched only then.
+     */
+    var hasOthers by mutableStateOf(false)
+        private set
+    var others by mutableStateOf<List<PostView>?>(null)
+        private set
+    var loadingOthers by mutableStateOf(false)
+        private set
+
+    /** The replies Bluesky keeps apart, without any already shown. */
+    suspend fun loadOthers(account: AccountContext) {
+        if (loadingOthers || others != null) return
+        loadingOthers = true
+        try {
+            val shown = shape?.let(::shownUris).orEmpty()
+            others = account.client.otherReplies(postUri).filter { it.uri !in shown }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            others = emptyList()
+        } finally {
+            loadingOthers = false
+        }
+    }
+    var section by mutableStateOf(Section.REPLIES)
+
+    /**
+     * The post's own address, once it's loaded: one opened from a link may name its author by handle, which the thread
+     * is read by, but not who liked or quoted it.
+     */
+    private val postUri: String get() = shape?.focus?.post?.uri ?: uri
+
+    /** Those quoting it, and who reposted or liked it, each read once its section is looked at. */
+    val quotes = FeedState(FeedTuning.NONE, asked = true) { account, cursor -> account.client.quotes(postUri, top = topQuotes, cursor = cursor) }
+    val reposters = PeopleState("No reposts yet.") { account, cursor -> account.client.reposters(postUri, cursor) }
+    val likers = PeopleState("No likes yet.") { account, cursor -> account.client.likers(postUri, cursor) }
+
+    /** The sections the post has: its replies, and whatever else there's any of. */
+    fun sections(post: PostView, interactions: Interactions): List<Section> {
+        val done = interactions.of(post)
+        return Section.entries.filter { section ->
+            when (section) {
+                Section.REPLIES -> true
+                Section.QUOTES -> post.quoteCount > 0
+                Section.REPOSTS -> done.repostCount > 0
+                Section.LIKES -> done.likeCount > 0
+            }
+        }
+    }
+
+    suspend fun load(account: AccountContext) {
+        val sort = account.replySort
+        val asTree = tree
+        val key = ThreadPages.Key(uri, sort, asTree)
+        // Read lately: shown as it was at once, and loaded again behind it, for its counts and new replies, those after
+        // the ones it had, nothing moving under you.
+        if (shape == null) account.threadPages.kept(key)?.let { show(it, sort, asTree) }
+        try {
+            show(account.threadPages.load(key, account.client), sort, asTree)
+            error = null
+        } catch (cancelled: CancellationException) {
+            // The page left the screen meanwhile: not a failure, and loaded when it's back.
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.message ?: "Couldn't load this thread."
+        }
+    }
+}
+
+@Composable
+fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interactions, bottom: Int, page: String? = null) {
+    val account = actions.account
+    val model = actions.model
+    state.tree = model.threadTree
+    state.topQuotes = model.topQuotes
+    LaunchedEffect(state, account.did) { if (state.shape == null) state.load(account) }
+    // Read again as asked for since: in another order, or as a tree or not.
+    LaunchedEffect(account.replySort, model.threadTree) {
+        if (state.shape != null && !state.readsAs(account.replySort, model.threadTree)) state.load(account)
+    }
+    // Named by who wrote it and how it starts once that's known: opened from a link, it's nameless until then.
+    val opened = state.shape?.focus?.post
+    LaunchedEffect(opened?.uri, page) {
+        if (opened != null && page != null) actions.model.changeTabs { describe(page, opened.pageTitle, opened.author.avatar) }
+    }
+    val shape = state.shape
+    val list = remember(state) { androidx.compose.foundation.lazy.LazyListState() }
+    if (shape == null) {
+        val scope = rememberCoroutineScope()
+        val error = state.error
+        // The post as it was tapped, at the top, and its replies' shapes under it while its thread comes: what it answers
+        // comes in above it, the list keeping it where it is, as the iOS app holds it. Opened from a link, the shapes alone.
+        val preview = state.preview
+        if (error == null && preview != null) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = pagePadding(bottom)) {
+                item("focus") { OpenPost(preview, actions, interactions, above = false) }
+                item("waiting") { PostsLoading(count = 3) }
+            }
+            return
+        }
+        if (error == null) return PostsLoading(Modifier.padding(top = LocalPageTop.current), count = 3)
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(error, style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.muted, textAlign = TextAlign.Center)
+                TextButton({ scope.launch { state.load(account) } }) { Text("Try again") }
+            }
+        }
+        return
+    }
+    val colors = Parfait.colors
+    val shows = remember(shape) { shape.above.mapNotNull { it.post?.uri }.toSet() + listOfNotNull(shape.focus?.post?.uri) + shownUris(shape) }
+    // As a tree, as far in as there's room for: on a phone, four steps.
+    val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
+    val most = if (wide) ThreadShape.TREE_DEPTH else 4
+    // Replies sent from here to the post it's open on that it doesn't have yet: first among its replies, as the iOS
+    // app has them.
+    val sent = shape.focus?.post?.let { focus -> interactions.sentUnder(focus.uri).filter { it.uri !in shows } }.orEmpty()
+    val focusPost = shape.focus?.post
+    val sections = focusPost?.let { state.sections(it, interactions) } ?: listOf(ThreadState.Section.REPLIES)
+    val section = state.section.takeIf { it in sections } ?: ThreadState.Section.REPLIES
+    // How much room the list's foot needs for the post to stand at the top, once that's been worked out: from where the
+    // post starts to the end of what's under it, against the page's height.
+    var room by remember(state) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(list, state) {
+        snapshotFlow { list.layoutInfo }.collect { info ->
+            if (!state.placed) return@collect
+            val focus = info.visibleItemsInfo.firstOrNull { it.key == "focus" } ?: return@collect
+            val end = info.visibleItemsInfo.firstOrNull { it.key == "room" } ?: return@collect
+            val page = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
+            room = (page - (end.offset - focus.offset)).coerceAtLeast(0)
+        }
+    }
+    // Its thread come, the first time: the post at the page's top, what it answers above it, a scroll up. Where it was
+    // shown as it was tapped, it stays just where it was. Before the list's laid out again, so it's never seen to move.
+    SideEffect {
+        if (state.placed) return@SideEffect
+        state.placed = true
+        val held = if (state.preview != null && list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset else 0
+        list.requestScrollToItem((if (shape.startsHigher) 1 else 0) + shape.above.size, held)
+    }
+    // Each section read once it's looked at, and more of it as its end nears.
+    LaunchedEffect(section, account.did) {
+        when (section) {
+            ThreadState.Section.QUOTES -> if (state.quotes.slices.isEmpty() && !state.quotes.loading) state.quotes.refresh(account)
+            ThreadState.Section.REPOSTS -> if (!state.reposters.started) state.reposters.refresh(account)
+            ThreadState.Section.LIKES -> if (!state.likers.started) state.likers.refresh(account)
+            ThreadState.Section.REPLIES -> Unit
+        }
+    }
+    LaunchedEffect(list, section) {
+        snapshotFlow { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 6 }.collect { near ->
+            if (!near) return@collect
+            when (section) {
+                ThreadState.Section.QUOTES -> if (state.quotes.slices.isNotEmpty()) state.quotes.more(account)
+                ThreadState.Section.REPOSTS -> state.reposters.more(account)
+                ThreadState.Section.LIKES -> state.likers.more(account)
+                ThreadState.Section.REPLIES -> Unit
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalShownHere provides shows) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = pagePadding(bottom)) {
+                if (shape.startsHigher) item("higher") { ThreadGap("Earlier in the thread") }
+                items(shape.above, key = { "above" + it.uri }) { item ->
+                    val post = item.post
+                    if (post == null) {
+                        val why = (item.content as? social.parfait.kit.ThreadItem.Content.Unavailable)?.why ?: "unavailable"
+                        ThreadGap("Post $why")
+                    } else {
+                        PostRow(post, actions, interactions, above = item != shape.above.first() || shape.startsHigher, below = true)
+                    }
+                }
+                shape.focus?.post?.let { post ->
+                    item("focus") {
+                        // A reply's rules for replying are its thread's first post's, where that's shown.
+                        val first = shape.above.firstOrNull()?.post?.takeIf { !shape.startsHigher }
+                        OpenPost(
+                            post, actions, interactions, above = shape.above.isNotEmpty(), gates = first,
+                            // Its author's own thread, long enough, and this one of it: not someone else's reply under a
+                            // thread that is.
+                            readable = state.ownThreadLength >= 3 && shape.focus?.opThread == true,
+                        )
+                        post.threadgate?.why(post.author.handle)?.takeIf { post.viewer?.replyDisabled == true }?.let {
+                            Text(
+                                it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                style = MaterialTheme.typography.bodyMedium, color = colors.faint,
+                            )
+                        }
+                    }
+                }
+                if (shape.focus?.post == null) {
+                    item("gone") {
+                        val why = (shape.focus?.content as? social.parfait.kit.ThreadItem.Content.Unavailable)?.why
+                        Text(
+                            when (why) {
+                                "blocked" -> "Post blocked"
+                                "only shown to people signed in" -> "Post only shown to people signed in"
+                                // Bluesky says the same of one deleted as of one never there.
+                                else -> "Post not found"
+                            },
+                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = colors.muted, textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                when (section) {
+                    ThreadState.Section.REPLIES -> {
+                        // Each leaning with a swipe between sections, the post over them still, as the iOS app has it.
+                        items(sent, key = { "sent" + it.uri }) { reply -> Leaning { PostRow(reply, actions, interactions) } }
+                        // As a tree: every reply under the one it answers, each root apart from the next.
+                        if (model.threadTree) items(shape.tree.filter { interactions.gone(it.post) == null }, key = { "tree" + it.id }) { node ->
+                            Leaning {
+                                ReplyTree(node, depth = 1, steps = 1, most = most, actions = actions, interactions = interactions)
+                                HorizontalDivider(color = colors.line)
+                            }
+                        } else for (branch in shape.branches) {
+                            branch.posts.forEachIndexed { index, post ->
+                                item(post.uri) {
+                                    Leaning {
+                                        PostRow(post, actions, interactions, above = index > 0, below = index < branch.posts.lastIndex || branch.more > 0)
+                                        if (index == branch.posts.lastIndex && branch.more > 0) {
+                                            ThreadGap("${branch.more} more ${if (branch.more == 1) "reply" else "replies"}", last = true) { actions.openThread(post) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // The replies Bluesky keeps apart: behind a quiet row, fetched only when asked for.
+                        if (state.hasOthers) {
+                            val others = state.others
+                            if (others == null) {
+                                item("others") { Leaning {
+                                    val scope = rememberCoroutineScope()
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable(enabled = !state.loadingOthers) { scope.launch { state.loadOthers(account) } }
+                                            .padding(16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text("Show more replies", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                                        if (state.loadingOthers) CircularProgressIndicator(Modifier.size(14.dp), color = colors.faint, strokeWidth = 1.5.dp)
+                                    }
+                                } }
+                            } else {
+                                items(others, key = { "other" + it.uri }) { post -> Leaning { PostRow(post, actions, interactions) } }
+                                if (others.isEmpty()) {
+                                    item("others-none") {
+                                        Leaning {
+                                            Text(
+                                                "No more replies.", Modifier.fillMaxWidth().padding(16.dp),
+                                                style = MaterialTheme.typography.bodyMedium, color = colors.faint,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ThreadState.Section.QUOTES -> {
+                        items(state.quotes.slices, key = { "quote" + it.id }) { slice -> Leaning { PostRow(slice.item.post, actions, interactions) } }
+                        if (state.quotes.slices.isEmpty()) item("quotes-empty") { Leaning { SectionWaiting(state.quotes.loading, state.quotes.error ?: "No quotes yet.") } }
+                    }
+                    ThreadState.Section.REPOSTS, ThreadState.Section.LIKES -> {
+                        val people = if (section == ThreadState.Section.REPOSTS) state.reposters else state.likers
+                        items(people.people, key = { section.name + it.did }) { who -> Leaning { PersonRow(who, actions, interactions, followable = true) } }
+                        if (people.people.isEmpty()) item("people-empty") { Leaning { SectionWaiting(people.loading || !people.started, people.failure ?: people.empty) } }
+                    }
+                }
+                // Room at the foot for the post to stand at the page's top, however little is under it: the screen's
+                // height while it's put there, then only what it takes.
+                item("room") {
+                    val px = room
+                    Spacer(if (px == null) Modifier.fillParentMaxHeight() else Modifier.height(with(LocalDensity.current) { px.toDp() }))
+                }
+            }
+        }
+        // The order of the replies, and whether they're a tree, or of the quotes: a round button beside the row, towards
+        // the reply button, as the iOS app has it. Where there's something to put in order.
+        val sorts = focusPost != null && (section == ThreadState.Section.REPLIES && interactions.replyCount(focusPost) > 0 || section == ThreadState.Section.QUOTES)
+        if (sections.size > 1 || sorts) {
+            val left = LocalLeftHanded.current
+            Row(overBar(bottom), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (left && sorts) ThreadOrder(state, section, actions)
+                if (sections.size > 1) {
+                    Sections(
+                        sections.map { it.title to it.icon }, sections.indexOf(section), { state.section = sections[it] },
+                        // Clear of the reply button, scrolling where there are more than fit.
+                        Modifier.weight(1f, fill = false),
+                        // The post over them still as they're swiped between, as the iOS app has it.
+                        movesPage = false,
+                        prepare = { at ->
+                            when (sections[at]) {
+                                ThreadState.Section.QUOTES -> state.quotes.prepare(account)
+                                ThreadState.Section.REPOSTS -> state.reposters.prepare(account)
+                                ThreadState.Section.LIKES -> state.likers.prepare(account)
+                                ThreadState.Section.REPLIES -> Unit
+                            }
+                        },
+                    )
+                }
+                if (!left && sorts) ThreadOrder(state, section, actions)
+            }
+        }
+    }
+}
+
+/** A section still being read, or a word where there's nothing in it. */
+@Composable
+private fun SectionWaiting(loading: Boolean, empty: String) {
+    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+        if (loading) Waiting(size = 32.dp)
+        else Text(empty, style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.faint)
+    }
+}
+
+/** Every reply a thread's shape shows, as a conversation or as a tree, by address. */
+private fun shownUris(shape: ThreadShape): Set<String> {
+    fun under(nodes: List<ThreadShape.Node>): List<String> = nodes.flatMap { listOf(it.id) + under(it.replies) }
+    return (shape.branches.flatMap { branch -> branch.posts.map { it.uri } } + under(shape.tree)).toSet()
+}
+
+/**
+ * The order of a thread's replies, and whether they're a tree; or of its quotes: a round button over the bar, its menu
+ * ticking what's chosen, as the iOS app's. The replies' order is the account's, kept in its Bluesky preferences; the
+ * tree, and the quotes' order, kept on this phone.
+ */
+@Composable
+private fun ThreadOrder(state: ThreadState, section: ThreadState.Section, actions: PostActions) {
+    if (LocalBarOpen.current) return
+    val model = actions.model
+    val account = actions.account
+    val colors = Parfait.colors
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    val replies = section == ThreadState.Section.REPLIES
+    val label = if (replies) "Sort replies" else "Sort quotes"
+    // Away with the row beside it while reading on down.
+    AnimatedVisibility(
+        LocalRowAway.current?.away != true,
+        enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(200)) { it / 2 },
+    ) { Box {
+        Box(
+            Modifier.size(50.dp).lifted(CircleShape, press = true).clickable(onClickLabel = label) { open = true },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filters, label, Modifier.size(20.dp), tint = colors.ink) }
+        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+            @Composable
+            fun choice(name: String, on: Boolean, pick: () -> Unit) = DropdownMenuItem(
+                { Text(name, style = MaterialTheme.typography.bodyLarge, color = colors.ink) },
+                {
+                    open = false
+                    pick()
+                },
+                trailingIcon = { if (on) Icon(Icons.Done, "Chosen", Modifier.size(18.dp), tint = colors.gold) },
+            )
+            if (replies) {
+                DropdownMenuItem(
+                    { Text("Tree view", style = MaterialTheme.typography.bodyLarge, color = colors.ink) },
+                    {
+                        open = false
+                        model.chooseThreadTree(!model.threadTree)
+                    },
+                    trailingIcon = { if (model.threadTree) Icon(Icons.Done, "On", Modifier.size(18.dp), tint = colors.gold) },
+                )
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.line)
+            }
+            Text(label, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
+            if (replies) {
+                for ((sort, name) in listOf(ReplySort.TOP to "Top", ReplySort.NEWEST to "Newest", ReplySort.OLDEST to "Oldest")) {
+                    choice(name, account.replySort == sort) { model.chooseReplySort(account, sort) { actions.say("Couldn't change the order") } }
+                }
+            } else {
+                for ((top, name) in listOf(true to "Top", false to "Newest")) {
+                    choice(name, model.topQuotes == top) {
+                        if (model.topQuotes == top) return@choice
+                        model.chooseTopQuotes(top)
+                        // Started over, in the new order.
+                        state.topQuotes = top
+                        scope.launch { state.quotes.refresh(account) }
+                    }
+                }
+            }
+        }
+    } }
+}
+
+/**
+ * The lengths a tree is drawn to, as the iOS app's: pictures 28 wide, 16 in from a row's edge and 12 down, so the line
+ * runs down their middle; a step in is 26.
+ */
+private object TreeLine {
+    const val PICTURE_TOP = 12
+    const val PICTURE = PostSize.SMALL_AVATAR
+    const val X = 16 + PICTURE / 2
+    const val STEP = 26
+    const val CORNER = 10
+}
+
+/**
+ * A reply, and under it every reply to it, and theirs, each a step further in, as a tree: who answers whom, at a glance,
+ * as on the web and the iOS app. A tap on a branch's line folds it away, and back. Its one reply, when it has only one,
+ * goes straight on under it rather than a step in, so a long back-and-forth keeps its width. As far in as there's room
+ * for (`most` steps), it goes on in its own thread.
+ */
+@Composable
+private fun ReplyTree(
+    node: ThreadShape.Node, depth: Int, steps: Int, most: Int, actions: PostActions, interactions: Interactions,
+    /** The one reply to the one above: straight under it, joined by a straight line. */
+    straight: Boolean = false,
+) {
+    var folded by rememberSaveable(node.id) { mutableStateOf(false) }
+    val atEdge = steps >= most
+    val replies = if (atEdge) emptyList() else node.replies.filter { interactions.gone(it.post) == null }
+    val deeper = (atEdge || depth >= ThreadShape.TREE_DEPTH) && replies.isEmpty() && node.post.replyCount > 0
+    val only = replies.singleOrNull()?.takeIf { node.more == 0 }
+    val fold = { folded = !folded }
+    Column {
+        PostRow(node.post, actions, interactions, above = straight, below = deeper || replies.isNotEmpty(), small = true)
+        if (deeper) Hanging(last = true, toPicture = false) { Onward("Continue thread") { actions.openThread(node.post) } }
+        if (replies.isNotEmpty()) when {
+            folded -> Hanging(last = true, toPicture = false, fold = fold) {
+                val count = maxOf(node.post.replyCount, replies.size)
+                Onward(if (count == 1) "1 reply" else "$count replies", arrow = false, act = fold)
+            }
+            only != null -> ReplyTree(only, depth + 1, steps, most, actions, interactions, straight = true)
+            else -> {
+                replies.forEachIndexed { index, reply ->
+                    Hanging(last = index == replies.lastIndex && node.more == 0, toPicture = true, fold = fold) {
+                        ReplyTree(reply, depth + 1, steps + 1, most, actions, interactions)
+                    }
+                }
+                if (node.more > 0) Hanging(last = true, toPicture = false, fold = fold) {
+                    Onward(if (node.more == 1) "1 more reply" else "${node.more} more replies") { actions.openThread(node.post) }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * In a tree, what hangs off a branch's line: a reply, or a way on in words, a step in. The line comes down from the picture
+ * above and curves into this one's picture, or its words; it carries on past it to the ones after, unless this is the
+ * last. That stretch of the line, a finger wide, folds the branch.
+ */
+@Composable
+private fun Hanging(last: Boolean, toPicture: Boolean, fold: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    val colors = Parfait.colors
+    val into = if (toPicture) TreeLine.PICTURE_TOP + TreeLine.PICTURE / 2 else 20
+    Box(
+        Modifier.fillMaxWidth().drawWithContent {
+            drawContent()
+            val x = TreeLine.X.dp.toPx()
+            val width = 2.dp.toPx()
+            if (!last) drawLine(colors.line, Offset(x, 0f), Offset(x, size.height), width)
+            // Down, then round to the right, stopping short of the picture's edge.
+            val y = into.dp.toPx()
+            val r = TreeLine.CORNER.dp.toPx()
+            val end = (TreeLine.STEP + 16 - if (toPicture) 2 else 4).dp.toPx()
+            val curve = Path().apply {
+                moveTo(x, 0f)
+                lineTo(x, y - r)
+                quadraticTo(x, y, x + r, y)
+                lineTo(end, y)
+            }
+            drawPath(curve, colors.line, style = Stroke(width))
+        },
+    ) {
+        Box(Modifier.padding(start = TreeLine.STEP.dp)) { content() }
+        if (fold != null) {
+            Box(Modifier.matchParentSize()) {
+                Box(
+                    Modifier.offset(x = (TreeLine.X - 12).dp).width(24.dp).then(if (last) Modifier.height((into + 6).dp) else Modifier.fillMaxHeight())
+                        .clickable(onClickLabel = "Fold these replies", onClick = fold),
+                )
+            }
+        }
+    }
+}
+
+/** A way on from a tree, in words: a little in from where the line curves into it. */
+@Composable
+private fun Onward(text: String, arrow: Boolean = true, act: () -> Unit) {
+    val colors = Parfait.colors
+    Row(
+        Modifier.fillMaxWidth().height(40.dp).clickable(onClick = act).padding(start = 22.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+        if (arrow) Icon(Icons.Go, null, Modifier.size(14.dp), tint = colors.faint)
+    }
+}

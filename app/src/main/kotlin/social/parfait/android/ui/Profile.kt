@@ -1,0 +1,1070 @@
+package social.parfait.android.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import coil3.compose.AsyncImage
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import social.parfait.android.AccountContext
+import social.parfait.kit.Embed
+import social.parfait.kit.FeedInfo
+import social.parfait.kit.FeedTuning
+import social.parfait.kit.ListInfo
+import social.parfait.kit.ListMembership
+import social.parfait.kit.MediaTile
+import social.parfait.kit.PeopleKind
+import social.parfait.kit.PostModeration
+import social.parfait.kit.PostNotices
+import social.parfait.kit.PostSubscription
+import social.parfait.kit.ProfileBasic
+import social.parfait.kit.ProfileDetailed
+import social.parfait.kit.ProfileLink
+import social.parfait.kit.ProfileModeration
+import social.parfait.kit.Reporting
+import social.parfait.kit.RichText
+import social.parfait.kit.Route
+import social.parfait.kit.StarterPackInfo
+import social.parfait.kit.Unavailable
+import social.parfait.kit.WebLink
+import social.parfait.kit.addToList
+import social.parfait.kit.deleteRecord
+import social.parfait.kit.feed
+import social.parfait.kit.feeds
+import social.parfait.kit.follow
+import social.parfait.kit.lists
+import social.parfait.kit.listsWith
+import social.parfait.kit.ownLikes
+import social.parfait.kit.profileDetailed
+import social.parfait.kit.quietly
+import social.parfait.kit.setPostSubscription
+import social.parfait.kit.starterPacks
+
+/** How tall a profile's buttons are, round or pills, all of them: Material's own, a touch over the iOS app's 34. */
+private val HEADER_BUTTON = 40.dp
+
+/**
+ * Following them, or not yet: for an account looking at someone else. Followed, it reads Following (Mutuals, where they
+ * follow back), and tapped, offers being told when they post, where they let you, as the iOS app has it; and Unfollow,
+ * a step away rather than under a thumb.
+ */
+@Composable
+fun FollowPill(profile: ProfileDetailed, actions: PostActions, interactions: Interactions) {
+    val account = actions.account
+    val who = profile.basic
+    if (account.isGuest || who.did == account.did) return
+    val colors = Parfait.colors
+    val stands = interactions.viewer(who)
+    val following = stands.following != null
+    val followsYou = stands.followedBy != null
+    var open by remember { mutableStateOf(false) }
+    var told by remember(who.did) { mutableStateOf(profile.postNotices) }
+    val felt = LocalHapticFeedback.current
+    if (!following) {
+        Button(
+            {
+                // Felt, as the iOS app has it.
+                felt.performHapticFeedback(HapticFeedbackType.ToggleOn)
+                actions.model.act { interactions.toggleFollow(who, account, actions.say) }
+            },
+            Modifier.height(HEADER_BUTTON),
+            enabled = stands.following != "pending",
+            colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
+            contentPadding = PaddingValues(horizontal = 22.dp),
+        ) { Text(if (followsYou) "Follow back" else "Follow", style = MaterialTheme.typography.titleSmall) }
+        return
+    }
+    // Whether they let you be told of their posts: anyone who follows them unless they've said only mutuals, or nobody.
+    val letsYou = when (profile.allowsNotices) {
+        PostNotices.FOLLOWERS -> true
+        PostNotices.MUTUALS -> followsYou
+        PostNotices.NONE -> false
+    }
+    Box {
+        OutlinedButton(
+            { open = true }, Modifier.height(HEADER_BUTTON), border = BorderStroke(1.dp, colors.line),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink), contentPadding = PaddingValues(horizontal = 18.dp),
+        ) {
+            if (told.isOn) {
+                Icon(Icons.Notified, "Notified when they post", Modifier.size(16.dp), tint = colors.goldInk)
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(if (followsYou) "Mutuals" else "Following", style = MaterialTheme.typography.titleSmall)
+        }
+        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+            if (told.isOn || letsYou) {
+                Text(
+                    "Get notified when they post", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelLarge, color = colors.goldInk,
+                )
+                for ((choice, name) in listOf(
+                    PostSubscription(post = true, reply = true) to "Posts and replies",
+                    PostSubscription(post = true, reply = false) to "Posts",
+                    PostSubscription.NONE to "No notifications",
+                )) {
+                    DropdownMenuItem(
+                        { MenuText(name) },
+                        {
+                            open = false
+                            val before = told
+                            if (choice == before) return@DropdownMenuItem
+                            told = choice
+                            actions.model.act {
+                                try {
+                                    account.client.setPostSubscription(who.did, choice.post, choice.reply)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    told = before
+                                    actions.say("Couldn't change that")
+                                }
+                            }
+                        },
+                        leadingIcon = { RadioButton(told == choice, null) },
+                    )
+                }
+                HorizontalDivider(color = colors.line)
+            }
+            DropdownMenuItem(
+                { MenuText("Unfollow", color = colors.live) },
+                { open = false; actions.model.act { interactions.toggleFollow(who, account, actions.say) } },
+                leadingIcon = { Icon(Icons.RemovePerson, null, Modifier.size(20.dp), tint = colors.live) },
+            )
+        }
+    }
+}
+
+/** What's open from a profile's menu, one at a time. */
+private sealed interface ProfileAsking {
+    data object Block : ProfileAsking
+    data object Report : ProfileAsking
+    data object Lists : ProfileAsking
+}
+
+/**
+ * Sharing someone, and, for someone else's profile, muting them or only their reposts, putting them on your lists,
+ * reporting them, and blocking them: as the iOS app's menu on a profile has it.
+ */
+@Composable
+fun ProfileMore(profile: ProfileDetailed, actions: PostActions, interactions: Interactions) {
+    val account = actions.account
+    val who = profile.basic
+    val colors = Parfait.colors
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf<ProfileAsking?>(null) }
+    val stands = interactions.viewer(who)
+    val other = !account.isGuest && who.did != account.did
+    val link = WebLink.profile(who.did)
+    Box {
+        Box(
+            Modifier.size(HEADER_BUTTON).clip(CircleShape).border(1.dp, colors.line, CircleShape)
+                .clickable(onClickLabel = "More") { open = true },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.More, "More", Modifier.size(18.dp), tint = colors.ink) }
+        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+            // Shared, or its link copied, side by side, as in a post's menu and the iOS app's.
+            ShareRow(link, WebLink.profile(who.did, onBsky = true), actions.say) { open = false }
+            // Your other accounts, to see them as one of those instead, as the web and the iOS app offer.
+            val others = actions.openAs
+            if (others.isNotEmpty()) {
+                HorizontalDivider(color = colors.line)
+                Text("Open as", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
+                for (each in others) {
+                    DropdownMenuItem(
+                        { MenuText(if (each.isGuest) "Signed out" else each.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        { open = false; actions.openProfileAs(who, each) },
+                        leadingIcon = { Avatar(each.profile?.avatar, 24) },
+                    )
+                }
+            }
+            if (other) {
+                HorizontalDivider(color = colors.line)
+                DropdownMenuItem(
+                    { MenuText(if (stands.muted) "Unmute account" else "Mute account") },
+                    { open = false; actions.model.act { interactions.toggleMute(who, account, actions.say) } },
+                    leadingIcon = { Icon(if (stands.muted) Icons.Unmute else Icons.Mute, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
+                )
+                // Their reposts alone kept out of feeds, as on the web: not while they're muted anyway.
+                if (!stands.muted) {
+                    DropdownMenuItem(
+                        { MenuText(if (stands.mutedOnlyReposts) "Show reposts in feeds" else "Hide reposts in feeds") },
+                        { open = false; actions.model.act { interactions.toggleRepostMute(who, account, actions.say) } },
+                        leadingIcon = { Icon(if (stands.mutedOnlyReposts) Icons.Repost else Icons.Hide, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
+                    )
+                }
+                DropdownMenuItem(
+                    { MenuText("Add to lists") },
+                    { open = false; asking = ProfileAsking.Lists },
+                    leadingIcon = { Icon(Icons.ModerationLists, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
+                )
+                DropdownMenuItem(
+                    { MenuText("Report account") },
+                    { open = false; asking = ProfileAsking.Report },
+                    leadingIcon = { Icon(Icons.Report, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
+                )
+                if (stands.blocking != null) {
+                    DropdownMenuItem(
+                        { MenuText("Unblock account") },
+                        { open = false; actions.model.act { interactions.toggleBlock(who, account, actions.say) } },
+                        leadingIcon = { Icon(Icons.Unblock, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
+                    )
+                } else {
+                    DropdownMenuItem(
+                        { MenuText("Block account", color = colors.live) },
+                        { open = false; asking = ProfileAsking.Block },
+                        leadingIcon = { Icon(Icons.Block, null, Modifier.size(20.dp), tint = colors.live) },
+                    )
+                }
+            }
+        }
+    }
+    when (asking) {
+        ProfileAsking.Block -> Confirm(
+            "Block @${who.handle}?",
+            "Neither of you will see the other's posts or be able to reply. Blocks are public.",
+            "Block", dismiss = { asking = null },
+        ) {
+            asking = null
+            actions.model.act { interactions.toggleBlock(who, account, actions.say) }
+        }
+        ProfileAsking.Report -> ReportSheet(Reporting.Subject.Account(who.did), actions) { asking = null }
+        ProfileAsking.Lists -> AddToLists(profile.basic, actions) { asking = null }
+        null -> Unit
+    }
+}
+
+/**
+ * Putting someone on your lists, or taking them off, as on the web: every list of yours, each ticked if they're on it;
+ * a tap changes it at once, saved behind, and put back with a word if Bluesky refuses.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Unit) {
+    val account = actions.account
+    val colors = Parfait.colors
+    var lists by remember { mutableStateOf<List<ListMembership>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    // Their place on each list, as changed here since it was read: by the list, the item's address, or none.
+    val places = remember { mutableStateMapOf<String, String?>() }
+    var making by remember { mutableStateOf(false) }
+    if (making) {
+        ListEditor(null, actions, adding = who) { made ->
+            making = false
+            if (made) close()
+        }
+    }
+    LaunchedEffect(who.did) {
+        lists = try {
+            account.client.listsWith(who.did)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+            emptyList()
+        }
+    }
+    ModalBottomSheet(close, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)), containerColor = colors.paper) {
+        Column(Modifier.fillMaxHeight().navigationBarsPadding()) {
+            Text("Add to lists", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge, color = colors.ink)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("@${who.handle}", Modifier.padding(horizontal = 20.dp, vertical = 2.dp).weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                if (lists != null) TextButton({ making = true }, Modifier.padding(end = 8.dp)) { Text("New list") }
+            }
+            val shown = lists
+            when {
+                shown == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Waiting(size = 32.dp)
+                }
+                shown.isEmpty() -> Text(
+                    if (failed) "Couldn't load your lists." else "You haven't made any lists yet.",
+                    Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium, color = colors.muted,
+                )
+                else -> LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
+                    items(shown, key = { it.list.uri }) { membership ->
+                        val list = membership.list
+                        val item = if (list.uri in places) places[list.uri] else membership.item
+                        val on = item != null
+                        Row(
+                            Modifier.fillMaxWidth().clickable(enabled = item != "pending") {
+                                val did = account.viewer ?: return@clickable
+                                if (on) {
+                                    places[list.uri] = null
+                                    actions.model.act {
+                                        try {
+                                            account.client.deleteRecord(item)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            places[list.uri] = item
+                                            actions.say("Couldn't take them off ${list.name}")
+                                        }
+                                    }
+                                } else {
+                                    places[list.uri] = "pending"
+                                    actions.model.act {
+                                        try {
+                                            places[list.uri] = account.client.addToList(list.uri, who.did, did)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            places[list.uri] = null
+                                            actions.say("Couldn't put them on ${list.name}")
+                                        }
+                                    }
+                                }
+                            }.padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised), contentAlignment = Alignment.Center) {
+                                if (list.avatar != null) AsyncImage(list.avatar, null, Modifier.fillMaxSize())
+                                else Icon(Icons.List, null, Modifier.size(20.dp), tint = colors.muted)
+                            }
+                            Spacer(Modifier.width(PostSize.GAP.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(list.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (list.isModeration) "Moderation list" else "List", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                            }
+                            Checkbox(on, null)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Something someone made, as a row: its picture or a sign for its kind, its name, and what it is. */
+@Composable
+fun MadeRow(picture: String?, sign: androidx.compose.ui.graphics.vector.ImageVector, name: String, about: String, open: () -> Unit) {
+    val colors = Parfait.colors
+    Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(PostSize.AVATAR.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised), contentAlignment = Alignment.Center) {
+            if (picture != null) AsyncImage(picture, null, Modifier.fillMaxSize())
+            else Icon(sign, null, Modifier.size(20.dp), tint = colors.muted)
+        }
+        Spacer(Modifier.width(PostSize.GAP.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(about, style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** What someone's made, one under another, under their profile: still being read, or a word where there's none. */
+@Composable
+fun <T> MadeList(made: List<T>?, empty: String, header: @Composable () -> Unit, bottom: Int, row: @Composable (T) -> Unit) {
+    val colors = Parfait.colors
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom)) {
+        item("header") { header() }
+        when {
+            made == null -> item("waiting") {
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    Waiting(size = 32.dp)
+                }
+            }
+            made.isEmpty() -> item("none") {
+                Text(empty, Modifier.fillMaxWidth().padding(32.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+            }
+        }
+        items(made.orEmpty()) { row(it) }
+    }
+}
+
+/**
+ * Photos and videos from someone's posts, as a wall of thumbnails in their own shapes, three across, as the iOS app has
+ * it: each opening its post; a video, a GIF or several pictures marked; one the account's settings cover, covered.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MediaWall(state: FeedState, actions: PostActions, interactions: Interactions, header: @Composable () -> Unit, bottom: Int) {
+    val account = actions.account
+    val colors = Parfait.colors
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // Read once it's shown, after any first read already under way (made ready ahead, as the section beside the one shown).
+    LaunchedEffect(state, account.did) {
+        snapshotFlow { state.loading }.first { !it }
+        if (state.slices.isEmpty()) state.refresh(account)
+    }
+    val tiles = remember(state.slices) { state.slices.mapNotNull { MediaTile.of(it.item.post) }.distinctBy { it.id } }
+    val grid = androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState()
+    LaunchedEffect(grid, state) {
+        androidx.compose.runtime.snapshotFlow { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 9 }
+            .collect { near -> if (near && tiles.isNotEmpty()) state.more(account) }
+    }
+    Refreshing(
+        state.refreshing, { state.refresh(account) },
+        atTop = { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset < 8 }, toTop = { grid.animateScrollToItem(0) },
+    ) {
+        androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid(
+            androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells.Fixed(3), Modifier.fillMaxSize(), state = grid,
+            contentPadding = pagePadding(bottom), verticalItemSpacing = 2.dp,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp),
+        ) {
+            item("header", span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) { header() }
+            items(tiles.size, key = { tiles[it].id }) { index ->
+                val tile = tiles[index]
+                val cover = remember(tile.post, account.moderation) { PostModeration.of(interactions.asSeen(tile.post), account.moderation).media }
+                // Held, opened in a new tab instead, as the iOS app offers.
+                var holding by remember { mutableStateOf(false) }
+                Box(
+                    Modifier.fillMaxWidth().aspectRatio((1 / tile.height).toFloat()).background(colors.raised)
+                        .combinedClickable(onClickLabel = "Open post", onLongClickLabel = "Open in new tab", onLongClick = { holding = true }) { actions.openThread(tile.post) },
+                ) {
+                    // From the tile held.
+                    DropdownMenu(holding, { holding = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                        MenuRow(Icons.Outward, "Open in new tab") { holding = false; actions.openInNewTab(tile.post) }
+                    }
+                    if (cover == null) AsyncImage(tile.thumb, tile.alt.ifEmpty { null }, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    else Icon(Icons.Hide, cover.label, Modifier.align(Alignment.Center).size(22.dp), tint = colors.faint)
+                    val mark = when (tile.kind) {
+                        MediaTile.Kind.VIDEO -> Icons.Video
+                        MediaTile.Kind.IMAGES -> Icons.Pictures
+                        else -> null
+                    }
+                    if (mark != null) Icon(mark, null, Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp), tint = androidx.compose.ui.graphics.Color.White)
+                    if (tile.kind == MediaTile.Kind.GIF) {
+                        Text(
+                            "GIF", Modifier.align(Alignment.TopEnd).padding(6.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 4.dp),
+                            style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White,
+                        )
+                    }
+                }
+            }
+            if (tiles.isEmpty()) {
+                item("empty", span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) {
+                    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                        when {
+                            state.loading -> Waiting(size = 32.dp)
+                            state.error != null -> Text(state.error ?: "", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+                            else -> Text("No photos or videos yet.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Someone's profile: who they are, and, chosen over the bar, their posts, replies and media; your own likes, on your own;
+ * and the feeds, lists and starter packs they've made, where they've made any, as the web and the iOS app show them.
+ */
+class ProfileState(val actor: String) {
+    enum class Section(val title: String, val filter: String?) {
+        // A labeler's labels first, as what it's for.
+        LABELS("Labels", null),
+        POSTS("Posts", "posts_and_author_threads"), REPLIES("Replies", "posts_with_replies"), MEDIA("Media", "posts_with_media"),
+        LIKES("Likes", null), FEEDS("Feeds", null), LISTS("Lists", null), PACKS("Packs", null);
+        val icon: ImageVector
+            get() = when (this) {
+                LABELS -> Icons.SectionLabels
+                POSTS -> Icons.SectionPosts
+                REPLIES -> Icons.SectionReplies
+                MEDIA -> Icons.SectionMedia
+                LIKES -> Icons.SectionLikes
+                FEEDS -> Icons.SectionFeeds
+                LISTS -> Icons.SectionLists
+                PACKS -> Icons.SectionStarterPacks
+            }
+    }
+
+    var profile by mutableStateOf<ProfileDetailed?>(null)
+    var section by mutableStateOf(Section.POSTS)
+
+    /** Why they couldn't be read, when they couldn't. */
+    var failure by mutableStateOf<String?>(null)
+        private set
+
+    /** Why Bluesky won't show them, when trying again won't help. */
+    var unavailable by mutableStateOf<Unavailable?>(null)
+        private set
+
+    /** A labeler's opened on its labels, as on the web: once, so going to its posts stays there. */
+    var openedOnLabels = false
+
+    /** Who they are shown in a card over their posts, risen from the row (see [RisingCard]); and whether that's been chosen for opening yet. */
+    var showsCard by mutableStateOf(false)
+    var openingChosen = false
+
+    /** Each kind of their posts, as it was left: switching back finds it where it was. */
+    val feeds = Section.entries.mapNotNull { section -> section.filter?.let { section to FeedState.author(actor, it) } }.toMap()
+
+    /** What the account's liked: Bluesky shows an account its own likes alone. */
+    val likes = FeedState(FeedTuning.NONE, asked = true) { account, cursor -> account.client.ownLikes(account.did, cursor) }
+
+    /** What they've made, read once its section is looked at. */
+    var madeFeeds by mutableStateOf<List<FeedInfo>?>(null)
+    var madeLists by mutableStateOf<List<ListInfo>?>(null)
+    var madePacks by mutableStateOf<List<StarterPackInfo>?>(null)
+
+    suspend fun load(account: AccountContext) {
+        try {
+            profile = account.client.profileDetailed(actor)
+            failure = null
+            unavailable = null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // Read again later (after an edit, say): who they were stays shown.
+            if (profile != null) return
+            failure = error.message ?: "Couldn't load this profile."
+            unavailable = Unavailable.of(error)
+        }
+    }
+
+    /** The sections this profile has: their likes on your own only, what they've made where there's any. */
+    fun sections(me: String): List<Section> {
+        val shown = profile
+        return Section.entries.filter { section ->
+            when (section) {
+                Section.LABELS -> shown?.isLabeler == true
+                Section.LIKES -> shown != null && shown.basic.did == me
+                Section.FEEDS -> (shown?.feedCount ?: 0) > 0
+                Section.LISTS -> (shown?.listCount ?: 0) > 0
+                Section.PACKS -> (shown?.starterPackCount ?: 0) > 0
+                else -> true
+            }
+        }
+    }
+
+    /** What's being read of what they've made: read once, whether shown or made ready ahead. */
+    private val readingMade = mutableSetOf<Section>()
+
+    suspend fun loadMade(account: AccountContext, section: Section) {
+        if (!readingMade.add(section)) return
+        try {
+            when (section) {
+                Section.FEEDS -> if (madeFeeds == null) madeFeeds = quietly { account.client.feeds(actor).first } ?: emptyList()
+                Section.LISTS -> if (madeLists == null) madeLists = quietly { account.client.lists(actor).first } ?: emptyList()
+                Section.PACKS -> if (madePacks == null) madePacks = quietly { account.client.starterPacks(actor).first } ?: emptyList()
+                else -> Unit
+            }
+        } finally {
+            readingMade.remove(section)
+        }
+    }
+
+    /** A section made ready before it's shown, as the one beside the one shown. */
+    suspend fun prepare(account: AccountContext, section: Section) {
+        when (section) {
+            Section.POSTS, Section.REPLIES, Section.MEDIA -> feeds.getValue(section).prepare(account)
+            Section.LIKES -> likes.prepare(account)
+            Section.FEEDS, Section.LISTS, Section.PACKS -> loadMade(account, section)
+            Section.LABELS -> Unit
+        }
+    }
+}
+
+@Composable
+fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Interactions, bottom: Int, page: String? = null) {
+    val account = actions.account
+    LaunchedEffect(state, account.did) { if (state.profile == null) state.load(account) }
+    // Named in the bar by who they are once that's known: opened from a link, or by their DID, it was only that.
+    LaunchedEffect(state.profile) {
+        val who = state.profile?.basic ?: return@LaunchedEffect
+        if (page != null) actions.model.changeTabs { describe(page, who.name, who.avatar) }
+    }
+    if (state.profile == null && state.failure != null) {
+        ProfileUnavailable(state, account)
+        return
+    }
+    val shown = state.sections(account.did)
+    val section = state.section.takeIf { it in shown } ?: ProfileState.Section.POSTS
+    LaunchedEffect(section) { state.loadMade(account, section) }
+    LaunchedEffect(state.profile?.isLabeler) {
+        if (state.profile?.isLabeler == true && !state.openedOnLabels) {
+            state.openedOnLabels = true
+            state.section = ProfileState.Section.LABELS
+        }
+    }
+    // Someone new to you opens with who they are over their posts, to tell whether to follow them; someone you follow, have
+    // looked at before, or yourself, straight on their posts.
+    LaunchedEffect(state.profile?.basic?.did) {
+        val who = state.profile?.basic ?: return@LaunchedEffect
+        if (state.openingChosen) return@LaunchedEffect
+        state.openingChosen = true
+        val seen = actions.model.seenBefore(account.did, who.did)
+        if (who.did != account.did && interactions.asSeen(who).viewer?.following == null && !seen) state.showsCard = true
+    }
+    // Gone to something tapped in it: put away for coming back.
+    DisposableEffect(state) { onDispose { state.showsCard = false } }
+    val top = LocalPageTop.current
+    val preview = actions.model.seen[state.actor]
+    // Who they are: in the card over their posts, or, across a block, at the top of the page.
+    val header: @Composable (inCard: Boolean) -> Unit = { inCard ->
+        ProfileHeader(state.profile, actions, interactions, if (inCard) 0.dp else top, preview = preview, line = !inCard) {
+            // Saved: who they are read again, here and in the bar, once Bluesky's view of them has caught up: read at
+            // once, it can still have them as they were.
+            actions.model.act {
+                delay(1500)
+                state.load(account)
+                actions.model.refresh(account)
+            }
+        }
+    }
+    // A block between you: who they are, then whose block it is where their posts would be, and nothing to switch between.
+    val blocked = state.profile?.basic?.let { interactions.asSeen(it) }?.takeIf { it.viewer?.blocking != null || it.viewer?.blockingByList != null || it.viewer?.blockedBy == true }
+    if (blocked != null) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom)) {
+            item("header") { CompositionLocalProvider(LocalPageTop provides 0.dp) { header(false) } }
+            item("block") { BlockNote(blocked.viewer) }
+        }
+        return
+    }
+    // Straight on what's in it, each section as it was left: switching back finds it where it was.
+    val none: @Composable () -> Unit = {}
+    var makingPack by remember { mutableStateOf(false) }
+    val packsScope = rememberCoroutineScope()
+    Box(Modifier.fillMaxSize()) {
+        when (section) {
+            ProfileState.Section.LABELS -> state.profile?.let { LabelerLabels(it.basic.did, actions, none, bottom) }
+            ProfileState.Section.POSTS, ProfileState.Section.REPLIES -> FeedList(state.feeds.getValue(section), actions, interactions, bottom = bottom)
+            ProfileState.Section.MEDIA -> MediaWall(state.feeds.getValue(section), actions, interactions, none, bottom)
+            ProfileState.Section.LIKES -> FeedList(state.likes, actions, interactions, bottom = bottom)
+            ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "No feeds.", none, bottom) { feed -> FeedRow(feed, actions) }
+            ProfileState.Section.LISTS -> MadeList(state.madeLists, "No lists.", none, bottom) { list ->
+                MadeRow(list.avatar, if (list.isModeration) Icons.Block else Icons.List, list.name, if (list.isModeration) "Moderation list" else "List") {
+                    actions.model.push(Route.FeedList(list.uri), list.name, list.avatar)
+                }
+            }
+            // Your own: a way to make another at the top, as the iOS app has it.
+            ProfileState.Section.PACKS -> MadeList(
+                state.madePacks, "No starter packs.",
+                if ((state.profile?.basic?.did ?: state.actor) != account.did || account.isGuest) none else ({
+                    NewRow("New starter pack") { makingPack = true }
+                    HorizontalDivider(color = Parfait.colors.line)
+                }),
+                bottom,
+            ) { pack ->
+                MadeRow(null, Icons.StarterPack, pack.name, pack.people?.let { if (it == 1) "1 person" else "$it people" } ?: "Starter pack") {
+                    actions.model.push(Route.StarterPack(pack.uri), pack.name)
+                }
+            }
+        }
+        RisingCard(state.showsCard, bottom, close = { state.showsCard = false }) { header(true) }
+        if (makingPack) {
+            PackEditor(null, actions) { made ->
+                makingPack = false
+                // Made: read again, the new one among them.
+                if (made) {
+                    state.madePacks = null
+                    packsScope.launch { state.loadMade(account, ProfileState.Section.PACKS) }
+                }
+            }
+        }
+        val who = state.profile?.basic ?: preview
+        Sections(
+            shown.map { it.title to it.icon }, shown.indexOf(section),
+            {
+                state.section = shown[it]
+                state.showsCard = false
+            },
+            // Clear of the new post button, scrolling where there are more than fit.
+            overBar(bottom),
+            lead = SectionLead(
+                who?.avatar, name = who?.name, on = state.showsCard, label = "Profile",
+                action = { state.showsCard = !state.showsCard },
+            ),
+            prepare = { state.prepare(account, shown[it]) },
+        )
+    }
+}
+
+/** That you've muted someone, on their profile, with a way to undo it there, unless it's one of your lists that mutes them. */
+@Composable
+private fun MutedNote(byList: Boolean, unmute: () -> Unit) {
+    val colors = Parfait.colors
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised).padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Mute, null, Modifier.size(17.dp), tint = colors.muted)
+        Spacer(Modifier.width(8.dp))
+        Text("You've muted this account", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+        // Muted through one of your lists, it's undone there.
+        if (!byList) {
+            Text(
+                "Unmute", Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = unmute).padding(horizontal = 10.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.titleSmall, color = colors.ink,
+            )
+        }
+    }
+}
+
+
+/**
+ * A profile's links, as on the web and the iOS app: each its icon and name in gold, side by side, running on to the next
+ * line as they need. Tapped, each opens where it leads.
+ */
+@Composable
+private fun ProfileLinks(links: List<ProfileLink>) {
+    val colors = Parfait.colors
+    val context = LocalContext.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (link in links) {
+            Row(
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = link.label) { context.openInBrowser(link.url) }.padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val icon = link.shownIcon
+                if (icon != null) AsyncImage(icon, null, Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)))
+                else Icon(Icons.Link, null, Modifier.size(14.dp), tint = colors.faint)
+                Text(link.label, style = MaterialTheme.typography.bodyMedium, color = colors.goldInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Those you follow who follow them: a few faces, and how many, a tap from the whole list. */
+@Composable
+private fun KnownFollowersLine(known: ProfileDetailed.KnownFollowers, open: () -> Unit) {
+    val colors = Parfait.colors
+    Row(
+        Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show them", onClick = open).padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            known.followers.take(3).forEachIndexed { index, who ->
+                Avatar(
+                    who.avatar, 22, name = who.name,
+                    modifier = Modifier.padding(start = (16 * index).dp).zIndex((3 - index).toFloat()).border(1.5.dp, colors.paper, CircleShape),
+                )
+            }
+        }
+        Text(
+            buildAnnotatedString {
+                append("Followed by ")
+                withStyle(SpanStyle(color = colors.muted)) { append(compact(known.count)) }
+                append(if (known.count == 1) " person you follow" else " people you follow")
+            },
+            style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Why their posts aren't shown, where they would be, plainly enough to be seen: whose block it is, as the web says it,
+ * and yours through which of your lists if it's by one. Theirs said first, as nothing you do lifts it; yours is lifted by
+ * Unblock, in the profile's menu.
+ */
+@Composable
+private fun BlockNote(viewer: ProfileBasic.Viewer?) {
+    val colors = Parfait.colors
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(56.dp).background(colors.raised, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Block, null, Modifier.size(24.dp), tint = colors.muted)
+        }
+        Text(
+            when {
+                viewer?.blockedBy == true -> "This account has blocked you"
+                viewer?.blockingByList != null -> "You've blocked this account through your list \u201c${viewer.blockingByList}\u201d"
+                else -> "You've blocked this account"
+            },
+            style = MaterialTheme.typography.titleMedium, color = colors.ink, textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/**
+ * A profile that couldn't be read: why, where it's turned off, suspended or not there (nothing of it shown, not even
+ * its outline, and nothing to try again); otherwise that it couldn't, and a way to try again.
+ */
+@Composable
+private fun ProfileUnavailable(state: ProfileState, account: AccountContext) {
+    val colors = Parfait.colors
+    val scope = rememberCoroutineScope()
+    val unavailable = state.unavailable
+    Column(
+        Modifier.fillMaxSize().padding(32.dp), Arrangement.spacedBy(10.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            when (unavailable) {
+                null -> Icons.Offline
+                Unavailable.SUSPENDED -> Icons.Block
+                else -> Icons.Person
+            },
+            null, Modifier.size(36.dp), tint = colors.faint,
+        )
+        Text(
+            unavailable?.title ?: "Couldn't load this profile", style = MaterialTheme.typography.titleMedium,
+            color = colors.ink, textAlign = TextAlign.Center,
+        )
+        if (unavailable == null) {
+            state.failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.muted, textAlign = TextAlign.Center) }
+            TextButton({ scope.launch { state.load(account) } }) { Text("Try again") }
+        }
+    }
+}
+
+/**
+ * Who a profile is, as the web lays it out on a phone: the banner fading into the page, their picture and name starting
+ * within the fade; then how many follow them, what's to know about them, and what they say of themselves.
+ */
+@Composable
+private fun ProfileHeader(
+    profile: ProfileDetailed?, actions: PostActions, interactions: Interactions, top: Dp = 0.dp, preview: ProfileBasic? = null,
+    /** A line under it, at the top of a page; none in a card. */
+    line: Boolean = true,
+    edited: () -> Unit = {},
+) {
+    val colors = Parfait.colors
+    val type = MaterialTheme.typography
+    if (profile == null) {
+        // A banner's shape, as most have, fading into the page as theirs does, the picture over it where it will be: else
+        // the picture drops as the profile comes, as on the web. Fainter than the rest, being so large. Over it, who they
+        // are as they were tapped, at once, while the rest comes; else the picture's place, and that it's on its way.
+        Column(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2.3f).background(colors.raised.copy(alpha = 0.5f))) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp).background(Brush.verticalGradient(listOf(colors.paper.copy(alpha = 0f), colors.paper))))
+            }
+            Column(Modifier.pullUp(40.dp).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (preview == null) {
+                    Box(Modifier.size(88.dp).border(3.dp, colors.paper, CircleShape).clip(CircleShape).background(colors.raised), contentAlignment = Alignment.Center) {
+                        Waiting(size = 40.dp)
+                    }
+                } else {
+                    Avatar(preview.avatar, 88, name = preview.name, modifier = Modifier.border(3.dp, colors.paper, CircleShape))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (preview.name != preview.handle) Text(preview.name, style = type.headlineSmall, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("@${preview.handle}", style = type.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        return
+    }
+    val who = profile.basic
+    val stands = interactions.changed(who.did)
+    val moderation = remember(profile, stands, actions.account.moderation) { ProfileModeration.of(interactions.asSeen(who), actions.account.moderation) }
+    val banner = profile.banner?.takeIf { !moderation.hidesPictures }
+    // Their banner and picture, tapped, opened whole, grown out of their places as a post's pictures are.
+    val stage = LocalStage.current
+    // Each at its own shape, as Bluesky keeps them (a banner three wide to one high, a picture square), to grow true.
+    fun view(picture: String, shape: Embed.AspectRatio) {
+        stage?.opened = Stage.Opened.Pictures(listOf(Embed.Image(picture, picture, "", shape)), 0)
+    }
+    Column(Modifier.fillMaxWidth()) {
+        if (banner != null) {
+            Box(Modifier.fillMaxWidth().aspectRatio(2.3f).background(colors.raised).clickable(onClickLabel = "View banner") { view(banner, Embed.AspectRatio(3.0, 1.0)) }) {
+                AsyncImage(banner, "Banner", Modifier.matchParentSize().picturePlace(stage, banner), contentScale = ContentScale.Crop)
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp).background(Brush.verticalGradient(listOf(colors.paper.copy(alpha = 0f), colors.paper))))
+            }
+        }
+        Column(
+            Modifier.then(if (banner != null) Modifier.pullUp(40.dp) else Modifier.padding(top = top + 16.dp)).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                val picture = who.avatar?.takeIf { !moderation.hidesPictures }
+                Avatar(
+                    who.avatar, 88, moderation.hidesPictures,
+                    Modifier.border(3.dp, colors.paper, CircleShape).then(
+                        if (picture == null) Modifier
+                        else Modifier.clip(CircleShape).clickable(onClickLabel = "View picture") { view(picture, Embed.AspectRatio(1.0, 1.0)) }.picturePlace(stage, picture),
+                    ),
+                    live = who.liveNow() != null, name = who.name,
+                )
+                Spacer(Modifier.weight(1f))
+                // Its buttons, round or pills, each as tall as the next and evenly apart, their foot level with the
+                // picture's, as the web and the iOS app line them up: no room kept round some and not others.
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides HEADER_BUTTON) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val account = actions.account
+                        val own = who.did == account.did
+                        // How they stand with you as changed here: a block either way, yours or theirs, or by a list.
+                        val stands = interactions.viewer(who)
+                        val blocking = stands.blocking != null
+                        val blocked = blocking || stands.blockingByList != null || stands.blockedBy
+                        // Sharing them, and, for someone else's, muting or blocking them: first, as on the web and the iOS
+                        // app, so Follow, or Edit profile, ends the row in the same place on every profile.
+                        ProfileMore(profile, actions, interactions)
+                        // A conversation with them, where they take messages from you: never across a block, made here or not.
+                        if (account.chat != null && !blocked && interactions.asSeen(who).takesMessages(account.did)) {
+                            Box(
+                                Modifier.size(HEADER_BUTTON).clip(CircleShape).border(1.dp, colors.line, CircleShape)
+                                    .clickable(onClickLabel = "Message") { openChatWith(actions, who) },
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Chats, "Message", Modifier.size(18.dp), tint = colors.ink) }
+                        }
+                        // A labeler's: subscribing to it, beside following it.
+                        if (profile.isLabeler && !own && !blocked) SubscribeButton(who.did, actions)
+                        when {
+                            account.isGuest -> Unit
+                            // Your own: changed from here, in Follow's place and shape.
+                            own -> {
+                                var editing by remember { mutableStateOf(false) }
+                                OutlinedButton(
+                                    { editing = true }, Modifier.height(HEADER_BUTTON), border = BorderStroke(1.dp, colors.line),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink), contentPadding = PaddingValues(horizontal = 18.dp),
+                                ) { Text("Edit profile", style = MaterialTheme.typography.titleSmall) }
+                                if (editing) EditProfile(profile, actions) { saved -> editing = false; if (saved) edited() }
+                            }
+                            // Blocked by you: unblocking, in Follow's place and shape, as the iOS app has it.
+                            blocking -> OutlinedButton(
+                                { actions.model.act { interactions.toggleBlock(who, account, actions.say) } }, Modifier.height(HEADER_BUTTON),
+                                border = BorderStroke(1.dp, colors.line),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink), contentPadding = PaddingValues(horizontal = 18.dp),
+                            ) { Text("Unblock", style = MaterialTheme.typography.titleSmall) }
+                            // Across a block of theirs, or a list's: nothing to follow.
+                            blocked -> Unit
+                            else -> FollowPill(profile, actions, interactions)
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // With no name of their own, the handle is who they are.
+                if (who.name != who.handle) {
+                    // On one line: a long name a size or two smaller, and only past that cut short.
+                    BasicText(
+                        who.name, style = type.headlineSmall.copy(color = colors.ink), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 26.sp, stepSize = 1.sp),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "@${who.handle}", Modifier.weight(1f, fill = false),
+                        style = if (who.name == who.handle) type.titleLarge else type.bodyMedium,
+                        color = if (who.name == who.handle) colors.ink else colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (profile.pronouns.isNotEmpty()) Text(profile.pronouns, style = type.bodyMedium, color = colors.muted, maxLines = 1)
+                }
+            }
+            // Streaming now: the way to watch, right under who they are.
+            who.liveNow()?.takeIf { who.viewer?.blocking == null && who.viewer?.blockedBy != true }?.let { LiveCard(it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Counted(profile.followersCount, "followers") { actions.model.push(Route.People(who.did, PeopleKind.FOLLOWERS), PeopleKind.FOLLOWERS.title) }
+                Counted(profile.followsCount, "following") { actions.model.push(Route.People(who.did, PeopleKind.FOLLOWING), PeopleKind.FOLLOWING.title) }
+            }
+            if (moderation.notices.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (notice in moderation.notices) {
+                        Text(
+                            notice, Modifier.background(colors.raised, CircleShape).padding(horizontal = 9.dp, vertical = 4.dp),
+                            style = type.titleSmall, color = colors.goldInk,
+                        )
+                    }
+                }
+            }
+            if (profile.description.isNotEmpty()) {
+                RichTextView(profile.description, RichText.detect(profile.description), actions)
+            }
+            // Their links, after their bio, as on the web and the iOS app: not across a block.
+            val blocked = who.viewer?.blocking != null || who.viewer?.blockedBy == true
+            if (profile.links.isNotEmpty() && !blocked) ProfileLinks(profile.links)
+            // That you've muted them, with a way to undo it right there, so a mute is never forgotten, as the iOS app has it.
+            if (who.did != actions.account.did && interactions.viewer(who).muted) MutedNote(interactions.viewer(who).mutedByList != null) {
+                actions.model.act { interactions.toggleMute(who, actions.account, actions.say) }
+            }
+            // Who of those you follow follows them, a tap from the whole list: not on your own.
+            val known = profile.knownFollowers
+            if (known != null && who.did != actions.account.did) KnownFollowersLine(known) {
+                actions.model.push(Route.People(who.did, PeopleKind.KNOWN), PeopleKind.KNOWN.title)
+            }
+        }
+        if (line) Box(Modifier.fillMaxWidth().height(1.dp).background(colors.line))
+    }
+}
+
+/** A count, then its word: the number a step darker. Tapped, the people counted. */
+@Composable
+private fun Counted(count: Int, word: String, open: () -> Unit) {
+    val colors = Parfait.colors
+    Text(
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Show $word", onClick = open).padding(vertical = 2.dp),
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = colors.muted)) { append(compact(count)) }
+            append(" ")
+            append(word)
+        },
+        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = colors.faint,
+    )
+}
+
+/** Laid out `by` higher than it stands, into what's above it: a profile's picture into its banner's fade. */
+private fun Modifier.pullUp(by: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val up = by.roundToPx()
+    layout(placeable.width, (placeable.height - up).coerceAtLeast(0)) { placeable.place(0, -up) }
+}

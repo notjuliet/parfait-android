@@ -1,0 +1,350 @@
+package social.parfait.kit
+
+import java.time.Instant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+class EditingTest {
+    private fun apply(text: String, from: Int, to: Int, kind: Compose.FormatButton): Pair<String, String> {
+        val change = Compose.format(text, Span(from, to), kind)
+        val after = text.replaceRange(change.range.start, change.range.end, change.text)
+        return after to after.substring(change.select.start, change.select.end)
+    }
+
+    @Test
+    fun aButtonTurnsFormattingOnAndOff() {
+        assertEquals("so **very** nice" to "very", apply("so very nice", 2, 8, Compose.FormatButton.BOLD))
+        assertEquals("so very nice" to "very", apply("so **very** nice", 5, 9, Compose.FormatButton.BOLD))
+        assertEquals("so very nice" to "very", apply("so **very** nice", 3, 11, Compose.FormatButton.BOLD))
+        assertEquals("***very***" to "very", apply("**very**", 2, 6, Compose.FormatButton.ITALIC))
+        assertEquals("**very**" to "very", apply("***very***", 3, 7, Compose.FormatButton.ITALIC))
+        assertEquals("a ||||" to "", apply("a ", 2, 2, Compose.FormatButton.SPOILER))
+        val link = Compose.format("see docs", Span(4, 8), Compose.FormatButton.LINK)
+        assertTrue(link.text == "[docs]()" && link.select == Span(11, 11))
+    }
+
+    @Test
+    fun theMentionBeingTypedIsFound() {
+        assertEquals("jul" to 3, Compose.mentionBeingTyped("hi @jul", 7))
+        assertEquals("", Compose.mentionBeingTyped("hi @", 4)?.first)
+        assertNull(Compose.mentionBeingTyped("mail a@b", 8))
+        assertNull(Compose.mentionBeingTyped("hi @jul ", 8))
+    }
+
+    @Test
+    fun whatsWrittenIsMarkedForShowing() {
+        val text = "a **b** #c `d`"
+        val marks = Compose.marks(text).map { (span, mark) -> "${text.substring(span.start, span.end)}=${mark.name.lowercase()}" }
+        assertEquals(setOf("#c=linked", "**=faint", "b=bold", "`=faint", "d=code"), marks.toSet())
+    }
+}
+
+class ThreadDraftTest {
+    @Test
+    fun aThreadIsItsFirstPostAndThoseAfter() {
+        val list = DraftList()
+        list.start("d", "did:plc:me")
+        list.write("one", "d")
+        assertEquals("d~b", list.addPost("d", partId = "b"))
+        val third = list.addPost("d", partId = "c")!!
+        list.write("three", third)
+        val early = list.addPost("d", after = "d", text = "early", partId = "a")!!
+        assertEquals(listOf("d", early, "d~b", third), list.parts("d").map { it.id })
+        assertEquals(listOf("one", "early", "three"), list.outgoing("d").map { it.text })
+        assertTrue(list.canSend("d"))
+        assertEquals(listOf("d"), list.listed("did:plc:me").map { it.id })
+        list.removePost(early)
+        assertEquals(listOf("d~b", third), list["d"]?.more)
+        list.discard("d")
+        assertNull(list[third])
+    }
+
+    @Test
+    fun aDraftCarriedToAnotherAccountGoesWholeAndIsSyncedAfresh() {
+        val list = DraftList()
+        list.start("d", "did:plc:me")
+        list.write("one", "d")
+        val second = list.addPost("d", partId = "b")!!
+        list.write("two", second)
+        list.update("d") { it.copy(remoteId = "remote", syncedAs = "sent") }
+        list.carry("d", "did:plc:other")
+        assertTrue(list.parts("d").all { it.account == "did:plc:other" && it.remoteId == null && it.syncedAs == null })
+        assertEquals(listOf("d"), list.listed("did:plc:other").map { it.id })
+        assertTrue(list.listed("did:plc:me").isEmpty())
+    }
+
+    @Test
+    fun aThreadIsKeptForWhatAnyPostHolds() {
+        val list = DraftList()
+        list.start("d", "did:plc:me")
+        val second = list.addPost("d", partId = "b")!!
+        assertFalse(list.worthKeeping("d"))
+        list.write("later words", second)
+        assertTrue(list.worthKeeping("d"))
+        assertFalse(list.canSend("d"))
+        list.write("first", "d")
+        list.write("x".repeat(301), second)
+        assertFalse(list.canSend("d"))
+        // Posted already, it isn't looked at again.
+        list.update(second) { it.copy(sent = RecordRef("at://x", "c")) }
+        assertTrue(list.canSend("d"))
+    }
+
+    @Test
+    fun pruningTakesEmptyPostsOutOfThreadsLeft() {
+        val list = DraftList()
+        list.start("d", "did:plc:me")
+        list.write("kept", "d")
+        val empty = list.addPost("d", partId = "b")!!
+        list.start("e", "did:plc:me")
+        list.addPost("e", partId = "x")
+        list.prune(setOf("d"))
+        assertNotNull(list[empty])
+        assertTrue(list["e"] == null && list["e~x"] == null)
+        list.prune()
+        assertNull(list[empty])
+        assertEquals(true, list["d"]?.more?.isEmpty())
+    }
+
+    @Test
+    fun aLongPostSplitsWhereItReads() {
+        val sentence = "This is a sentence of some length that says a thing. "
+        val long = sentence.repeat(12).trim()
+        val posts = Compose.splitIntoPosts(long)
+        assertTrue(posts.size > 1)
+        assertTrue(posts.all { Compose.remaining(it) >= 0 })
+        assertTrue(posts.dropLast(1).all { it.endsWith(".") })
+        assertEquals(long, posts.joinToString(" "))
+        val paragraphs = "word ".repeat(40) + "end.\n\n" + "more ".repeat(40)
+        assertEquals(true, Compose.splitIntoPosts(paragraphs).firstOrNull()?.endsWith("end."))
+        assertEquals(listOf(300, 300, 100), Compose.splitIntoPosts("a".repeat(700)).map { it.length })
+        assertEquals(listOf("short"), Compose.splitIntoPosts("short"))
+    }
+
+    @Test
+    fun splittingADraftPutsTheRestRightAfter() {
+        val list = DraftList()
+        list.start("d", "did:plc:me")
+        val tail = list.addPost("d", text = "tail", partId = "z")!!
+        list.write("A sentence here. ".repeat(30), "d")
+        assertTrue(list.split("d"))
+        val parts = list.parts("d")
+        assertTrue(parts.size > 2)
+        assertEquals(tail, parts.last().id)
+        assertTrue(parts.all { Compose.remaining(it.text) >= 0 })
+        assertFalse(list.split("d"))
+    }
+}
+
+class DraftSyncTest {
+    private val me = "did:plc:me"
+    private val device = "phone"
+
+    private fun view(id: String, texts: List<String>, seconds: Long, media: Boolean = false): DraftSync.View {
+        val posts = texts.mapIndexed { index, text ->
+            if (index == 0 && media) """{ "text": "$text", "embedImages": [ { "localRef": { "path": "web/x/1" } } ] }""" else """{ "text": "$text" }"""
+        }
+        return DraftSync.View.read(
+            ParfaitJson.parseToJsonElement(
+                """{ "id": "$id", "createdAt": "2026-11-28T10:00:00Z", "updatedAt": "${Instant.ofEpochSecond(seconds)}",
+                  "draft": { "posts": [${posts.joinToString(",")}], "postgateEmbeddingRules": [ { "${'$'}type": "app.bsky.feed.postgate#disableRule" } ] } }"""
+            ) as JsonObject
+        )
+    }
+
+    @Test
+    fun aDraftWrittenElsewhereArrivesWithItsThreadAndSaysWhereItsPicturesAre() {
+        val list = DraftList()
+        val outcome = list.merge(listOf(view("r1", listOf("first", "second"), 1_000, media = true)), me, emptySet(), device, newId = { "new" })
+        val made = list.parts("new")
+        assertEquals(listOf("first", "second"), made.map { it.text })
+        assertTrue(made[0].remoteId == "r1" && made[0].elsewhere != null && made[0].interaction?.quotes == false)
+        assertFalse(list.changedHere("new", device))
+        assertTrue(outcome.push.isEmpty())
+    }
+
+    @Test
+    fun aChangeThereIsTakenUnlessItsChangedHereToo() {
+        val list = DraftList()
+        list.merge(listOf(view("r1", listOf("v1"), 1_000)), me, emptySet(), device, newId = { "d" })
+        list.merge(listOf(view("r1", listOf("v2"), 2_000)), me, emptySet(), device)
+        assertEquals("v2", list["d"]?.text)
+        list.write("mine", "d")
+        list.merge(listOf(view("r1", listOf("v3"), 3_000)), me, emptySet(), device)
+        assertEquals("mine", list["d"]?.text)
+    }
+
+    @Test
+    fun goneThereGoesHereAndOnesNotThereYetAreToBeSent() {
+        val list = DraftList()
+        list.merge(listOf(view("r1", listOf("kept"), 1_000)), me, emptySet(), device, newId = { "d" })
+        list.start("local", me)
+        list.write("written here", "local")
+        val outcome = list.merge(listOf(view("r2", listOf("taken off"), 1_000)), me, setOf("r2"), device)
+        assertNull(list["d"])
+        assertTrue(outcome.push == listOf("local") && outcome.delete == listOf("r2") && outcome.dropped.map { it.id } == listOf("d"))
+    }
+
+    @Test
+    fun aDraftIsKeptOnBlueskyAsTheWebKeepsIt() {
+        val list = DraftList()
+        list.start("d", me)
+        list.write("hello", "d")
+        list.update("d") { it.copy(interaction = PostInteraction(listOf(PostInteraction.ReplyRule.Following), quotes = true), langs = listOf("en")) }
+        val remote = assertNotNull(DraftSync.remote("d", list, device))
+        assertEquals("hello", remote.arr("posts")!!.objects.first().str("text"))
+        assertEquals("app.bsky.feed.threadgate#followingRule", remote.arr("threadgateAllow")!!.objects.first().str("\$type"))
+        assertTrue(remote["postgateEmbeddingRules"] == null && remote.str("deviceName") == "parfait")
+        list.start(Draft.replyId("at://x"), me, reply = ReplyRefs(RecordRef("a", "c"), RecordRef("a", "c")))
+        assertNull(DraftSync.remote(Draft.replyId("at://x"), list, device))
+    }
+
+    @Test
+    fun aPageCameBackAgainIsntTakenForMoreDrafts() = runTest {
+        var asked = 0
+        val server = Recorder {
+            asked += 1
+            200 to """{ "cursor": "c$asked", "drafts": [ { "id": "d1", "createdAt": "2026-11-28T10:00:00Z", "updatedAt": "2026-11-28T10:00:00Z", "draft": { "posts": [ { "text": "hi" } ] } } ] }"""
+        }
+        assertEquals(listOf("d1"), XrpcClient(server).remoteDrafts().map { it.id })
+        assertEquals(2, asked)
+    }
+}
+
+class RecordCidTest {
+    /** Records and their versions as the web app works them out (@atcute/cbor, @atcute/cid). */
+    private val fromTheWeb = listOf(
+        """{"${'$'}type": "app.bsky.feed.post", "text": "hello", "createdAt": "2026-12-01T15:00:00.000Z"}""" to
+            "bafyreigskwe6mv4dp2buknvucji3772uu5inho3u2nwjim3hh44axwqcii",
+        """{"${'$'}type": "app.bsky.feed.post", "text": "héllo 🧁 wörld — “quotes” 👩‍👩‍👧", "langs": ["fr", "en"], "createdAt": "2026-12-01T15:00:00.123Z"}""" to
+            "bafyreichrvbmn52oilv7lwlwxjjwzai4s72t2ub62yd7vot4bda7a73qg4",
+        """{"${'$'}type": "app.bsky.feed.post", "text": "see example.com and @pds.ls #tag", "facets": [{"index": {"byteStart": 4, "byteEnd": 15}, "features": [{"${'$'}type": "app.bsky.richtext.facet#link", "uri": "https://example.com"}]}, {"index": {"byteStart": 20, "byteEnd": 27}, "features": [{"${'$'}type": "app.bsky.richtext.facet#mention", "did": "did:plc:abc123"}]}, {"index": {"byteStart": 28, "byteEnd": 32}, "features": [{"${'$'}type": "app.bsky.richtext.facet#tag", "tag": "tag"}]}], "createdAt": "2026-12-01T15:00:00.000Z"}""" to
+            "bafyreidaylwifeb2jlgnwpilul2l4p4acz26ktqhnaz6lv6sily7naydzm",
+        """{"${'$'}type": "app.bsky.feed.post", "text": "reply", "reply": {"root": {"uri": "at://did:plc:a/app.bsky.feed.post/3abc", "cid": "bafyreie5737gdxlw5i64vzichcalba3z2v5n6icifvx5xytvske7mr3hpm"}, "parent": {"uri": "at://did:plc:a/app.bsky.feed.post/3abd", "cid": "bafyreie5737gdxlw5i64vzichcalba3z2v5n6icifvx5xytvske7mr3hpm"}}, "createdAt": "2026-12-01T15:00:00.000Z"}""" to
+            "bafyreigjgvadwohi2kv2eazcdu773ktl5pgwfxamykmeafzo3vvohuhfru",
+        """{"${'$'}type": "app.bsky.feed.post", "text": "", "embed": {"${'$'}type": "app.bsky.embed.images", "images": [{"alt": "a cat", "image": {"${'$'}type": "blob", "ref": {"${'$'}link": "bafkreigh2akiscaildcqabsyg3dfr6chu3fgpregiymsck7e7aqa4s52zy"}, "mimeType": "image/jpeg", "size": 123456}, "aspectRatio": {"width": 4000, "height": 3000}}]}, "labels": {"${'$'}type": "com.atproto.label.defs#selfLabels", "values": [{"val": "nudity"}]}, "createdAt": "2026-12-01T15:00:00.000Z"}""" to
+            "bafyreibiqda3dvsnfqoz3zdfyslpq2zjqdanrv4loihmuhzvmx2awf5z6m",
+        """{"a": 1, "bb": -1, "ccc": -1000, "dd": true, "e": false, "f": null, "zz": 70000, "y": 4294967296, "é": "x", "long-key": [1, 2, [3]], "${'$'}bytes-not": "x"}""" to
+            "bafyreiekob4qaonwkiy7xutb57zt5tufyjwf6rsmycxyajqtnav4mq3nmy",
+    )
+
+    @Test
+    fun aRecordsVersionIsTheWebsOwn() {
+        for ((json, cid) in fromTheWeb) assertEquals(cid, RecordCid.of(ParfaitJson.parseToJsonElement(json)), json)
+    }
+
+    @Test
+    fun base32GoesBothWays() {
+        val bytes = ByteArray(41) { it.toByte() }
+        assertTrue(bytes.contentEquals(Base32.decode(Base32.encode(bytes))))
+    }
+}
+
+class ThreadInOneWriteTest {
+    /** Takes one write, as Bluesky does: each record kept, its version worked out from it. */
+    private class Repo {
+        val writes = mutableListOf<JsonObject>()
+        val asked = mutableListOf<String>()
+        val transport = XrpcTransport { request ->
+            asked += request.nsid
+            val input = ParfaitJson.parseToJsonElement(request.body!!.decodeToString()) as JsonObject
+            val results = input.arr("writes")!!.objects.map { write ->
+                writes += write
+                json("uri" to "at://did:plc:me/${write.need("collection")}/${write.need("rkey")}", "cid" to RecordCid.of(write.needObject("value")))
+            }
+            HttpAnswer(200, okhttp3.Headers.headersOf(), json("results" to results).toString().encodeToByteArray())
+        }
+    }
+
+    private fun reply(write: JsonObject): Triple<String?, String?, String?> {
+        val reply = write.needObject("value").obj("reply") ?: return Triple(null, null, null)
+        return Triple(reply.needObject("root").str("uri"), reply.needObject("parent").str("uri"), reply.needObject("parent").str("cid"))
+    }
+
+    @Test
+    fun eachPostAnswersTheOneBeforeByItsVersionAsStored() = runTest {
+        val repo = Repo()
+        val answered = RecordRef("at://did:plc:a/app.bsky.feed.post/3aaa", "bafyreie5737gdxlw5i64vzichcalba3z2v5n6icifvx5xytvske7mr3hpm")
+        val guest = XrpcClient(Recorder { 400 to "{}" })
+        val made = XrpcClient(repo.transport).postThread(
+            listOf(
+                ThreadPart("one 🧁", interaction = PostInteraction(emptyList(), quotes = false), langs = listOf("en")),
+                ThreadPart("two, see example.com", langs = listOf("en")),
+                ThreadPart("three", langs = listOf("en")),
+            ),
+            ReplyRefs(answered, answered), "did:plc:me", guest,
+        )
+        assertEquals(listOf("com.atproto.repo.applyWrites"), repo.asked)
+        val posts = repo.writes.filter { it.str("collection") == "app.bsky.feed.post" }
+        assertTrue(posts.size == 3 && made.size == 3)
+        assertEquals(5, repo.writes.size)
+        assertEquals(answered.uri, reply(posts[0]).second)
+        for (index in 1 until 3) {
+            assertEquals(answered.uri, reply(posts[index]).first)
+            assertEquals(made[index - 1].uri, reply(posts[index]).second)
+            assertEquals(made[index - 1].cid, reply(posts[index]).third)
+        }
+    }
+
+    @Test
+    fun aNewThreadIsRootedAtItsFirstPost() = runTest {
+        val repo = Repo()
+        val made = XrpcClient(repo.transport).postThread(listOf(ThreadPart("start"), ThreadPart("more")), did = "did:plc:me", resolver = XrpcClient(Recorder { 400 to "{}" }))
+        val root = repo.writes.last().needObject("value").needObject("reply").needObject("root")
+        assertEquals(made[0].uri, root.str("uri"))
+        assertEquals(made[0].cid, root.str("cid"))
+    }
+}
+
+class TrackersTest {
+    /** Links and text, and what the web makes of them without their trackers (its lib/trackers.ts). */
+    private val fromTheWeb = listOf(
+        Triple("https://example.com/a?utm_source=x&id=3", "https://example.com/a?id=3", "https://example.com/a?id=3"),
+        Triple("https://example.com/a?id=3&UTM_Medium=y#top", "https://example.com/a?id=3#top", "https://example.com/a?id=3#top"),
+        Triple("https://example.com/a?utm_source=x#top", "https://example.com/a#top", "https://example.com/a#top"),
+        Triple("https://youtu.be/abc?si=XYZ&t=42", "https://youtu.be/abc?t=42", "https://youtu.be/abc?t=42"),
+        Triple("https://www.youtube.com/watch?v=abc&si=XYZ&pp=ygU", "https://www.youtube.com/watch?v=abc", "https://www.youtube.com/watch?v=abc"),
+        Triple("https://open.spotify.com/track/1?si=abc&context=spotify", "https://open.spotify.com/track/1", "https://open.spotify.com/track/1"),
+        Triple("https://x.com/user/status/1?s=20&t=abc", "https://x.com/user/status/1", "https://x.com/user/status/1"),
+        Triple("https://example.com/page?s=20&t=abc", "https://example.com/page?s=20&t=abc", "https://example.com/page?s=20&t=abc"),
+        Triple("https://shop.example/p?fbclid=1&gclid=2&color=red", "https://shop.example/p?color=red", "https://shop.example/p?color=red"),
+        Triple("https://example.com/?igsh=abc", "https://example.com/", "https://example.com/"),
+        Triple("https://example.com/plain", "https://example.com/plain", "https://example.com/plain"),
+        Triple("not a url", "not a url", "not a url"),
+        Triple(
+            "look https://example.com/a?utm_campaign=z. and (https://example.com/b?fbclid=1) then https://en.wikipedia.org/wiki/Foo_(bar)?utm_source=x!",
+            "look https://example.com/a?utm_campaign=z. and (https://example.com/b?fbclid=1) then https://en.wikipedia.org/wiki/Foo_(bar)?utm_source=x!",
+            "look https://example.com/a. and (https://example.com/b) then https://en.wikipedia.org/wiki/Foo_(bar)!",
+        ),
+        Triple(
+            "two https://a.example/x?si=1 https://youtube.com/watch?v=1&si=2, done",
+            "two https://a.example/x?si=1 https://youtube.com/watch?v=1&si=2, done",
+            "two https://a.example/x?si=1 https://youtube.com/watch?v=1, done",
+        ),
+        Triple("https://example.com/s?q=a%20b&utm_source=x", "https://example.com/s?q=a%20b", "https://example.com/s?q=a%20b"),
+        Triple("https://example.com/s?q=a+b&&utm_source=x&x=1", "https://example.com/s?q=a+b&&x=1", "https://example.com/s?q=a+b&&x=1"),
+        Triple("https://example.com?si=1&utm_source=x", "https://example.com?si=1", "https://example.com?si=1"),
+        Triple("https://youtube.com/watch?v=1&%73i=2", "https://youtube.com/watch?v=1", "https://youtube.com/watch?v=1"),
+        Triple("https://a.com/p?utm_source=x&", "https://a.com/p", "https://a.com/p"),
+        Triple("https://a.com/#/route?utm_source=x", "https://a.com/#/route?utm_source=x", "https://a.com/#/route?utm_source=x"),
+        Triple("https://a.com/p?id=1&utm_source=x#/r?si=2", "https://a.com/p?id=1#/r?si=2", "https://a.com/p?id=1#/r?si=2"),
+    )
+
+    @Test
+    fun trackersComeOutAsOnTheWeb() {
+        for ((text, url, all) in fromTheWeb) {
+            assertEquals(url, Trackers.untrackedUrl(text), text)
+            assertEquals(all, Trackers.untracked(text), text)
+        }
+    }
+}
+
+@Suppress("unused")
+private val unused = JsonPrimitive(0)

@@ -1,0 +1,572 @@
+package social.parfait.android.ui
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import java.net.URL
+import java.util.Locale
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import social.parfait.android.AccountContext
+import social.parfait.android.AppModel
+import social.parfait.android.PictureFitting
+import social.parfait.android.keepGif
+import social.parfait.android.keepVideo
+import social.parfait.kit.AltText
+import social.parfait.kit.BlobRef
+import social.parfait.kit.Compose
+import social.parfait.kit.CropFrame
+import social.parfait.kit.Draft
+import social.parfait.kit.LinkCard
+import social.parfait.kit.PostCard
+import social.parfait.kit.PostImage
+import social.parfait.kit.PostInteraction
+import social.parfait.kit.PostVideo
+import social.parfait.kit.PostView
+import social.parfait.kit.ProfileBasic
+import social.parfait.kit.RecordRef
+import social.parfait.kit.Span
+import social.parfait.kit.ThreadPart
+import social.parfait.kit.VideoCaptions
+import social.parfait.kit.didOf
+import social.parfait.kit.of
+import social.parfait.kit.post
+import social.parfait.kit.postThread
+import social.parfait.kit.posts
+import social.parfait.kit.quietly
+import social.parfait.kit.uploadBlob
+import social.parfait.kit.uploadVideo
+
+/** What's being written, as it was asked for: a new post, quoting one or not; a reply; or a draft carried on. */
+data class Writing(val replyTo: PostView? = null, val quote: PostView? = null, val draft: String? = null, val text: String? = null)
+
+/**
+ * A post being written, its thread's posts with it, as the iOS app's Writing keeps one: each post's words as they're
+ * typed, with the caret; what each one's first link is (a page's card, or a post, which is quoted instead); a video on
+ * its way up; and sending the whole of it. What's written is kept in the draft as it's typed, so it's there to come
+ * back to.
+ */
+@Stable
+class Writer(val model: AppModel, val account: AccountContext, val id: String, val replyTo: PostView?) {
+    /** What a post's first link was found to be. */
+    sealed interface Found {
+        val link: String
+
+        data class Card(val card: LinkCard, override val link: String) : Found
+
+        data class Quote(val post: PostView, override val link: String) : Found
+    }
+
+    /** Each post's words, with the caret and what's selected, as its field has them. */
+    val fields = mutableStateMapOf<String, TextFieldState>()
+
+    /** The post being typed in: what the toolbar acts on. */
+    var focused by mutableStateOf(id)
+
+    val found = mutableStateMapOf<String, Found>()
+
+    /** How far each post's video has got on its way to Bluesky. */
+    val uploading = mutableStateMapOf<String, Float>()
+    private val uploads = mutableMapOf<String, Deferred<BlobRef>>()
+
+    /** Pictures being made ready: sending waits for them. */
+    var preparing by mutableIntStateOf(0)
+    var sending by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+
+    val parts: List<Draft> get() = model.drafts.parts(id)
+    val first: Draft? get() = model.drafts.drafts[id]
+
+    fun draft(part: String): Draft? = model.drafts.drafts[part]
+
+    /** A post's field; one not made yet (its post only just added), as its draft has it, until [sync] makes it. */
+    fun field(part: String): TextFieldState = fields[part] ?: TextFieldState(draft(part)?.text ?: "")
+
+    /** A post's words as they are now. */
+    fun text(part: String): String = field(part).text.toString()
+
+    /** Fields for posts the draft has that aren't here yet, and words changed from outside (a post split). */
+    fun sync() {
+        for (part in parts) {
+            val now = fields[part.id]
+            if (now == null) fields[part.id] = TextFieldState(part.text, TextRange(part.text.length))
+            else if (now.text.toString() != part.text) now.setTextAndPlaceCursorAtEnd(part.text)
+        }
+        for (gone in fields.keys - parts.map { it.id }.toSet()) fields.remove(gone)
+    }
+
+    /**
+     * What's typed, kept in the drafts: those whose words have changed since. Done as typing rests, and before anything
+     * that works from the drafts (a post added, split or taken out), so none of it goes back to older words.
+     */
+    fun keep() {
+        val changed = fields.mapValues { it.value.text.toString() }.filter { (part, text) -> draft(part)?.text != text }
+        if (changed.isEmpty()) return
+        model.changeDrafts { for ((part, text) in changed) write(text, part) }
+    }
+
+    /** Puts a formatting's markers around what's selected in the post being typed in, or takes them off. */
+    fun format(kind: Compose.FormatButton) {
+        val state = field(focused)
+        val selected = state.selection
+        val change = Compose.format(state.text.toString(), Span(selected.min, selected.max), kind)
+        state.edit {
+            replace(change.range.start, change.range.end, change.text)
+            selection = TextRange(change.select.start, change.select.end)
+        }
+    }
+
+    /** The time with its zone the caret's in, in the post being typed in, if it's in one. */
+    fun timeTyped(): Compose.WrittenTime? {
+        val state = field(focused)
+        if (!state.selection.collapsed) return null
+        return Compose.time(state.text.toString(), state.selection.start)
+    }
+
+    /**
+     * The time the caret's in shown in each reader's own time, or kept as written: a backslash before it, typed in for
+     * you, or taken away, the caret staying where it was in the words.
+     */
+    fun toggleTime() {
+        val state = field(focused)
+        val time = timeTyped() ?: return
+        val caret = state.selection.start
+        state.edit {
+            if (time.kept) {
+                replace(time.at - 1, time.at, "")
+                selection = TextRange(maxOf(caret - 1, time.at - 1))
+            } else {
+                replace(time.at, time.at, "\\")
+                selection = TextRange(if (caret >= time.at) caret + 1 else caret)
+            }
+        }
+    }
+
+    /** The @handle being typed just before the caret, if any: what to suggest people for. */
+    fun mentionTyped(): Pair<String, Int>? {
+        val state = field(focused)
+        if (!state.selection.collapsed) return null
+        return Compose.mentionBeingTyped(state.text.toString(), state.selection.start)
+    }
+
+    /** Finishes the mention being typed with someone's handle. */
+    fun mention(who: ProfileBasic) {
+        val state = field(focused)
+        val (_, start) = mentionTyped() ?: return
+        val handle = "@${who.handle} "
+        val caret = state.selection.start
+        state.edit {
+            replace(start, caret, handle)
+            selection = TextRange(start + handle.length)
+        }
+    }
+
+    /** A post after the one being typed in, making it a thread: typed in next. */
+    fun addPost() {
+        keep()
+        var made: String? = null
+        model.changeDrafts { made = addPost(id, after = focused) }
+        sync()
+        made?.let { focused = it }
+    }
+
+    fun removePost(part: String) {
+        keep()
+        val all = parts.map { it.id }
+        val before = all.getOrNull(all.indexOf(part) - 1) ?: id
+        filesOf(part).forEach(model.draftFiles::delete)
+        model.changeDrafts { removePost(part) }
+        found.remove(part)
+        sync()
+        if (focused == part) focused = before
+    }
+
+    /** A post too long for one, made a thread: as few posts as it takes. */
+    fun split(part: String) {
+        keep()
+        model.changeDrafts { split(part) }
+        sync()
+    }
+
+    private fun filesOf(part: String): List<String> {
+        val draft = draft(part) ?: return emptyList()
+        return draft.images.map { it.id } + listOfNotNull(draft.video?.id)
+    }
+
+    /** Throws the draft away, its files with it. */
+    fun discard() {
+        parts.flatMap { filesOf(it.id) }.forEach(model.draftFiles::delete)
+        model.changeDrafts { discard(id) }
+    }
+
+    // What it goes out with
+
+    /** Pictures picked, made ready to send; or a video, the one thing added, where there are no pictures yet. */
+    suspend fun add(context: Context, picked: List<Uri>) {
+        val part = focused
+        for (uri in picked) {
+            val draft = draft(part) ?: return
+            val kind = context.contentResolver.getType(uri) ?: ""
+            // A GIF goes as a video, as Bluesky's own app sends one, so it moves.
+            val gif = kind == "image/gif"
+            if (kind.startsWith("video/") || gif) {
+                if (draft.images.isEmpty() && draft.video == null && draft.gif == null) addVideo(context, part, uri, gif)
+                else if (gif) error = "A post can have one GIF, or pictures, not both."
+                return
+            }
+            if (draft.roomForImages <= 0) return
+            preparing++
+            try {
+                val fitted = withContext(Dispatchers.IO) {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't read the picture.")
+                    PictureFitting.fit(bytes)
+                }
+                val file = UUID.randomUUID().toString()
+                withContext(Dispatchers.IO) { model.draftFiles.write(file, fitted.data) }
+                model.changeDrafts { attach(Draft.Attached(file, "", fitted.width, fitted.height, fitted.mime), part) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message ?: "Couldn't add the picture."
+            } finally {
+                preparing--
+            }
+        }
+    }
+
+    private suspend fun addVideo(context: Context, part: String, uri: Uri, gif: Boolean = false) {
+        val file = UUID.randomUUID().toString()
+        preparing++
+        try {
+            val picked = withContext(Dispatchers.IO) {
+                if (gif) context.keepGif(uri, model.draftFiles.file(file)) else context.keepVideo(uri, model.draftFiles.file(file))
+            }
+            model.changeDrafts { update(part) { it.copy(video = Draft.Video(file, width = picked.width, height = picked.height, mime = picked.mime), updatedAt = java.time.Instant.now()) } }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            model.draftFiles.delete(file)
+            error = failure.message ?: if (gif) "That GIF couldn't be read." else "Couldn't add the video."
+            return
+        } finally {
+            preparing--
+        }
+        // Sent as soon as it's added, as the iOS app does, so it's likely there by the time the post is written.
+        upload(part)
+    }
+
+    /** A post's video on its way to Bluesky, started if it isn't yet: what sending waits on. */
+    private fun upload(part: String): Deferred<BlobRef> = uploads[part]?.takeIf { !it.isCancelled } ?: model.later {
+        val video = draft(part)?.video ?: error("There's no video to send.")
+        video.stored(account.did)?.let { return@later it }
+        val pds = account.session?.data?.pds ?: error("Sign in again to send a video.")
+        uploading[part] = 0f
+        try {
+            val blob = account.client.uploadVideo(model.draftFiles.file(video.id), video.mime, account.did, pds) { progress ->
+                uploading[part] = progress.fraction.toFloat()
+            }
+            model.changeDrafts { update(part) { it.copy(video = it.video?.copy(uploaded = Draft.Video.Uploaded(account.did, blob))) } }
+            blob
+        } catch (failure: Exception) {
+            uploads.remove(part)
+            if (failure !is CancellationException) error = failure.message ?: "Couldn't send the video."
+            throw failure
+        } finally {
+            uploading.remove(part)
+        }
+    }.also { uploads[part] = it }
+
+    /** Posts whose pictures are being described by parfait just now, and those where that didn't work. */
+    var describing by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var describeFailed by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    /**
+     * Pictures still without a description: theirs written for you by parfait, with Claude, as the web and the iOS app do,
+     * all at once, in the post's language, the post's words and what it answers given to help. Each is then a tap away
+     * from being checked and changed.
+     */
+    fun generateAlt(part: String) {
+        val missing = draft(part)?.images?.filter { Compose.trimmed(it.alt).isEmpty() }.orEmpty()
+        if (missing.isEmpty() || part in describing) return
+        describing = describing + part
+        describeFailed = describeFailed - part
+        model.act {
+            var failed = false
+            for (picture in missing) {
+                try {
+                    val small = smallForDescribing(model.draftFiles.file(picture.id))
+                    val words = text(part).takeIf { it.isNotBlank() }
+                    val written = AltText.describe(small, langs().first(), words, replyTo?.record?.text)
+                    model.changeDrafts { describe(picture.id, part, written) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    failed = true
+                }
+            }
+            describing = describing - part
+            if (failed) describeFailed = describeFailed + part
+        }
+    }
+
+    /**
+     * One picture's description, written by parfait with Claude as all of them are (see [generateAlt]), to be checked and
+     * changed before it's kept: from the picture alone, its post's words beside it.
+     */
+    suspend fun writeAlt(part: String, picture: String): String {
+        val small = smallForDescribing(model.draftFiles.file(picture))
+        val words = text(part).takeIf { it.isNotBlank() }
+        return AltText.describe(small, langs().first(), words, replyTo?.record?.text)
+    }
+
+    fun removePicture(part: String, picture: String) {
+        model.draftFiles.delete(picture)
+        model.draftFiles.delete("$picture.original")
+        model.changeDrafts { detach(picture, part) }
+    }
+
+    /**
+     * Crops a picture, from the picture as it was added, which is kept beside it to crop again from; or, with nothing (or
+     * the whole of it), puts it back as it was added. As the iOS app does.
+     */
+    suspend fun crop(part: String, picture: String, to: Draft.Crop?) {
+        val about = draft(part)?.images?.firstOrNull { it.id == picture } ?: return
+        val files = model.draftFiles
+        preparing++
+        try {
+            withContext(Dispatchers.IO) {
+                // The first crop: the picture as it was added, put aside.
+                if (about.crop == null) files.write(about.original, files.read(picture))
+                val whole = files.read(about.original)
+                if (to != null && !CropFrame.isWhole(to)) {
+                    val ready = PictureFitting.crop(whole, to)
+                    files.write(picture, ready.data)
+                    withContext(Dispatchers.Main) { model.changeDrafts { recrop(picture, part, ready.width, ready.height, ready.mime, to) } }
+                } else {
+                    // Whole again: as it was added.
+                    val (width, height) = quietly { PictureFitting.size(whole) } ?: (about.width to about.height)
+                    files.write(picture, whole)
+                    files.delete(about.original)
+                    withContext(Dispatchers.Main) { model.changeDrafts { recrop(picture, part, width, height, PictureFitting.mime(whole), null) } }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            error = "Couldn't crop that picture."
+        } finally {
+            preparing--
+        }
+    }
+
+    fun removeVideo(part: String) {
+        uploads.remove(part)?.cancel()
+        draft(part)?.video?.let { video ->
+            model.draftFiles.delete(video.id)
+            video.captions.orEmpty().forEach { model.draftFiles.delete(it.id) }
+        }
+        model.changeDrafts { update(part) { it.copy(video = null) } }
+    }
+
+    /**
+     * Captions files picked for a post's video, as the iOS app takes them: each a WebVTT, no larger than Bluesky takes, kept
+     * as the video is, its language guessed from its name (else what the post's in), as many as Bluesky takes.
+     */
+    suspend fun addCaptions(context: Context, part: String, picked: List<Uri>) {
+        if (draft(part)?.video == null) return
+        var list = draft(part)?.video?.captions.orEmpty()
+        for (uri in picked) {
+            val name = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+                }.getOrNull()
+            } ?: "captions.vtt"
+            if (!name.lowercase().endsWith(".vtt")) {
+                error = "Captions need to be a WebVTT (.vtt) file."
+                continue
+            }
+            if (list.size >= VideoCaptions.MOST) {
+                error = "A video can have up to ${VideoCaptions.MOST} captions files."
+                break
+            }
+            // Read no further than one too many bytes: a larger file isn't taken.
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val read = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (read.size() <= VideoCaptions.MAX_BYTES) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            read.write(buffer, 0, count)
+                        }
+                        read.toByteArray()
+                    }
+                }.getOrNull()
+            }
+            if (bytes == null) {
+                error = "That captions file couldn't be read."
+                continue
+            }
+            if (bytes.size > VideoCaptions.MAX_BYTES) {
+                error = "A captions file can be up to ${VideoCaptions.MAX_BYTES / 1000} KB."
+                continue
+            }
+            val lang = VideoCaptions.language(name, list.map { it.lang }.toSet(), langs() + model.lastLangs)
+            val caption = Draft.Video.Caption("${UUID.randomUUID()}.vtt", lang, name)
+            withContext(Dispatchers.IO) { model.draftFiles.write(caption.id, bytes) }
+            list = list + caption
+        }
+        val kept = list
+        model.changeDrafts { update(part) { it.copy(video = it.video?.copy(captions = kept)) } }
+    }
+
+    fun setCaptionLanguage(part: String, caption: String, lang: String) = model.changeDrafts {
+        update(part) { draft -> draft.copy(video = draft.video?.let { video -> video.copy(captions = video.captions?.map { if (it.id == caption) it.copy(lang = lang) else it }) }) }
+    }
+
+    fun removeCaption(part: String, caption: String) {
+        model.draftFiles.delete(caption)
+        model.changeDrafts { update(part) { draft -> draft.copy(video = draft.video?.let { video -> video.copy(captions = video.captions?.filter { it.id != caption }) }) } }
+    }
+
+    fun setGif(part: String, gif: Draft.Gif?) = model.changeDrafts { update(part) { it.copy(gif = gif) } }
+
+    /** Looks up what a post's first link is: a Bluesky post, quoted as Bluesky's composer quotes one; or a page's card. */
+    suspend fun lookUp(part: String, link: String?) {
+        if (link == null) {
+            found.remove(part)
+            return
+        }
+        if (found[part]?.link == link) return
+        LinkCard.postLink(link)?.let { (actor, key) ->
+            val post = runCatching {
+                val did = account.client.didOf(actor)
+                account.client.posts(listOf("at://$did/app.bsky.feed.post/$key")).firstOrNull()
+            }.getOrNull()
+            if (post != null) {
+                found[part] = Found.Quote(post, link)
+                return
+            }
+        }
+        val card = LinkCard.fetch(link)
+        if (card != null) found[part] = Found.Card(card, link) else found.remove(part)
+    }
+
+    /** Who may reply to the thread and quote it: as chosen for it, else the account's own default. */
+    fun interaction(): PostInteraction = first?.interaction ?: account.preferences?.defaultInteraction ?: PostInteraction.ANYONE
+
+    /** What it's written in: as chosen for it, else the account's own default, else as the last post was, else the phone's language. */
+    fun langs(): List<String> = first?.langs?.takeIf { it.isNotEmpty() } ?: model.startLangs(account.did)
+        ?: model.lastLangs.takeIf { it.isNotEmpty() } ?: listOf(Locale.getDefault().language)
+
+    // Sending
+
+    /** Whether it can go: something in its first post, none too long, and nothing still being made ready. */
+    val canSend: Boolean get() = model.drafts.canSend(id) && preparing == 0 && !sending
+
+    /**
+     * Sends the whole of it, as the iOS app does: every post made ready first (pictures, video and cards with Bluesky
+     * before any post goes out), then all of them in one write, whole or not at all. Where the first went.
+     */
+    suspend fun send(): RecordRef? {
+        keep()
+        if (!canSend) return null
+        sending = true
+        error = null
+        try {
+            val going = model.drafts.outgoing(id)
+            val langs = langs()
+            val chosen = interaction()
+            val pds = account.pds ?: account.client
+            val ready = going.mapIndexed { index, part ->
+                // Only the first says who may reply, for the whole thread; whether it can be quoted is said on each.
+                val interaction = when {
+                    chosen == PostInteraction.ANYONE -> null
+                    index == 0 && !part.isReply -> chosen
+                    else -> PostInteraction(allow = null, quotes = chosen.quotes)
+                }
+                // Not quoted once it's been said not to be: left a link.
+                val linked = (found[part.id] as? Found.Quote)?.takeIf { !part.noCard }
+                val ownQuote = if (index == 0) part.quote?.ref else null
+                val quote = ownQuote ?: linked?.post?.let { RecordRef(it.uri, it.cid) }
+                // A post linked and quoted: its link goes from the words when it opens or closes them.
+                val text = if (ownQuote == null && linked != null) withoutEdgeLink(part.text, linked.link) else part.text
+                val images = part.images.map { picture ->
+                    val bytes = withContext(Dispatchers.IO) { model.draftFiles.read(picture.id) }
+                    PostImage(pds.uploadBlob(bytes, picture.mime), picture.alt, picture.width, picture.height)
+                }
+                val video = part.video?.let { video ->
+                    // Its captions, each a file of its own with the account's server, by language.
+                    val captions = video.captions.orEmpty().map { caption ->
+                        val bytes = withContext(Dispatchers.IO) { model.draftFiles.read(caption.id) }
+                        PostVideo.Caption(caption.lang, pds.uploadBlob(bytes, VideoCaptions.MIME))
+                    }
+                    PostVideo(upload(part.id).await(), video.alt, video.width, video.height, captions, gif = video.isGif)
+                }
+                val card = (part.gif?.card ?: (found[part.id] as? Found.Card)?.card?.takeIf { !part.noCard && images.isEmpty() && video == null })
+                    ?.let { PostCard(it.uri, it.title, it.description, it.image?.let { picture -> thumb(picture, pds) }) }
+                ThreadPart(
+                    text = text, quote = quote, images = images, video = video, card = card, interaction = interaction,
+                    // Warnings are about pictures: without any, there's nothing to warn of.
+                    labels = if (images.isEmpty() && video == null) emptyList() else part.labels,
+                    langs = langs,
+                )
+            }
+            val reply = going.first().reply
+            val sent = if (ready.size == 1) listOf(account.client.post(ready[0], reply, account.did, account.client))
+            else account.client.postThread(ready, reply, account.did, account.client)
+            model.lastLangs = langs
+            discard()
+            return sent.first()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = failure.message ?: "Couldn't post."
+            return null
+        } finally {
+            sending = false
+        }
+    }
+
+    /** A card's picture, fetched and handed to the account's server: none if it can't be. */
+    private suspend fun thumb(address: String, pds: social.parfait.kit.XrpcClient): BlobRef? = try {
+        val fitted = withContext(Dispatchers.IO) { PictureFitting.fit(URL(address).openStream().use { it.readBytes() }, maxBytes = 950_000, maxSide = 2000) }
+        pds.uploadBlob(fitted.data, fitted.mime)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    companion object {
+        /** Words without a link that opens or closes them, as written: the post it leads to is quoted, and shows by its quote. */
+        fun withoutEdgeLink(text: String, link: String): String {
+            val words = text.trim()
+            val bare = link.replace(Regex("(?i)^https?://"), "")
+            for (written in listOf(link, bare)) {
+                if (written.isEmpty()) continue
+                if (words.endsWith(written)) return words.dropLast(written.length).trim()
+                if (words.startsWith(written)) return words.drop(written.length).trim()
+            }
+            return text
+        }
+    }
+}

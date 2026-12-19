@@ -1,0 +1,1106 @@
+package social.parfait.android.ui
+
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import coil3.compose.AsyncImage
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import social.parfait.android.AccountContext
+import social.parfait.android.AppModel
+import social.parfait.kit.Compose
+import social.parfait.kit.Draft
+import social.parfait.kit.ImageLimits
+import social.parfait.kit.LinkCard
+import social.parfait.kit.PostInteraction
+import social.parfait.kit.PostLanguages
+import social.parfait.kit.PostView
+import social.parfait.kit.ProfileBasic
+import social.parfait.kit.RecordRef
+import social.parfait.kit.Trackers
+import social.parfait.kit.VideoCaptions
+import social.parfait.kit.of
+import social.parfait.kit.post
+import social.parfait.kit.posts
+import social.parfait.kit.quietly
+import social.parfait.kit.saveDefaultInteraction
+import social.parfait.kit.suggestPeople
+
+/**
+ * Web addresses put in at once (pasted, most likely) go in without their trackers, as the web and the iOS app put them in,
+ * so the post and its card link to the page itself. Typing, a letter at a time, goes in as it is.
+ */
+private val untracking = InputTransformation {
+    if (length - originalText.length <= 1) return@InputTransformation
+    val now = toString()
+    val clean = Trackers.untracked(now)
+    if (clean == now) return@InputTransformation
+    val caret = (selection.end - (now.length - clean.length)).coerceIn(0, clean.length)
+    replace(0, length, clean)
+    selection = TextRange(caret)
+}
+
+/** How a post being written is shown: its marks as the web and the iOS app show them, the words themselves unchanged. */
+@Composable
+fun rememberMarks(): OutputTransformation {
+    val colors = Parfait.colors
+    return remember(colors) {
+        OutputTransformation {
+            for ((span, mark) in Compose.marks(toString())) {
+                val style = when (mark) {
+                        Compose.Mark.LINKED -> SpanStyle(color = colors.goldInk)
+                        Compose.Mark.FAINT -> SpanStyle(color = colors.faint)
+                        Compose.Mark.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
+                        Compose.Mark.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
+                        Compose.Mark.STRUCK -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+                        Compose.Mark.CODE -> SpanStyle(fontFamily = FontFamily.Monospace, background = colors.raised)
+                    Compose.Mark.SPOILER -> SpanStyle(background = colors.faint.copy(alpha = 0.35f))
+                    // Underlined, dotted, under the field (see DottedTimes): nothing on the words themselves.
+                    Compose.Mark.TIME -> continue
+                }
+                addStyle(style, span.start, span.end)
+            }
+        }
+    }
+}
+
+/** What's open over the writing bar, one at a time. */
+private sealed interface Pending {
+    data object Gif : Pending
+    data object Drafts : Pending
+    data class Describe(val part: String, val picture: String?) : Pending
+}
+
+/**
+ * Writing, as the iOS app has it: a card floating over the page in the bar's place, on top of the keyboard, for a new
+ * post, a quote and a reply alike. Each of its posts a bubble, the words the bubble's whole width; tapped, a bubble is the
+ * one typed in, ringed in gold, and the toolbar under them acts on it: pictures, a GIF, formatting behind Aa, + for the
+ * next post (a thread), a warning, who may reply to a new post, and what it's written in. The bubbles grow to half the
+ * room above the keyboard, then scroll. Over them, what's answered or quoted, tapped to go back to it; under them,
+ * putting it away, as whom it goes, other drafts, and sending all of it. What's written is kept as it's typed: put away,
+ * a reply's there when its post is replied to again, a new post in Drafts. Nothing in it, a swipe down puts it away too.
+ */
+@Composable
+fun WritingBar(
+    model: AppModel, account: AccountContext, writing: Writing, showPost: (PostView) -> Unit, putAway: () -> Unit, sent: (RecordRef) -> Unit,
+    /** Another draft picked, to carry on with in its place. */
+    open: (Writing) -> Unit = {},
+    /** Your other accounts it can go as instead, right where it is, what's written going with it. */
+    others: List<AccountContext> = emptyList(),
+    carryTo: (AccountContext) -> Unit = {},
+    /** Why the account it's from can't reply, said where its errors are, with sending off. */
+    cantReply: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    val id = remember(writing) { writing.draft ?: writing.replyTo?.let { Draft.replyId(it.uri) } ?: UUID.randomUUID().toString() }
+    val post = writing.replyTo
+    // Its draft made as its writer is, before anything's shown of it.
+    val writer = remember(id, account.did) {
+        model.changeDrafts {
+            start(id, account.did, post?.let(Compose::replyRefs), writing.quote?.let { Draft.Quoted.of(it) })
+            // Words shared with the app: what the new post starts with.
+            writing.text?.let { shared -> if (drafts[id]?.text.isNullOrEmpty()) write(Trackers.untracked(shared), id) }
+        }
+        Writer(model, account, id, post).apply { sync() }
+    }
+    // What's typed, kept in the draft as typing rests: there to come back to.
+    LaunchedEffect(writer) {
+        snapshotFlow { writer.fields.mapValues { it.value.text.toString() } }.collect { writer.keep() }
+    }
+    // Left empty: nothing to come back to.
+    DisposableEffect(id) { onDispose { model.changeDrafts { prune() } } }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val colors = Parfait.colors
+    val density = LocalDensity.current
+    val leftHanded = LocalLeftHanded.current
+    var asking by remember { mutableStateOf<Pending?>(null) }
+    var formatting by remember { mutableStateOf(false) }
+    val pickPictures = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ImageLimits.MAX_COUNT)) { picked ->
+        if (picked.isNotEmpty()) scope.launch { writer.add(context, picked) }
+    }
+    // Half the room above the keyboard, at most, for the bubbles.
+    val room = LocalWindowInfo.current.containerSize.height - WindowInsets.ime.getBottom(density) - WindowInsets.statusBars.getTop(density)
+    val most = with(density) { (room / 2).coerceAtLeast(0).toDp() }
+    val away by rememberUpdatedState(putAway)
+    val shape = RoundedCornerShape(26.dp)
+
+    Column(
+        modifier.fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp)
+            // Swiped down with nothing in it: put away, as a sheet would be. Watched, not taken, so the fields and the
+            // bubbles' scrolling still have it.
+            .pointerInput(id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var moved = Offset.Zero
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                        moved = change.position - down.position
+                        if (!change.pressed) break
+                    }
+                    if (moved.y > 50.dp.toPx() && abs(moved.x) < moved.y && !model.drafts.worthKeeping(id)) away()
+                }
+            }
+            .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.22f))
+            .clip(shape)
+            .background(colors.lifted)
+            .border(1.dp, colors.line.copy(alpha = 0.7f), shape)
+            .padding(top = 4.dp, bottom = 6.dp),
+    ) {
+        // What's answered or quoted, as the page under it can be anything once you've moved on: whose post, its first words.
+        (post ?: writing.quote)?.let { about ->
+            Row(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "Show the post") { showPost(about) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(if (post != null) Icons.Reply else Icons.Quote, null, Modifier.size(14.dp), tint = colors.faint)
+                Spacer(Modifier.width(6.dp))
+                Avatar(about.author.avatar, 16)
+                Text("  ${about.author.name}", style = MaterialTheme.typography.labelLarge, color = colors.muted, maxLines = 1)
+                Text(
+                    about.record.text.replace(Regex("\\s+"), " ").takeIf { it.isNotBlank() }?.let { "  $it" } ?: "",
+                    Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } ?: Spacer(Modifier.height(6.dp))
+        val parts = writer.parts
+        LazyColumn(
+            Modifier.fillMaxWidth().heightIn(max = maxOf(most, 132.dp)),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(parts, key = { _, part -> part.id }) { index, part ->
+                PartEditor(writer, part, index, parts.size, account, describe = { picture -> asking = Pending.Describe(part.id, picture) }, bubble = true)
+            }
+        }
+        Suggestions(writer)
+        if (formatting) FormatRow(writer)
+        Toolbar(
+            writer, writing, account,
+            formatting = formatting,
+            toggleFormatting = { formatting = !formatting },
+            pickMedia = {
+                val draft = writer.draft(writer.focused)
+                val kind = if (draft != null && draft.images.isEmpty() && draft.video == null) ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                else ActivityResultContracts.PickVisualMedia.ImageOnly
+                pickPictures.launch(PickVisualMediaRequest(kind))
+            },
+            pickGif = { asking = Pending.Gif },
+            chooseLangs = { langs -> model.changeDrafts { update(id) { it.copy(langs = langs) } } },
+            chooseGates = { interaction -> model.changeDrafts { update(id) { it.copy(interaction = interaction) } } },
+            saveDefaultGates = { interaction ->
+                model.changeDrafts { update(id) { it.copy(interaction = interaction) } }
+                model.act {
+                    try {
+                        (account.pds ?: account.client).saveDefaultInteraction(interaction)
+                        model.refresh(account)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        writer.error = "Couldn't save it as your default"
+                    }
+                }
+            },
+        )
+        writer.error?.let {
+            Text(it, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.bodyMedium, color = colors.live)
+        } ?: cantReply?.let {
+            Text(it, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+        }
+        // Putting it away, as whom it goes, other drafts, and sending all of it; mirrored for a left hand, sending under the thumb.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            val close: @Composable () -> Unit = {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(colors.ink.copy(alpha = 0.06f))
+                        .clickable(onClickLabel = if (post != null) "Close, keeping the reply for this post" else "Close, keeping it in Drafts", onClick = putAway),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Close, "Close", Modifier.size(18.dp), tint = colors.muted) }
+            }
+            // As whom it goes; with other accounts signed in, a way to write as one of them instead, or as the page's own
+            // again, right here, what's written going with it.
+            val who: @Composable () -> Unit = {
+                var choosing by remember { mutableStateOf(false) }
+                val switchable = others.isNotEmpty()
+                Box {
+                    Row(
+                        Modifier.clip(CircleShape)
+                            .clickable(enabled = switchable, onClickLabel = "Write as another account") { choosing = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Avatar(account.profile?.avatar, 22)
+                        Text(
+                            "  @${account.profile?.handle ?: account.name}", style = MaterialTheme.typography.bodySmall, color = colors.faint,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        if (switchable) Icon(Icons.Expand, null, Modifier.padding(start = 2.dp).size(13.dp), tint = colors.faint)
+                    }
+                    DropdownMenu(choosing, { choosing = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                        for (other in others) {
+                            DropdownMenuItem(
+                                { MenuText(other.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                { choosing = false; writer.keep(); carryTo(other) },
+                                leadingIcon = { Avatar(other.profile?.avatar, 24, name = other.name) },
+                            )
+                        }
+                    }
+                }
+            }
+            // A new post's other drafts a tap away, what's written here kept among them when another's picked.
+            val drafts: @Composable () -> Unit = {
+                val count = model.drafts.listed(account.did).count { it.id != id }
+                if (post == null && count > 0) {
+                    Box(
+                        Modifier.padding(horizontal = 6.dp).size(36.dp).clip(CircleShape).background(colors.ink.copy(alpha = 0.06f))
+                            .clickable(onClickLabel = "Drafts, $count") { asking = Pending.Drafts },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Drafts, "Drafts", Modifier.size(18.dp), tint = colors.muted) }
+                }
+            }
+            val send: @Composable () -> Unit = {
+                Button(
+                    { scope.launch { writer.send()?.let(sent) } },
+                    enabled = writer.canSend && !writer.sending && cantReply == null,
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    modifier = Modifier.height(36.dp),
+                ) {
+                    val word = if (post != null) "Reply" else "Post"
+                    if (writer.sending) CircularProgressIndicator(Modifier.size(16.dp), color = colors.paper, strokeWidth = 2.dp)
+                    else Text(if (parts.size > 1) "$word  ${parts.size}" else word, style = MaterialTheme.typography.titleSmall)
+                }
+            }
+            if (leftHanded) {
+                send()
+                drafts()
+                Spacer(Modifier.weight(1f))
+                who()
+                close()
+            } else {
+                close()
+                who()
+                Spacer(Modifier.weight(1f))
+                drafts()
+                send()
+            }
+        }
+    }
+
+    when (val ask = asking) {
+        Pending.Gif -> GifPicker(close = { asking = null }) { gif -> writer.setGif(writer.focused, gif); asking = null }
+        Pending.Drafts -> DraftsSheet(model, account, current = id, close = { asking = null }) { picked ->
+            asking = null
+            // What's written here kept among the drafts, to come back to; an empty one let go.
+            writer.keep()
+            if (!model.drafts.worthKeeping(id)) writer.discard()
+            open(Writing(draft = picked))
+        }
+        is Pending.Describe -> Describe(writer, ask.part, ask.picture, close = { asking = null })
+        null -> Unit
+    }
+}
+
+/**
+ * One post of what's being written: the account's picture, joined to the next post's by the thread's line; its field,
+ * its links and mentions in gold as they're typed and its formatting shown as it's meant; and under it what it goes
+ * out with, each with its cross.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PartEditor(
+    writer: Writer, part: Draft, index: Int, count: Int, account: AccountContext, describe: (picture: String?) -> Unit,
+    /** In the reply bar: a bubble, the words its whole width, ringed in gold while it's the one typed in. */
+    bubble: Boolean = false,
+) {
+    val colors = Parfait.colors
+    val typedIn = writer.focused == part.id
+    val focus = remember { FocusRequester() }
+    val state = writer.field(part.id)
+    val text = state.text.toString()
+    val marks = rememberMarks()
+    var fieldLayout by remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
+    val times = remember(text) { Compose.marks(text).filter { it.second == Compose.Mark.TIME }.map { it.first } }
+    // A post only just added: its field made.
+    LaunchedEffect(part.id) { if (part.id !in writer.fields) writer.sync() }
+    LaunchedEffect(writer.focused) { if (writer.focused == part.id) quietly { focus.requestFocus() } }
+    // Its first link looked up once typing rests on it.
+    val link = Compose.firstLink(text)
+    LaunchedEffect(link) {
+        delay(600)
+        if (link != writer.found[part.id]?.link && part.noCard) writer.model.changeDrafts { update(part.id) { it.copy(noCard = false) } }
+        writer.lookUp(part.id, link)
+    }
+    val bubbleShape = RoundedCornerShape(20.dp)
+    Row(
+        if (bubble) {
+            Modifier.fillMaxWidth().clip(bubbleShape).background(colors.ink.copy(alpha = 0.05f))
+                .border(1.5.dp, if (typedIn) colors.gold else Color.Transparent, bubbleShape)
+                .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 8.dp)
+        } else {
+            Modifier.fillMaxWidth()
+                .drawBehind {
+                    // The thread's line, from this post's picture down to the next one's.
+                    if (index < count - 1) {
+                        val x = (16 + PostSize.AVATAR / 2).dp.toPx()
+                        drawLine(colors.line, Offset(x, (12 + PostSize.AVATAR + 4).dp.toPx()), Offset(x, size.height + 8.dp.toPx()), 2.dp.toPx())
+                    }
+                }
+                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)
+        },
+    ) {
+        if (!bubble) {
+            Avatar(account.profile?.avatar, PostSize.AVATAR)
+            Spacer(Modifier.width(PostSize.GAP.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val pasting = rememberCoroutineScope()
+            val context = LocalContext.current
+            BasicTextField(
+                state,
+                Modifier.fillMaxWidth()
+                    // A picture pasted, or a keyboard's GIF or sticker, as the iOS app takes them: added to this post, as if
+                    // picked; words pasted, typed in as ever.
+                    .contentReceiver { content ->
+                        if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
+                        val pictures = mutableListOf<android.net.Uri>()
+                        val rest = content.consume { item -> item.uri?.let { pictures += it } != null }
+                        if (pictures.isNotEmpty()) {
+                            writer.focused = part.id
+                            pasting.launch { writer.add(context, pictures) }
+                        }
+                        rest
+                    }
+                    .heightIn(min = if (bubble) 32.dp else if (count == 1 && part.images.isEmpty() && part.video == null && part.gif == null && part.quote == null) 120.dp else 40.dp)
+                    .padding(top = 8.dp)
+                    .focusRequester(focus).onFocusChanged { if (it.isFocused) writer.focused = part.id }
+                    // Times with their zone, as they'll be shown in each reader's own time once it's posted.
+                    .drawBehind {
+                        val laid = fieldLayout?.invoke() ?: return@drawBehind
+                        for (span in times) dottedUnderline(laid, span.start until span.end, colors.muted)
+                    },
+                onTextLayout = { fieldLayout = it },
+                inputTransformation = untracking,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.ink),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                cursorBrush = SolidColor(colors.gold),
+                outputTransformation = marks,
+                decorator = { inner ->
+                    Box {
+                        if (text.isEmpty()) {
+                            Text(
+                                when {
+                                    index > 0 -> "Say more…"
+                                    writer.replyTo != null -> "Write your reply"
+                                    else -> "What's up?"
+                                },
+                                style = MaterialTheme.typography.bodyLarge, color = colors.faint,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+            val remaining = Compose.remaining(text)
+            if (remaining < 0) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${-remaining} too many for one post", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.live)
+                    TextButton({ writer.split(part.id) }) { Text("Split into posts") }
+                }
+            }
+            DraftPictures(writer, part, describe)
+            part.video?.let { DraftVideo(writer, part, it) { describe(null) } }
+            part.gif?.let { gif ->
+                // Described for people who can't see it, at a tap, as a picture is; left empty, the GIF service's words go.
+                var describing by remember { mutableStateOf(false) }
+                Removable({ writer.setGif(part.id, null) }) {
+                    Box(Modifier.clickable(onClickLabel = "Describe the GIF") { describing = true }) {
+                        AsyncImage(
+                            gif.still, gif.alt.ifBlank { gif.title }, Modifier.fillMaxWidth().aspectRatio((gif.width.toFloat() / gif.height).coerceIn(0.75f, 3f)).clip(PostSize.corner),
+                            contentScale = ContentScale.Crop,
+                        )
+                        val described = gif.alt.isNotBlank()
+                        Text(
+                            if (described) "ALT ✓" else "+ ALT",
+                            Modifier.align(Alignment.BottomStart).padding(6.dp).background(Color.Black.copy(alpha = if (described) 0.75f else 0.5f), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall, color = Color.White,
+                        )
+                    }
+                }
+                if (describing) DescribeGif(writer, part.id, gif) { describing = false }
+            }
+            if (index == 0) part.quote?.let { QuotedDraft(it.name, it.handle, it.avatar, it.text) }
+            // Its first link's card, or the post it links to, quoted: each with a way not to, as the web and the iOS app have it.
+            val bare = part.images.isEmpty() && part.video == null && part.gif == null
+            when (val seen = writer.found[part.id]) {
+                is Writer.Found.Quote -> if ((index > 0 || part.quote == null) && !part.noCard) {
+                    Removable({ writer.model.changeDrafts { update(part.id) { it.copy(noCard = true) } } }, "Don't quote it") {
+                        QuotedDraft(seen.post.author.name, seen.post.author.handle, seen.post.author.avatar, seen.post.record.text)
+                    }
+                }
+                is Writer.Found.Card -> if (!part.noCard && bare) {
+                    Removable({ writer.model.changeDrafts { update(part.id) { it.copy(noCard = true) } } }, "Remove link card") { CardDraft(seen.card) }
+                }
+                null -> Unit
+            }
+            // Taken off while its link's still here: a way to have it back.
+            if (part.noCard && bare && writer.found[part.id] != null && (index > 0 || part.quote == null)) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(10.dp)).clickable { writer.model.changeDrafts { update(part.id) { it.copy(noCard = false) } } }
+                        .heightIn(min = 32.dp).padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Link, null, Modifier.size(16.dp), tint = colors.faint)
+                    Text("  Add link card", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                }
+            }
+            if (part.labels.isNotEmpty() && (part.images.isNotEmpty() || part.video != null)) {
+                Text("Warning: ${part.labels.joinToString { warningName(it) }}", style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
+            }
+        }
+        if (index > 0) {
+            IconButton({ writer.removePost(part.id) }, Modifier.size(36.dp)) {
+                Icon(Icons.Close, "Take this post out", Modifier.size(18.dp), tint = colors.faint)
+            }
+        }
+    }
+}
+
+/** Something a draft goes out with, and its cross to take it out, over its corner. */
+@Composable
+internal fun Removable(remove: () -> Unit, label: String = "Remove", content: @Composable () -> Unit) {
+    Box {
+        content()
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(6.dp).size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).clickable(onClick = remove),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Close, label, Modifier.size(16.dp), tint = Color.White) }
+    }
+}
+
+/**
+ * A draft's pictures in a row, each as it will be sent: taken out with its cross, described by tapping it, and marked
+ * once it has been, as the iOS app has them. One alone is as wide as its shape makes it.
+ */
+@Composable
+private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Unit) {
+    if (part.images.isEmpty()) return
+    val colors = Parfait.colors
+    val scope = rememberCoroutineScope()
+    var cropping by remember { mutableStateOf<Draft.Attached?>(null) }
+    cropping?.let { picture ->
+        val files = writer.model.draftFiles
+        DraftCropper(files.file(if (picture.crop == null) picture.id else picture.original), picture, cancel = { cropping = null }) { kept ->
+            cropping = null
+            scope.launch { writer.crop(part.id, picture.id, kept) }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (picture in part.images) {
+                val single = part.images.size == 1
+                val shape = (picture.width.toFloat() / picture.height).coerceIn(0.5f, 2.5f)
+                Removable({ writer.removePicture(part.id, picture.id) }) {
+                    Box(
+                        Modifier.height(if (single) 220.dp else 140.dp).aspectRatio(if (single) shape else shape.coerceIn(0.66f, 1.5f))
+                            .clip(PostSize.corner).background(colors.raised).border(1.dp, colors.edge, PostSize.corner)
+                            .clickable(onClickLabel = "Describe picture") { describe(picture.id) },
+                    ) {
+                        DraftThumb(writer, picture, picture.alt.ifEmpty { null }, Modifier.fillMaxSize())
+                        Row(Modifier.align(Alignment.BottomStart).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(
+                                if (picture.alt.isBlank()) "+ ALT" else "ALT ✓",
+                                Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall, color = Color.White,
+                            )
+                            Text(
+                                if (picture.crop == null) "Crop" else "Crop ✓",
+                                Modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.6f))
+                                    .clickable(onClickLabel = "Crop picture") { cropping = picture }.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall, color = Color.White,
+                            )
+                        }
+                    }
+                }
+            }
+            if (writer.preparing > 0) {
+                Box(Modifier.height(140.dp).width(100.dp).clip(PostSize.corner).background(colors.raised), contentAlignment = Alignment.Center) {
+                    Waiting(size = 32.dp)
+                }
+            }
+        }
+        // Pictures still without a description: theirs written for you, each then a tap away from being checked.
+        if (part.images.any { Compose.trimmed(it.alt).isEmpty() }) {
+            val asking = part.id in writer.describing
+            Text(
+                when {
+                    asking -> "Generating…"
+                    part.id in writer.describeFailed -> "Couldn't describe every picture. Try again"
+                    else -> "Generate alt text"
+                },
+                Modifier.clickable(enabled = !asking) { writer.generateAlt(part.id) }.padding(vertical = 4.dp),
+                style = MaterialTheme.typography.bodyMedium, color = if (asking) colors.faint else colors.goldInk,
+            )
+        }
+    }
+}
+
+/** A draft's picture as it is now: drawn again once cropped, the same file with other pixels. */
+@Composable
+private fun DraftThumb(writer: Writer, picture: Draft.Attached, description: String?, modifier: Modifier, scale: ContentScale = ContentScale.Crop) {
+    val context = LocalContext.current
+    val file = writer.model.draftFiles.file(picture.id)
+    val version = "${picture.id} ${picture.width}x${picture.height} ${picture.crop}"
+    val request = remember(version) {
+        coil3.request.ImageRequest.Builder(context).data(file).memoryCacheKey(version).diskCachePolicy(coil3.request.CachePolicy.DISABLED).build()
+    }
+    AsyncImage(request, description, modifier, contentScale = scale)
+}
+
+/** A draft's video: a frame of it, how far it's got on its way to Bluesky, its cross, and whether it's been described. */
+@Composable
+private fun DraftVideo(writer: Writer, part: Draft, video: Draft.Video, describe: () -> Unit) {
+    val colors = Parfait.colors
+    val frame by produceState<Bitmap?>(null, video.id) {
+        // A GIF's shown by its picture instead.
+        if (video.isGif) return@produceState
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                MediaMetadataRetriever().run {
+                    try {
+                        setDataSource(writer.model.draftFiles.file(video.id).path)
+                        // A little in: a video's very first frame is often black.
+                        getFrameAtTime(500_000)
+                    } finally {
+                        release()
+                    }
+                }
+            }.getOrNull()
+        }
+    }
+    Removable({ writer.removeVideo(part.id) }) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio((video.width.toFloat() / video.height).coerceIn(0.75f, 2f)).clip(PostSize.corner).background(Color.Black)
+                .clickable(onClickLabel = "Describe video", onClick = describe),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (video.isGif) AsyncImage(writer.model.draftFiles.file(video.id), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            frame?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            if (video.isGif) {
+                Text(
+                    "GIF",
+                    Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall, color = Color.White,
+                )
+            }
+            val progress = writer.uploading[part.id]
+            when {
+                progress != null -> CircularProgressIndicator({ progress }, Modifier.size(44.dp), color = Color.White, trackColor = Color.White.copy(alpha = 0.3f))
+                video.stored(writer.account.did) == null -> Unit
+                else -> Unit
+            }
+            Text(
+                if (video.alt.isBlank()) "+ ALT" else "ALT ✓",
+                Modifier.align(Alignment.BottomStart).padding(6.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.labelSmall, color = Color.White,
+            )
+            // Its captions, a WebVTT file for each language: not a GIF's, which has no sound to caption.
+            if (!video.isGif) {
+                var captioning by remember { mutableStateOf(false) }
+                val count = video.captions.orEmpty().size
+                Text(
+                    if (count == 0) "+ CC" else "CC $count",
+                    Modifier.align(Alignment.BottomEnd).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Captions") { captioning = true }
+                        .padding(6.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.labelSmall, color = Color.White,
+                )
+                if (captioning) CaptionsSheet(writer, part.id) { captioning = false }
+            }
+        }
+    }
+}
+
+/**
+ * A draft video's captions, as the iOS app has them: each file and its language, changed or taken out; another file
+ * added, a WebVTT for each language, as many as Bluesky takes.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CaptionsSheet(writer: Writer, part: String, close: () -> Unit) {
+    val colors = Parfait.colors
+    val type = MaterialTheme.typography
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val captions = writer.draft(part)?.video?.captions.orEmpty()
+    val picking = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked ->
+        if (picked.isNotEmpty()) scope.launch { writer.addCaptions(context, part, picked) }
+    }
+    // Every language, by name.
+    val languages = remember { PostLanguages.all.map { it.first }.sortedBy { PostLanguages.name(it) } }
+    ModalBottomSheet(close, containerColor = colors.paper) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+            Text("Captions", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = type.titleLarge, color = colors.ink)
+            for (caption in captions) {
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Captions, null, Modifier.size(20.dp), tint = colors.faint)
+                    Text(caption.name, Modifier.weight(1f).padding(horizontal = 12.dp), style = type.bodyLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box {
+                        var choosing by remember { mutableStateOf(false) }
+                        TextButton({ choosing = true }) { Text(PostLanguages.name(caption.lang), color = colors.goldInk) }
+                        DropdownMenu(choosing, { choosing = false }, Modifier.heightIn(max = 360.dp), shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                            for (code in (if (caption.lang in languages) languages else listOf(caption.lang) + languages)) {
+                                DropdownMenuItem(
+                                    { MenuText(PostLanguages.name(code)) },
+                                    {
+                                        choosing = false
+                                        writer.setCaptionLanguage(part, caption.id, code)
+                                    },
+                                    trailingIcon = { if (code == caption.lang) Icon(Icons.Done, "Chosen", Modifier.size(18.dp), tint = colors.gold) },
+                                )
+                            }
+                        }
+                    }
+                    IconButton({ writer.removeCaption(part, caption.id) }) { Icon(Icons.Delete, "Take out ${caption.name}", tint = colors.faint) }
+                }
+            }
+            if (captions.size < VideoCaptions.MOST) {
+                Row(
+                    Modifier.fillMaxWidth().clickable {
+                        // Shown as these by one file manager or another: the name says if it's one.
+                        picking.launch(arrayOf("text/vtt", "text/plain", "application/octet-stream"))
+                    }.padding(horizontal = 20.dp).heightIn(min = 52.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Add, null, Modifier.size(20.dp), tint = colors.goldInk)
+                    Spacer(Modifier.width(12.dp))
+                    Text(if (captions.isEmpty()) "Add captions (.vtt)" else "Add another language", style = type.bodyLarge, color = colors.goldInk)
+                }
+            }
+            Text(
+                writer.error ?: "A WebVTT file for each language, up to ${VideoCaptions.MAX_BYTES / 1000} KB each.",
+                Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = type.bodyMedium, color = if (writer.error != null) colors.live else colors.faint,
+            )
+        }
+    }
+}
+
+/** A post quoted, as a card under what's written. */
+@Composable
+internal fun QuotedDraft(name: String, handle: String, avatar: String?, text: String) {
+    val colors = Parfait.colors
+    Column(Modifier.fillMaxWidth().clip(PostSize.corner).border(1.dp, colors.line, PostSize.corner).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Avatar(avatar, 18)
+            Text(name, style = MaterialTheme.typography.titleSmall, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (handle.isNotEmpty()) Text("@$handle", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The card a draft's first link will go out with: its picture, title and site. */
+@Composable
+private fun CardDraft(card: LinkCard) {
+    val colors = Parfait.colors
+    Column(Modifier.fillMaxWidth().clip(PostSize.corner).border(1.dp, colors.line, PostSize.corner)) {
+        card.image?.let { AsyncImage(it, null, Modifier.fillMaxWidth().aspectRatio(1.91f).background(colors.raised), contentScale = ContentScale.Crop) }
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(card.title, style = MaterialTheme.typography.titleSmall, color = colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(Uri.parse(card.uri).host?.removePrefix("www.") ?: card.uri, style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1)
+        }
+    }
+}
+
+/** People to mention, over the toolbar, as an @handle's typed: looked for a moment after the last letter, not at every one. */
+@Composable
+private fun Suggestions(writer: Writer) {
+    val colors = Parfait.colors
+    var people by remember { mutableStateOf<List<ProfileBasic>>(emptyList()) }
+    val typed = writer.mentionTyped()?.first
+    LaunchedEffect(typed) {
+        if (typed.isNullOrEmpty()) {
+            people = emptyList()
+            return@LaunchedEffect
+        }
+        delay(200)
+        people = runCatching { writer.account.client.suggestPeople(typed) }.getOrDefault(emptyList())
+    }
+    if (typed == null || people.isEmpty()) return
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        for (who in people) {
+            Row(
+                Modifier.clip(CircleShape).background(colors.raised).clickable { writer.mention(who) }.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Avatar(who.avatar, 24)
+                Column {
+                    Text(who.name, style = MaterialTheme.typography.labelLarge, color = colors.ink, maxLines = 1)
+                    Text("@${who.handle}", style = MaterialTheme.typography.labelSmall, color = colors.faint, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** The formatting, as buttons: a phone's keyboard keeps its asterisks and tildes two layers down. */
+@Composable
+private fun FormatRow(writer: Writer) {
+    val colors = Parfait.colors
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        for ((button, label) in listOf(
+            Compose.FormatButton.BOLD to "B", Compose.FormatButton.ITALIC to "I", Compose.FormatButton.STRIKETHROUGH to "S",
+            Compose.FormatButton.CODE to "<>", Compose.FormatButton.SPOILER to "||", Compose.FormatButton.LINK to "Link",
+        )) {
+            TextButton({ writer.format(button) }) {
+                Text(
+                    label, color = colors.ink,
+                    fontWeight = if (button == Compose.FormatButton.BOLD) FontWeight.Bold else null,
+                    fontStyle = if (button == Compose.FormatButton.ITALIC) FontStyle.Italic else null,
+                    textDecoration = if (button == Compose.FormatButton.STRIKETHROUGH) TextDecoration.LineThrough else null,
+                    fontFamily = if (button == Compose.FormatButton.CODE) FontFamily.Monospace else null,
+                )
+            }
+        }
+    }
+}
+
+/** Warnings a post's pictures can carry, as Bluesky names them, with what they're called. */
+private val warnings = listOf("sexual" to "Suggestive", "nudity" to "Nudity", "porn" to "Adult", "graphic-media" to "Graphic media")
+
+private fun warningName(label: String) = warnings.firstOrNull { it.first == label }?.second ?: label
+
+/**
+ * At the foot, in reach over the keyboard: pictures or a video, a GIF, the formatting, the next post; then a warning
+ * once there are pictures, who may reply (a new post's, gold once it isn't anyone), what it's written in, and how much
+ * room is left.
+ */
+@Composable
+private fun Toolbar(
+    writer: Writer, writing: Writing, account: AccountContext, formatting: Boolean, toggleFormatting: () -> Unit,
+    pickMedia: () -> Unit, pickGif: () -> Unit, chooseLangs: (List<String>) -> Unit,
+    chooseGates: (PostInteraction) -> Unit, saveDefaultGates: (PostInteraction) -> Unit,
+) {
+    val colors = Parfait.colors
+    val draft = writer.draft(writer.focused)
+    val remaining = Compose.remaining(writer.text(writer.focused))
+    var warning by remember { mutableStateOf(false) }
+    // Over its end, while the caret's in a time with its zone: taking no room of its own, nothing moves as it comes and goes.
+    Box(Modifier.fillMaxWidth().zIndex(1f)) {
+        LocalTimeChip(writer, Modifier.align(Alignment.TopEnd).offset(y = (-40).dp).padding(end = 12.dp))
+    }
+    // As the iOS app has it: its signs in grey, faint where they can't be used now, gold only for what's been set (a
+    // warning, who can reply); the next post's + in a circle of its own at the end, before how much room is left.
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        val tool = Modifier.size(40.dp)
+        val canPictures = draft != null && (draft.roomForImages > 0 || (draft.images.isEmpty() && draft.video == null && draft.gif == null))
+        // Sized as the iOS app's, 1.2 times its words: what's added at 20, what's set at 19.
+        IconButton(pickMedia, tool, enabled = canPictures) {
+            Icon(Icons.Picture, "Add pictures or a video", Modifier.size(20.dp), tint = if (canPictures) colors.muted else colors.faint)
+        }
+        // The word in a frame, drawn in the set's own lines, sized as the picture button beside it.
+        IconButton(pickGif, tool, enabled = draft?.canAddGif == true) {
+            Icon(Icons.Gif, "Add a GIF", Modifier.size(20.dp), tint = if (draft?.canAddGif == true) colors.muted else colors.faint)
+        }
+        IconButton(toggleFormatting, tool) { Icon(Icons.TextStyle, "Formatting", Modifier.size(19.dp), tint = if (formatting) colors.ink else colors.muted) }
+        Spacer(Modifier.weight(1f))
+        if (draft != null && (draft.images.isNotEmpty() || draft.video != null)) {
+            Box {
+                // A shield till there's a warning, its sign once there is, as the iOS app has it.
+                IconButton({ warning = true }, tool) {
+                    Icon(
+                        if (draft.labels.isEmpty()) Icons.Moderation else Icons.ContentWarning, if (draft.labels.isEmpty()) "Add a warning" else "Warning",
+                        Modifier.size(19.dp), tint = if (draft.labels.isEmpty()) colors.muted else colors.gold,
+                    )
+                }
+                DropdownMenu(warning, { warning = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                    DropdownMenuItem({ MenuText("No warning") }, { writer.model.changeDrafts { update(draft.id) { it.copy(labels = emptyList()) } }; warning = false })
+                    for ((label, name) in warnings) {
+                        DropdownMenuItem({ MenuText(name) }, { writer.model.changeDrafts { update(draft.id) { it.copy(labels = listOf(label)) } }; warning = false })
+                    }
+                }
+            }
+        }
+        if (writing.replyTo == null) {
+            val interaction = writer.interaction()
+            val open = interaction != PostInteraction.ANYONE
+            // Who can reply, by its sign: anyone, no one, or some people, as the iOS app shows it; tapped, a menu from it,
+            // as the iOS app has it, rather than a box over the page.
+            val allow = interaction.allow
+            var gating by remember { mutableStateOf(false) }
+            Box {
+                IconButton({ gating = true }, tool) {
+                    Icon(
+                        when {
+                            allow == null -> Icons.Everyone
+                            allow.isEmpty() -> Icons.NoOne
+                            else -> Icons.People
+                        },
+                        interaction.label, Modifier.size(19.dp), tint = if (open) colors.gold else colors.muted,
+                    )
+                }
+                GatesMenu(gating, { gating = false }, interaction, account, saveDefault = saveDefaultGates, choose = chooseGates)
+            }
+        }
+        Box {
+            var choosing by remember { mutableStateOf(false) }
+            val langs = writer.langs()
+            // As wide as its words, at least a sign's width, as the iOS app has it: not a button's 58dp, which left a gap.
+            Box(
+                Modifier.height(40.dp).widthIn(min = 38.dp).clip(CircleShape)
+                    .clickable(onClickLabel = "Choose the post's languages", role = Role.Button) { choosing = true }
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    langs.first().uppercase() + if (langs.size > 1) " +${langs.size - 1}" else "",
+                    style = MaterialTheme.typography.labelLarge, color = if (choosing) colors.ink else colors.muted,
+                )
+            }
+            LanguageMenu(
+                choosing, langs, writer.model.lastLangs, close = { choosing = false }, choose = chooseLangs,
+                default = writer.model.startLangs(writer.account.did), setDefault = { writer.model.setStartLangs(writer.account.did, it) },
+            )
+        }
+        // The next post, after the one typed in: a thread. Once every one has something in it, so there's never an empty one
+        // to send around: its sign faint till then, its circle as the iOS app's.
+        val ready = writer.parts.all { it.worthKeeping }
+        // As far from the language as the globe is on its other side, edge to edge: the circle shows where it starts.
+        Box(
+            Modifier.padding(start = 10.dp, end = 4.dp).size(34.dp).clip(CircleShape).background(colors.ink.copy(alpha = 0.07f))
+                .clickable(enabled = ready, onClickLabel = "Add a post to the thread", role = Role.Button) { writer.addPost() },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Add, "Add a post to the thread", Modifier.size(18.dp), tint = colors.ink.copy(alpha = if (ready) 1f else 0.4f)) }
+        // How much room is left: a ring filling, its count once it's nearly full. Its right edge in line with sending's below.
+        Box(Modifier.padding(end = 6.dp).size(28.dp), contentAlignment = Alignment.Center) {
+            val used = ((Compose.LIMIT - remaining).toFloat() / Compose.LIMIT).coerceIn(0f, 1f)
+            CircularProgressIndicator({ used }, Modifier.fillMaxSize(), color = if (remaining < 0) colors.live else if (remaining <= 20) colors.gold else colors.faint, trackColor = colors.line, strokeWidth = 2.5.dp)
+            if (remaining <= 20) Text("$remaining", style = MaterialTheme.typography.labelSmall, color = if (remaining < 0) colors.live else colors.ink)
+        }
+    }
+}
+
+/**
+ * In a time with its zone, in the toolbar: shown in each reader's own time once it's posted, ticked as a menu ticks what's
+ * on; tapped, kept as written. There while the caret's in a time, as the iOS app has it.
+ */
+@Composable
+private fun LocalTimeChip(writer: Writer, modifier: Modifier) {
+    val colors = Parfait.colors
+    val time = writer.timeTyped() ?: return
+    Row(
+        modifier.height(32.dp).lifted(CircleShape)
+            .toggleable(!time.kept, role = Role.Checkbox) { writer.toggleTime() }
+            .padding(start = 10.dp, end = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Local time", style = MaterialTheme.typography.labelLarge, color = colors.ink)
+        Icon(Icons.Done, null, Modifier.size(14.dp).alpha(if (time.kept) 0f else 1f), tint = colors.gold)
+    }
+}
+
+/**
+ * Saying what a picture or the video shows, in words, for whoever can't see it: read out by a screen reader, and shown
+ * where a picture doesn't load.
+ */
+@Composable
+private fun Describe(writer: Writer, part: String, picture: String?, close: () -> Unit) {
+    val colors = Parfait.colors
+    val draft = writer.draft(part) ?: return close()
+    val was = if (picture != null) draft.images.firstOrNull { it.id == picture }?.alt else draft.video?.alt
+    var text by remember { mutableStateOf(was ?: "") }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(if (picture != null) "Describe this picture" else "Describe this video") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val shown = picture?.let { id -> draft.images.firstOrNull { it.id == id } }
+                if (shown != null) {
+                    DraftThumb(writer, shown, null, Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(PostSize.corner), ContentScale.Fit)
+                    // A description written for this picture alone, to check and change, as the iOS app has it.
+                    val scope = rememberCoroutineScope()
+                    var generating by remember { mutableStateOf(false) }
+                    var failure by remember { mutableStateOf<String?>(null) }
+                    Text(
+                        if (generating) "Generating…" else "Generate alt text",
+                        Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !generating, role = Role.Button) {
+                            generating = true
+                            failure = null
+                            scope.launch {
+                                try {
+                                    text = writer.writeAlt(part, shown.id).take(ImageLimits.MAX_ALT)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    failure = "Couldn't describe it. Try again"
+                                } finally {
+                                    generating = false
+                                }
+                            }
+                        }.padding(vertical = 4.dp),
+                        style = MaterialTheme.typography.titleSmall, color = if (generating) colors.faint else colors.goldInk,
+                    )
+                    failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.live) }
+                }
+                OutlinedTextField(
+                    text, { text = it.take(ImageLimits.MAX_ALT) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 8,
+                    placeholder = { Text("What it shows, for people who can't see it") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton({
+                if (picture != null) writer.model.changeDrafts { describe(picture, part, text.trim()) }
+                else writer.model.changeDrafts { update(part) { it.copy(video = it.video?.copy(alt = text.trim().take(ImageLimits.MAX_ALT))) } }
+                close()
+            }) { Text("Done") }
+        },
+        dismissButton = { TextButton(close) { Text("Cancel") } },
+        containerColor = colors.paper,
+    )
+}
+
+/** Describing a draft's GIF for people who can't see it, as the iOS app does. Left empty, the GIF service's own words go with it, as in Bluesky's app. */
+@Composable
+private fun DescribeGif(writer: Writer, part: String, gif: Draft.Gif, close: () -> Unit) {
+    val colors = Parfait.colors
+    var text by remember { mutableStateOf(gif.alt) }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Describe the GIF") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AsyncImage(gif.still, null, Modifier.fillMaxWidth().height(160.dp).clip(PostSize.corner), contentScale = ContentScale.Fit)
+                OutlinedTextField(
+                    text, { text = it.take(ImageLimits.MAX_ALT) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 8,
+                    placeholder = { Text("Describe it") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                )
+                Text("Left empty, it's described as “${gif.title}”.", style = MaterialTheme.typography.bodySmall, color = colors.faint)
+            }
+        },
+        confirmButton = {
+            TextButton({
+                writer.setGif(part, gif.copy(alt = text.trim()))
+                close()
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(close) { Text("Cancel") } },
+        containerColor = colors.paper,
+    )
+}

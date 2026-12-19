@@ -1,0 +1,492 @@
+package social.parfait.android.ui
+
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import social.parfait.kit.FeedInfo
+import social.parfait.kit.ListDraft
+import social.parfait.kit.ListInfo
+import social.parfait.kit.PackDraft
+import social.parfait.kit.PackLimits
+import social.parfait.kit.Picture
+import social.parfait.kit.PreparedImage
+import social.parfait.kit.ProfileBasic
+import social.parfait.kit.ProfilePicture
+import social.parfait.kit.Route
+import social.parfait.kit.SavedFeed
+import social.parfait.kit.StarterPack
+import social.parfait.kit.addToList
+import social.parfait.kit.createList
+import social.parfait.kit.createStarterPack
+import social.parfait.kit.deleteList
+import social.parfait.kit.deleteRecord
+import social.parfait.kit.deleteStarterPack
+import social.parfait.kit.listInfo
+import social.parfait.kit.quietly
+import social.parfait.kit.savedFeeds
+import social.parfait.kit.searchPeople
+import social.parfait.kit.starterPack
+import social.parfait.kit.updateList
+import social.parfait.kit.updateStarterPack
+
+/** A sheet the height of the screen: Cancel, its title, and what it saves with, over what's in it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditorSheet(
+    title: String, action: String, enabled: Boolean, busy: Boolean, close: () -> Unit, act: () -> Unit,
+    /** Whether there's anything to cancel: not where each change is saved as it's made. */
+    cancellable: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = Parfait.colors
+    ModalBottomSheet(
+        { if (!busy) close() }, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        containerColor = colors.paper, dragHandle = null,
+    ) {
+        Column(Modifier.fillMaxHeight().imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (cancellable) TextButton(close, enabled = !busy) { Text("Cancel") } else Spacer(Modifier.width(72.dp))
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Button(act, enabled = enabled && !busy, colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper)) {
+                    if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = colors.paper, strokeWidth = 2.dp) else Text(action)
+                }
+            }
+            HorizontalDivider(color = colors.line)
+            content()
+        }
+    }
+}
+
+/**
+ * Something just made, once Bluesky has it to show: it takes a moment to get there, so it's asked for again, a little
+ * longer apart each time, as a new post is. Null if it hasn't come in about eleven seconds.
+ */
+private suspend fun <T : Any> arrived(read: suspend () -> T): T? {
+    repeat(8) { attempt ->
+        quietly { read() }?.let { return it }
+        delay(400L + attempt * 300L)
+    }
+    return null
+}
+
+/** Something changed: read again now, and again a moment later, once Bluesky has caught up everywhere. */
+fun reread(scope: kotlinx.coroutines.CoroutineScope, load: suspend () -> Unit) {
+    scope.launch {
+        load()
+        delay(2000)
+        load()
+    }
+}
+
+/** Throwing away, asked first: it can't be undone. */
+@Composable
+private fun AskToDelete(what: String, said: String, dismiss: () -> Unit, delete: () -> Unit) {
+    val colors = Parfait.colors
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Delete $what?") },
+        text = { Text(said, color = colors.muted) },
+        confirmButton = { TextButton(delete) { Text("Delete", color = colors.live) } },
+        dismissButton = { TextButton(dismiss) { Text("Cancel") } },
+        containerColor = colors.paper,
+    )
+}
+
+/**
+ * Making a list, or changing one of yours, as on the web and the iOS app: its picture, name and words, and for a new one,
+ * its kind: to read, or to mute or block everyone on it. One of yours can be thrown away from here, asked first. A new one
+ * opens once made, with `adding` on it if it was made for someone.
+ */
+@Composable
+fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = null, close: (changed: Boolean) -> Unit) {
+    val account = actions.account
+    val did = account.viewer ?: return
+    val client = account.pds ?: account.client
+    val colors = Parfait.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(list?.name ?: "") }
+    var description by remember { mutableStateOf(list?.description ?: "") }
+    var moderation by remember { mutableStateOf(list?.isModeration ?: false) }
+    var picture by remember { mutableStateOf<Pair<PreparedImage, Bitmap>?>(null) }
+    var removed by remember { mutableStateOf(false) }
+    var cropping by remember { mutableStateOf<Bitmap?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val draft = ListDraft(
+        name, description, moderation,
+        when {
+            picture != null -> Picture.New(picture!!.first)
+            removed -> Picture.Removed
+            else -> Picture.Unchanged
+        },
+    )
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            cropping = quietly { decode(context, uri) }
+            if (cropping == null) error = "Couldn't read that picture."
+        }
+    }
+
+    fun save() {
+        busy = true
+        error = null
+        actions.model.act {
+            try {
+                if (list == null) {
+                    val made = client.createList(draft, did)
+                    adding?.let { who -> quietly { client.addToList(made, who.did, did) } }
+                    // Opened once Bluesky has it, not before.
+                    arrived { account.client.listInfo(made) }
+                    close(true)
+                    actions.model.push(Route.FeedList(made), name.trim())
+                } else {
+                    client.updateList(list.uri, draft, did)
+                    close(true)
+                }
+                actions.say(if (list == null) "List made" else "List saved")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message ?: "Couldn't save the list."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    // Saved only once something's changed.
+    val changed = list == null || name != list.name || description != (list.description ?: "") || picture != null || removed
+    EditorSheet(if (list == null) "New list" else "Edit list", if (list == null) "Make" else "Save", draft.fits && changed, busy, { close(false) }, ::save) {
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            error?.let { Text(it, color = colors.live, style = MaterialTheme.typography.bodyMedium) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)).background(colors.raised)
+                        .clickable { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val shown = picture
+                    when {
+                        shown != null -> Image(shown.second.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        !removed && list?.avatar != null -> AsyncImage(list.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else -> Icon(Icons.Picture, "Choose a picture", Modifier.size(26.dp), tint = colors.muted)
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                if (picture != null || (!removed && list?.avatar != null)) {
+                    TextButton({ picture = null; removed = true }) { Text("Remove picture") }
+                } else {
+                    Text("A picture, if you like", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                }
+            }
+            OutlinedTextField(
+                name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            )
+            OutlinedTextField(
+                description, { description = it }, Modifier.fillMaxWidth(), label = { Text("What it's for (optional)") }, minLines = 3, maxLines = 8,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            )
+            if (!draft.fits && name.isNotBlank()) {
+                Text("Too long: a name takes 64 characters, its words 300.", style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
+            }
+            // Its kind, for a new one: a list's kind is kept once it's made.
+            if (list == null) {
+                Text("Kind", style = MaterialTheme.typography.titleSmall, color = colors.goldInk)
+                for ((value, word, about) in listOf(
+                    Triple(false, "To read", "Its posts can be read as a feed."),
+                    Triple(true, "To mute or block", "Everyone on it can be muted or blocked at once."),
+                )) {
+                    Row(Modifier.fillMaxWidth().clickable { moderation = value }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(moderation == value, null)
+                        Column(Modifier.padding(start = 8.dp)) {
+                            Text(word, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
+                            Text(about, style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                        }
+                    }
+                }
+            } else {
+                Spacer(Modifier.size(12.dp))
+                TextButton({ deleting = true }, enabled = !busy) { Text("Delete list", color = colors.live) }
+            }
+        }
+    }
+    cropping?.let { bitmap ->
+        PictureCropper(bitmap, ProfilePicture.Kind.AVATAR, cancel = { cropping = null }) { image, shown ->
+            cropping = null
+            picture = image to shown
+            removed = false
+        }
+    }
+    if (deleting && list != null) {
+        AskToDelete("this list", "Everyone's taken off it too. This can't be undone.", { deleting = false }) {
+            deleting = false
+            busy = true
+            actions.model.act {
+                try {
+                    client.deleteList(list.uri, did)
+                    close(true)
+                    actions.model.gone(Route.FeedList(list.uri))
+                    actions.say("List deleted")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    error = failure.message ?: "Couldn't delete the list."
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Putting people on one of your lists, or a starter pack's: looked up by name or handle, then a tap on each to put them
+ * on it, or take them back off. At most `most`, where there's a limit.
+ */
+@Composable
+fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActions, most: Int? = null, close: () -> Unit) {
+    val account = actions.account
+    val did = account.viewer ?: return
+    val client = account.pds ?: account.client
+    val colors = Parfait.colors
+    var words by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<ProfileBasic>>(emptyList()) }
+    val pending = remember { mutableStateMapOf<String, Boolean>() }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { quietly { focus.requestFocus() } }
+    LaunchedEffect(words) {
+        val typed = words.trim()
+        if (typed.isEmpty()) {
+            found = emptyList()
+            return@LaunchedEffect
+        }
+        // Once typing stops.
+        delay(250)
+        found = quietly { account.client.searchPeople(typed, limit = 25) } ?: found
+    }
+    EditorSheet("Add people to $name", "Done", true, false, close, close, cancellable = false) {
+        OutlinedTextField(
+            words, { words = it }, Modifier.fillMaxWidth().padding(16.dp).focusRequester(focus), singleLine = true,
+            leadingIcon = { Icon(Icons.Search, null) }, placeholder = { Text("Search people") },
+        )
+        most?.let { Text("${people.places.size} of $it", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint) }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (found.isEmpty()) item("none") {
+                Text(if (words.isBlank()) "Search for someone to add." else "No one found.", Modifier.padding(20.dp), color = colors.faint)
+            }
+            items(found, key = { it.did }) { who ->
+                val item = people.places[who.did]
+                val on = item != null
+                val full = most != null && people.places.size >= most
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = pending[who.did] != true && (on || !full)) {
+                        pending[who.did] = true
+                        actions.model.act {
+                            try {
+                                if (item != null) {
+                                    client.deleteRecord(item)
+                                    people.removed(who.did)
+                                } else {
+                                    people.added(who, client.addToList(list, who.did, did))
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                actions.say(if (on) "Couldn't take them off" else "Couldn't add them")
+                            } finally {
+                                pending.remove(who.did)
+                            }
+                        }
+                    }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Avatar(who.avatar, PostSize.AVATAR)
+                    Spacer(Modifier.width(PostSize.GAP.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(who.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("@${who.handle}", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1)
+                    }
+                    if (pending[who.did] == true) CircularProgressIndicator(Modifier.size(20.dp), color = colors.gold, strokeWidth = 2.dp)
+                    else Checkbox(on, null)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Making a starter pack, or changing one of yours, as on the web and the iOS app: its name, words and up to three feeds,
+ * picked from those in it and those you've saved. One of yours can be thrown away from here, asked first. A new one opens
+ * once made, to put people in it.
+ */
+@Composable
+fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolean) -> Unit) {
+    val account = actions.account
+    val did = account.viewer ?: return
+    val client = account.pds ?: account.client
+    val colors = Parfait.colors
+    var name by remember { mutableStateOf(pack?.info?.name ?: "") }
+    var description by remember { mutableStateOf(pack?.info?.description ?: "") }
+    var feeds by remember { mutableStateOf(pack?.feeds?.map { it.uri } ?: emptyList()) }
+    var choices by remember { mutableStateOf(pack?.feeds ?: emptyList<FeedInfo>()) }
+    var busy by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    // The feeds to choose from: those already in it, then the ones saved, once each.
+    LaunchedEffect(account.did) {
+        val saved = account.preferences?.let { quietly { account.client.savedFeeds(it) } }.orEmpty().filterIsInstance<SavedFeed.Feed>().map { it.feed }
+        choices = (choices + saved).distinctBy { it.uri }
+    }
+    val draft = PackDraft(name, description, feeds)
+
+    fun save() {
+        busy = true
+        error = null
+        actions.model.act {
+            try {
+                if (pack == null) {
+                    val made = client.createStarterPack(draft, did)
+                    arrived { account.client.starterPack(made) }
+                    close(true)
+                    actions.model.push(Route.StarterPack(made), name.trim())
+                } else {
+                    client.updateStarterPack(pack.info.uri, draft, did)
+                    close(true)
+                }
+                actions.say(if (pack == null) "Starter pack made" else "Starter pack saved")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message ?: "Couldn't save the starter pack."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val changed = pack == null || name != pack.info.name || description != (pack.info.description ?: "") || feeds != pack.feeds.map { it.uri }
+    EditorSheet(if (pack == null) "New starter pack" else "Edit starter pack", if (pack == null) "Make" else "Save", draft.fits && changed, busy, { close(false) }, ::save) {
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            error?.let { Text(it, color = colors.live, style = MaterialTheme.typography.bodyMedium) }
+            OutlinedTextField(
+                name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true,
+                placeholder = { Text("Artists to follow, My friends…") },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            )
+            OutlinedTextField(
+                description, { description = it }, Modifier.fillMaxWidth(), label = { Text("Who it's for (optional)") }, minLines = 3, maxLines = 8,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            )
+            if (!draft.fits && name.isNotBlank() && feeds.size <= PackLimits.FEEDS) {
+                Text("Too long: a name takes ${PackLimits.NAME} characters, its words ${PackLimits.DESCRIPTION}.", style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
+            }
+            Row {
+                Text("Feeds", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = colors.goldInk)
+                Text("${feeds.size} of ${PackLimits.FEEDS}", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+            }
+            if (choices.isEmpty()) Text("Feeds you save can be added here.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+            for (feed in choices) {
+                val on = feed.uri in feeds
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = on || feeds.size < PackLimits.FEEDS) {
+                        feeds = if (on) feeds - feed.uri else feeds + feed.uri
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(on, null)
+                    Text(feed.displayName, Modifier.padding(start = 4.dp).weight(1f), style = MaterialTheme.typography.bodyLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (pack != null) {
+                Spacer(Modifier.size(12.dp))
+                TextButton({ deleting = true }, enabled = !busy) { Text("Delete starter pack", color = colors.live) }
+            }
+        }
+    }
+    if (deleting && pack != null) {
+        AskToDelete("this starter pack", "Its people are taken out of it too. This can't be undone.", { deleting = false }) {
+            deleting = false
+            busy = true
+            actions.model.act {
+                try {
+                    client.deleteStarterPack(pack.info.uri, pack.info.list, did)
+                    close(true)
+                    actions.model.gone(Route.StarterPack(pack.info.uri))
+                    actions.say("Starter pack deleted")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    error = failure.message ?: "Couldn't delete the starter pack."
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+}

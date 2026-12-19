@@ -1,0 +1,346 @@
+package social.parfait.android.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlin.coroutines.cancellation.CancellationException
+import social.parfait.kit.ModInbox
+import social.parfait.kit.NotificationPreferences
+import social.parfait.kit.PostNotices
+import social.parfait.kit.ProfileBasic
+import social.parfait.kit.Reporting
+import social.parfait.kit.SettingsSection
+import social.parfait.kit.XrpcClient
+import social.parfait.kit.appeal
+import social.parfait.kit.inboxActioned
+import social.parfait.kit.inboxReports
+import social.parfait.kit.inboxStanding
+import social.parfait.kit.markInboxSeen
+import social.parfait.kit.mayReadInbox
+import social.parfait.kit.name
+import social.parfait.kit.notificationPreferences
+import social.parfait.kit.postNotices
+import social.parfait.kit.postSubscriptions
+import social.parfait.kit.quietly
+import social.parfait.kit.reporting
+import social.parfait.kit.setNotificationPreference
+import social.parfait.kit.setPostNotices
+import social.parfait.kit.setPostSubscription
+
+// Notifications
+
+/** What each kind of notification is called, as the iOS app and the web name them. */
+private val NotificationPreferences.Kind.title: String
+    get() = when (this) {
+        NotificationPreferences.Kind.REPLY -> "Replies"
+        NotificationPreferences.Kind.MENTION -> "Mentions"
+        NotificationPreferences.Kind.QUOTE -> "Quotes"
+        NotificationPreferences.Kind.LIKE -> "Likes"
+        NotificationPreferences.Kind.REPOST -> "Reposts"
+        NotificationPreferences.Kind.LIKE_VIA_REPOST -> "Likes on your reposts"
+        NotificationPreferences.Kind.REPOST_VIA_REPOST -> "Reposts of your reposts"
+        NotificationPreferences.Kind.FOLLOW -> "New followers"
+        NotificationPreferences.Kind.STARTERPACK_JOINED -> "Joined from your starter pack"
+        NotificationPreferences.Kind.SUBSCRIBED_POST -> "Posts from people you're notified about"
+        NotificationPreferences.Kind.VERIFIED -> "Verified"
+        NotificationPreferences.Kind.UNVERIFIED -> "Verification removed"
+    }
+
+/** A heading over a part of a settings page. */
+@Composable
+private fun Part(text: String) = Heading(text)
+
+@Composable
+private fun Said(text: String) {
+    Text(text, Modifier.padding(start = SETTINGS_INSET.dp, end = SETTINGS_INSET.dp, top = 12.dp, bottom = 4.dp), style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.faint)
+}
+
+@Composable
+private fun Waiting() {
+    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+        Waiting(size = 32.dp)
+    }
+}
+
+/** Changed here at once, saved behind, and put back with a word if Bluesky won't take it. */
+private fun changing(actions: PostActions, undo: () -> Unit, save: suspend () -> Unit) {
+    actions.model.act {
+        try {
+            save()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            undo()
+            actions.say("Couldn't change that")
+        }
+    }
+}
+
+/**
+ * Which notifications the account gets, as the web and the iOS app lay it out: each kind from everyone, only people you
+ * follow, or off; then being told when people post, both ways: who may be told of your posts, and whose you're told of.
+ */
+@Composable
+fun NotificationSettings(actions: PostActions) {
+    val account = actions.account
+    val did = account.viewer ?: return
+    val colors = Parfait.colors
+    var preferences by remember { mutableStateOf<NotificationPreferences?>(null) }
+    var notices by remember { mutableStateOf<PostNotices?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    LaunchedEffect(did) {
+        try {
+            preferences = account.client.notificationPreferences()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    LaunchedEffect(did) { notices = quietly { (account.pds ?: account.client).postNotices(did) } ?: PostNotices.FOLLOWERS }
+
+    val shown = preferences
+    when {
+        shown == null && failed -> Said("Couldn't load your notification settings.")
+        shown == null -> Waiting()
+        else -> SettingsGroup { for (kind in NotificationPreferences.Kind.entries) {
+            val setting = shown.settings[kind] ?: NotificationPreferences.Setting(include = "all", list = true)
+            fun save(next: NotificationPreferences.Setting) {
+                val was = preferences
+                preferences = shown.copy(settings = shown.settings + (kind to next))
+                changing(actions, { preferences = was }) { account.client.setNotificationPreference(kind, next) }
+            }
+            if (kind.filterable) {
+                // Each kind a row of its own, who it's from said at its end and changed from its menu, as the iOS app has it.
+                MenuRow(
+                    kind.title,
+                    listOf(
+                        NotificationPreferences.From.EVERYONE to "Everyone", NotificationPreferences.From.FOLLOWS to "Following",
+                        NotificationPreferences.From.OFF to "Off",
+                    ),
+                    setting.from,
+                ) { from -> save(setting.from(from)) }
+            } else {
+                Toggle(kind.title, null, setting.list != false) { on -> save(setting.copy(list = on)) }
+            }
+        } }
+    }
+
+    // Being told when people post, both ways, as the iOS app has it: who may be told of yours, and whose you're told of.
+    Part("When people post")
+    val now = notices
+    SettingsGroup {
+        SegmentedChoice(
+            "Who can get notified when you post", null,
+            listOf(PostNotices.FOLLOWERS to "Followers", PostNotices.MUTUALS to "Mutuals", PostNotices.NONE to "No one"), now, enabled = now != null,
+        ) { choice ->
+            val was = notices
+            notices = choice
+            changing(actions, { notices = was }) { (account.pds ?: account.client).setPostNotices(choice, did) }
+        }
+        // Whose posts you're told of: a page of its own.
+        SettingsRow(SettingsSection.POST_SUBSCRIPTIONS.title) { actions.openSettings(SettingsSection.POST_SUBSCRIPTIONS) }
+    }
+}
+
+/** The people whose posts the account's told of, each a way to their profile, and to stop being told. */
+@Composable
+fun PostSubscriptions(actions: PostActions) {
+    val account = actions.account
+    val colors = Parfait.colors
+    var subscribed by remember { mutableStateOf<List<ProfileBasic>?>(null) }
+    LaunchedEffect(account.did) { subscribed = quietly { account.client.postSubscriptions().first } ?: emptyList() }
+    val people = subscribed
+    when {
+        people == null -> Waiting()
+        people.isEmpty() -> Said("No one yet.")
+        else -> SettingsGroup { for (who in people) {
+            Row(Modifier.fillMaxWidth().clickable { actions.openProfile(who) }.padding(start = SETTINGS_INSET.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(who.avatar, PostSize.AVATAR, name = who.name)
+                Spacer(Modifier.width(PostSize.GAP.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(who.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("@${who.handle}", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1)
+                }
+                TextButton({
+                    val was = subscribed
+                    subscribed = people.filter { it.did != who.did }
+                    changing(actions, { subscribed = was }) { account.client.setPostSubscription(who.did, posts = false, replies = false) }
+                }) { Text("Turn off", color = colors.muted) }
+            }
+        } }
+    }
+}
+
+// Reports and appeals
+
+/** Whether the account's sign-in can read Bluesky's moderation inbox. */
+fun canReadInbox(actions: PostActions): Boolean = actions.account.session?.data?.scope?.let(::mayReadInbox) == true
+
+/**
+ * Bluesky's word on the account, as its moderation inbox has it, and as the iOS app shows it: the account's standing, the
+ * reports it's made and what came of each, and what of its own moderators acted on, with a way to appeal.
+ */
+@Composable
+fun ReportsAndAppeals(actions: PostActions) {
+    val account = actions.account
+    val session = account.session ?: return
+    val colors = Parfait.colors
+    val inbox = remember(session) { XrpcClient.reporting(session) }
+    var standing by remember { mutableStateOf<ModInbox.Standing?>(null) }
+    var reports by remember { mutableStateOf<List<ModInbox.Report>?>(null) }
+    var actioned by remember { mutableStateOf<List<ModInbox.Actioned>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var appealing by remember { mutableStateOf<ModInbox.Actioned?>(null) }
+    if (!canReadInbox(actions)) {
+        Said("To see this, sign out of this account and back in.")
+        return
+    }
+    LaunchedEffect(session) {
+        standing = quietly { inbox.inboxStanding() }
+        val readReports = quietly { inbox.inboxReports().first }
+        val readActioned = quietly { inbox.inboxActioned().first }
+        failed = readReports == null && readActioned == null
+        reports = readReports ?: emptyList()
+        actioned = readActioned ?: emptyList()
+        // Looked at: what's new no longer is.
+        quietly { inbox.markInboxSeen(ModInbox.Section.entries) }
+    }
+    standing?.let { now ->
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = SETTINGS_INSET.dp, vertical = 12.dp).clip(RoundedCornerShape(12.dp))
+                .background(if (now.isGood) colors.raised else colors.gold.copy(alpha = 0.15f)).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("Your account", style = MaterialTheme.typography.labelLarge, color = colors.faint)
+            Text(now.words, style = MaterialTheme.typography.titleMedium, color = colors.ink)
+            now.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.muted) }
+        }
+    }
+    if (failed) Said("Couldn't load your reports.")
+
+    Part("Your reports")
+    val made = reports
+    when {
+        made == null -> Waiting()
+        made.isEmpty() -> Said("No reports")
+        else -> for (report in made) InboxRow(
+            new = !report.isRead,
+            title = Reporting.name(report.reasonType),
+            time = Ago.short(report.updatedAt),
+            // What was reported, then what came of it, as the web and the iOS app say it.
+            about = "${report.subject.what.replaceFirstChar { it.uppercase() }} · ${report.outcome}",
+        )
+    }
+
+    Part("Moderated")
+    val done = actioned
+    when {
+        done == null -> Waiting()
+        done.isEmpty() -> Said("Nothing moderated")
+        else -> for (item in done) {
+            Column {
+                InboxRow(
+                    new = !item.isRead,
+                    title = "Your ${item.subject.what}",
+                    time = Ago.short(item.updatedAt),
+                    // What was done, and whether it's been taken back since.
+                    about = item.done + if (item.action?.reversedAt != null) " · reversed" else "",
+                    note = item.appeal?.words,
+                )
+                item.action?.policies?.takeIf { it.isNotEmpty() }?.let { policies ->
+                    Text(
+                        policies.joinToString { it.name }, Modifier.padding(start = 40.dp, end = SETTINGS_INSET.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium, color = colors.faint,
+                    )
+                }
+                if (item.canAppeal && item.appeal == null) {
+                    TextButton({ appealing = item }, Modifier.padding(start = 28.dp)) { Text("Appeal") }
+                }
+            }
+        }
+    }
+
+    appealing?.let { item ->
+        var reason by remember(item) { mutableStateOf("") }
+        var sending by remember(item) { mutableStateOf(false) }
+        var trouble by remember(item) { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { if (!sending) appealing = null },
+            title = { Text("Appeal") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bluesky's moderators look at it again, with what you say.", color = colors.muted)
+                    OutlinedTextField(reason, { reason = it }, Modifier.fillMaxWidth(), minLines = 3, placeholder = { Text("Why it should be looked at again") })
+                    trouble?.let { Text("Couldn't send: $it", color = colors.live) }
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    sending = true
+                    actions.model.act {
+                        try {
+                            inbox.appeal(item, reason)
+                            actioned = actioned?.map { if (it.id == item.id) it.copy(appeal = ModInbox.Actioned.Appeal("pending", null, null)) else it }
+                            appealing = null
+                            actions.say("Appeal sent")
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            trouble = failure.message ?: "it wasn't taken"
+                        } finally {
+                            sending = false
+                        }
+                    }
+                }, enabled = !sending) { Text("Send appeal") }
+            },
+            dismissButton = { TextButton({ appealing = null }, enabled = !sending) { Text("Cancel") } },
+            containerColor = colors.paper,
+        )
+    }
+}
+
+/** One thing in the inbox: a gold dot while it's new, what it is, about what and when, and where it stands. */
+@Composable
+private fun InboxRow(new: Boolean, title: String, time: String, about: String, note: String? = null) {
+    val colors = Parfait.colors
+    val type = MaterialTheme.typography
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Box(Modifier.width(24.dp).padding(top = 7.dp)) { if (new) Box(Modifier.size(8.dp).clip(CircleShape).background(colors.gold)) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // What it is, and when, at the far end, as the web and the iOS app have it.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = type.bodyLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(time, Modifier.padding(start = 8.dp), style = type.bodyMedium, color = colors.faint)
+            }
+            Text(about, style = type.bodyMedium, color = colors.muted)
+            note?.let { Text(it, style = type.bodyMedium, color = colors.faint) }
+        }
+    }
+}

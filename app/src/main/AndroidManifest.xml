@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Whether the phone's online, so settings that couldn't be read are asked for again as it comes back. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <application
+        android:name=".ParfaitApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
+        tools:targetApi="33"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Parfait">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+              Where a sign-in sends the person back: parfait.social's own address for it, which opens
+              the app as parfait.social's assetlinks.json says it may (an Android App Link). Auth Tab
+              hands it back by itself; this is for a browser without it, which opens it as a link.
+            -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="parfait.social" />
+                <data android:path="/oauth/android-callback" />
+            </intent-filter>
+
+            <!--
+              parfait.social's own pages (someone, a post, a feed, a list), opened here rather than in the
+              browser, as parfait.social's assetlinks.json says they may be: the iOS app takes them the same way.
+            -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="parfait.social" />
+                <data android:pathPrefix="/" />
+            </intent-filter>
+
+            <!--
+              Bluesky's links, and those of the web clients shaped like it (as the kit's Links knows them):
+              someone, their posts, a feed, a list, a starter pack. Not the app's to verify, so Android opens
+              them here only once they've been ticked in its settings for this app (see the tabs sheet).
+            -->
+            <intent-filter tools:ignore="AppLinkWarning">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="bsky.app" />
+                <data android:host="staging.bsky.app" />
+                <data android:host="main.bsky.dev" />
+                <data android:host="witchsky.app" />
+                <data android:host="mu.social" />
+                <data android:host="deer.social" />
+                <data android:host="blacksky.community" />
+                <data android:host="reddwarf.app" />
+                <data android:host="catsky.social" />
+                <data android:host="tokimeki.blue" />
+                <data android:host="eurosky.social" />
+                <data android:pathPrefix="/profile/" />
+                <data android:pathPrefix="/starter-pack/" />
+                <data android:pathPrefix="/start/" />
+            </intent-filter>
+
+            <!-- Shared with the app: a Bluesky link from a browser is opened; any other words start a post. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- A picture shared from the viewer, handed to whichever app it's shared with. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.pictures"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/shared_pictures" />
+        </provider>
+    </application>
+
+    <!-- Asking which browser opens a sign-in page, and whether it has Auth Tab. -->
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+</manifest>

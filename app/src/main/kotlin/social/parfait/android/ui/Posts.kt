@@ -1,0 +1,1037 @@
+package social.parfait.android.ui
+
+import android.icu.text.CompactDecimalFormat
+import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.delay
+import social.parfait.android.AccountContext
+import social.parfait.android.AppModel
+import social.parfait.android.ThreadPages
+import social.parfait.kit.FeedEvent
+import social.parfait.kit.FeedViewPost
+import social.parfait.kit.Links
+import social.parfait.kit.LiveStatus
+import social.parfait.kit.ModerationCover
+import social.parfait.kit.Page
+import social.parfait.kit.PeopleKind
+import social.parfait.kit.PostEditing
+import social.parfait.kit.PostInteraction
+import social.parfait.kit.PostModeration
+import social.parfait.kit.PostView
+import social.parfait.kit.ProfileBasic
+import social.parfait.kit.RichText
+import social.parfait.kit.Route
+import social.parfait.kit.Times
+import social.parfait.kit.Translation
+import social.parfait.kit.didOf
+import social.parfait.kit.interaction
+import social.parfait.kit.like
+import social.parfait.kit.posts
+import social.parfait.kit.quietly
+import social.parfait.kit.repost
+import social.parfait.kit.setInteraction
+
+/** A post's measures, as the iOS app has them: its picture's column, and the gap before its words. */
+object PostSize {
+    const val AVATAR = 40
+    const val GAP = 12
+
+    /** A reply's picture in a thread's tree. */
+    const val SMALL_AVATAR = 28
+
+    /** Where a post's words start, from the screen's edge. */
+    const val TEXT = 16 + AVATAR + GAP
+
+    /** The rounding of pictures and cards in a post. */
+    val corner = RoundedCornerShape(12.dp)
+}
+
+/** Where tapping things in a post leads: another page in the tab, a reply being written. */
+class PostActions(
+    val model: AppModel,
+    val account: AccountContext,
+    val onReply: (PostView) -> Unit,
+    /** Starts a post quoting one. */
+    val onQuote: (PostView) -> Unit = {},
+    /** Opens what else can be done with a post: where it came from a feed that asks, saying so. */
+    val onMenu: (PostView, FeedTell?) -> Unit = { _, _ -> },
+    /** Says something briefly, at the foot of the screen. */
+    val say: (String) -> Unit = {},
+    /** Opens a link in a browser by name: for Bluesky's own links the app can't show, which mustn't come back to it. */
+    val outside: (String) -> Unit = {},
+    /** Likes a post as another of your accounts, or takes that one's like back: said, with a way to undo it. */
+    val likeAs: (PostView, AccountContext) -> Unit = { _, _ -> },
+) {
+    /**
+     * Your other accounts something can be opened as, as the web and the iOS app offer them: those signed in here besides
+     * this one, and the guest too, last, once someone's signed in.
+     */
+    val openAs: List<AccountContext>
+        get() = if (model.accounts.isEmpty()) emptyList() else (model.accounts + model.guest).filter { it.did != account.did }
+
+    /** Your other accounts a post can be liked as: those signed in. */
+    val likeAsAccounts: List<AccountContext> get() = openAs.filter { !it.isGuest }
+
+    /** Opens a post's conversation as another of your accounts: in a tab of theirs, brought to the front, to be read, liked or answered as them. */
+    fun openAs(post: PostView, other: AccountContext) =
+        model.changeTabs { open(Page(Route.Thread(post.uri), post.pageTitle, post.author.avatar), other.did) }
+
+    /** Opens someone's profile as another of your accounts, as a post is. */
+    fun openProfileAs(who: ProfileBasic, other: AccountContext) =
+        model.changeTabs { open(Page(Route.Profile(who.did), who.name, who.avatar), other.did) }
+
+    /** Looks for something, over the page in front: a tag, or what was typed. */
+    fun search(words: String) = model.push(Route.Search(words), words)
+
+    fun openThread(post: PostView) {
+        // Opened from a feed that asks: told.
+        account.telling?.interacted(post.uri, FeedEvent.CLICKTHROUGH)
+        model.opening[post.uri] = post
+        model.push(Route.Thread(post.uri), post.pageTitle, post.author.avatar)
+    }
+
+    /** Asks for a post's conversation ahead of its being opened, a finger come down on it: it opens that much sooner, if it is. */
+    fun lookAhead(post: PostView) = account.threadPages.ahead(ThreadPages.Key(post.uri, account.replySort, model.threadTree), account.client)
+
+    /** A post's versions, once it's been edited, over the page in front. */
+    fun openEditHistory(post: PostView) = model.push(Route.EditHistory(post.uri), "Edit history: ${post.pageTitle}", post.author.avatar)
+
+    /** A thread its author wrote as one, read as one, from its first post, over the page in front. */
+    fun openReader(post: PostView) =
+        model.push(Route.Reader(post.record.reply?.root?.uri ?: post.uri), "Thread by ${post.author.name}", post.author.avatar)
+
+    /** Someone's profile, by handle or DID: named in the bar as given, or by its handle, or not at all until it's known. */
+    fun openProfile(actor: String, name: String = if (actor.startsWith("did:")) "" else actor, image: String? = null) =
+        model.push(Route.Profile(actor), name, image)
+
+    fun openProfile(who: ProfileBasic) {
+        // Who they are, kept for their page to open with at once.
+        model.seen[who.did] = who
+        openProfile(who.did, who.name, who.avatar)
+    }
+
+    /** Someone's DID, from a handle or a DID, then `then` with it: said if they can't be found. */
+    private fun byDid(actor: String, then: (String) -> Unit) {
+        if (actor.startsWith("did:")) return then(actor)
+        model.act {
+            runCatching { account.client.didOf(actor) }
+                .onSuccess(then)
+                .onFailure { say("Couldn't find @$actor") }
+        }
+    }
+
+    /**
+     * Opens a link where it leads in the app, over the page in front: someone, a post or a thread read as one, a feed, a
+     * list. One it can't show goes to `browser`, but for an address of Bluesky's or parfait's own, which goes [outside],
+     * as this app may be the one Android opens those with. Whether it was opened here.
+     */
+    fun open(link: String, browser: (String) -> Unit): Boolean {
+        when (val target = Links.target(link)) {
+            is Links.Target.Profile -> openProfile(target.actor)
+            is Links.Target.Thread -> {
+                val uri = "at://${target.actor}/app.bsky.feed.post/${target.rkey}"
+                // Named once it's read: until then, nothing, rather than a DID or a stand-in word.
+                model.push(if (target.read) Route.Reader(uri) else Route.Thread(uri), "")
+            }
+            // Bluesky reads a feed's or a list's address by its maker's DID alone: a handle in a link is looked up first.
+            is Links.Target.Feed -> byDid(target.actor) { did -> model.push(Route.Feed("at://$did/app.bsky.feed.generator/${target.rkey}"), "") }
+            is Links.Target.EditHistory -> byDid(target.actor) { did -> model.push(Route.EditHistory("at://$did/app.bsky.feed.post/${target.rkey}"), "Edit history") }
+            is Links.Target.List -> byDid(target.actor) { did -> model.push(Route.FeedList("at://$did/app.bsky.graph.list/${target.rkey}"), "") }
+            is Links.Target.StarterPack -> byDid(target.actor) { did ->
+                model.push(Route.StarterPack("at://$did/app.bsky.graph.starterpack/${target.rkey}"), "")
+            }
+            is Links.Target.People -> {
+                val kind = when (target.section) {
+                    Links.PeopleSection.FOLLOWERS -> PeopleKind.FOLLOWERS
+                    Links.PeopleSection.FOLLOWING -> PeopleKind.FOLLOWING
+                    Links.PeopleSection.KNOWN_FOLLOWERS -> PeopleKind.KNOWN
+                }
+                model.push(Route.People(target.actor, kind), kind.title)
+            }
+            else -> {
+                if (Links.isBlueskyAddress(link)) outside(link) else browser(link)
+                return false
+            }
+        }
+        return true
+    }
+}
+
+/** Times as a post shows them: short in a list, whole where it's opened. */
+object Ago {
+    fun short(at: Instant, now: Instant = Instant.now()): String {
+        val seconds = maxOf(0, Duration.between(at, now).seconds)
+        return when {
+            seconds < 60 -> "now"
+            seconds < 3600 -> "${seconds / 60}m"
+            seconds < 86_400 -> "${seconds / 3600}h"
+            seconds < 7 * 86_400 -> "${seconds / 86_400}d"
+            else -> {
+                val zone = ZoneId.systemDefault()
+                val date = at.atZone(zone)
+                val skeleton = if (date.year == now.atZone(zone).year) "MMMd" else "MMMdy"
+                DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton)).format(date)
+            }
+        }
+    }
+
+    fun full(at: Instant): String =
+        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(at)
+}
+
+/** What a post's page is called, as the iOS app calls it: who, and how it starts ("aly: I do however…"). */
+val PostView.pageTitle: String get() = titled(author.name, record.text, record.facets)
+
+/** A post's page title from its author's name and its words: the name alone where it has none. */
+fun titled(name: String, text: String, facets: List<social.parfait.kit.Facet>?): String {
+    val words = RichText.plainLine(text, facets)
+    return if (words.isEmpty()) name else "$name: ${words.take(80)}"
+}
+
+/** When a post was made: when its author says, unless that's later than Bluesky first saw it. */
+val PostView.madeAt: Instant get() = record.createdAt?.takeIf { it.isBefore(indexedAt.plusSeconds(60)) } ?: indexedAt
+
+fun ago(post: PostView): String = Ago.short(post.madeAt)
+
+private val compactFormat = ThreadLocal.withInitial { CompactDecimalFormat.getInstance(Locale.getDefault(), CompactDecimalFormat.CompactStyle.SHORT) }
+
+/** A count as it fits under a post: 12, 1.2K, 34K. */
+fun compact(count: Int): String = if (count < 1000) count.toString() else compactFormat.get()!!.format(count)
+
+/**
+ * Someone's picture, round; a grey disc until it's there, or if they have none, the name's initial on it where there's
+ * room and a name's given. Streaming now (`live`): ringed in red, and with room for it, tagged LIVE, as Bluesky marks
+ * them. The modifier's the whole of it, ring and tag too: a tap's made round with [roundClickable], not a clip, which
+ * would cut them off.
+ */
+@Composable
+fun Avatar(url: String?, size: Int, hidden: Boolean = false, modifier: Modifier = Modifier, live: Boolean = false, name: String? = null) {
+    val colors = Parfait.colors
+    Box(modifier.size(size.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.matchParentSize().clip(CircleShape).background(colors.raised).border(1.dp, colors.edge, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            val initial = name?.firstOrNull { it.isLetterOrDigit() }?.uppercase()
+            when {
+                // The small one Bluesky's CDN already keeps, below the large sizes, as the web shows it.
+                url != null && !hidden -> AsyncImage(
+                    if (size < 64) url.replace("/img/avatar/plain/", "/img/avatar_thumbnail/plain/") else url, null,
+                    Modifier.matchParentSize(), contentScale = ContentScale.Crop,
+                )
+                initial != null && size >= 26 -> Text(initial, fontSize = (size * 0.4f).sp, fontWeight = FontWeight.Medium, color = colors.faint)
+                else -> Icon(Icons.Person, null, Modifier.size((size * 0.62f).dp), tint = colors.faint.copy(alpha = 0.6f))
+            }
+        }
+        if (live) {
+            val big = size >= 64
+            Box(
+                Modifier.requiredSize((size + if (big) 6 else 4).dp)
+                    .border((if (big) 3.0 else if (size >= 24) 2.0 else 1.5).dp, colors.live, CircleShape)
+                    .semantics { contentDescription = "Live now" },
+            )
+            // Only where there's room for the word.
+            if (size >= 36) {
+                Text(
+                    "LIVE",
+                    Modifier.align(Alignment.BottomCenter).offset(y = (if (big) 8 else 6).dp)
+                        .background(colors.live, RoundedCornerShape(4.dp)).padding(horizontal = (if (big) 6 else 4).dp),
+                    fontSize = (if (big) 12 else 9).sp, fontWeight = FontWeight.Bold, letterSpacing = (if (big) 0.5 else 0.8).sp,
+                    color = Color.White, lineHeight = (if (big) 15 else 12).sp,
+                )
+            }
+        }
+    }
+}
+
+/** The time, as the app last told it, a minute at a time (see ParfaitRoot). */
+val LocalNow = compositionLocalOf { java.time.Instant.now() }
+
+/** Their stream, while they're live: gone once its time is up, without anything reloading. */
+@Composable
+fun ProfileBasic.liveNow(): LiveStatus.Stream? = live(LocalNow.current)
+
+/** Tapped, with its ripple a circle the picture's size, rather than a clip that would cut its LIVE tag off. */
+@Composable
+fun Modifier.roundClickable(size: Int, label: String? = null, onClick: () -> Unit): Modifier =
+    clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = (size / 2).dp), onClickLabel = label, onClick = onClick)
+
+/**
+ * Someone streaming now, as the iOS app shows it on their profile right under who they are: a frame of it, what it's
+ * called and where; tapped, it's watched there.
+ */
+@Composable
+fun LiveCard(stream: LiveStatus.Stream) {
+    val colors = Parfait.colors
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().clip(PostSize.corner).border(1.dp, colors.line, PostSize.corner)
+            .clickable(enabled = stream.url != null, onClickLabel = "Watch") { stream.url?.let(context::openInBrowser) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(112.dp).aspectRatio(16 / 9f).background(colors.raised)) {
+            stream.thumb?.let { AsyncImage(it, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(stream.title ?: "Live now", style = MaterialTheme.typography.titleSmall, color = colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            stream.host?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        // It leaves the app: said as links that open elsewhere say it.
+        if (stream.url != null) Icon(Icons.Outward, null, Modifier.padding(end = 12.dp).size(16.dp), tint = colors.faint)
+    }
+}
+
+/**
+ * A post in a feed or a thread: why it's here, who, when, what it says and carries, and what can be done with it.
+ * `above` and `below` draw the thread's line through it, joining it to the post it answers and the one answering it;
+ * a post with nothing under it in its thread ends with a hairline.
+ */
+@Composable
+fun PostRow(
+    given: PostView,
+    actions: PostActions,
+    interactions: Interactions,
+    reason: FeedViewPost.Reason? = null,
+    replyingTo: String? = null,
+    above: Boolean = false,
+    below: Boolean = false,
+    /** Why it's here, said over it, where the caller knows better than the feed: a notification's. */
+    said: Pair<ImageVector, String>? = null,
+    /** In a thread's tree of replies: its picture smaller, and no line under it, the tree's own lines joining it. */
+    small: Boolean = false,
+) {
+    // As it is now: edited here since it was loaded, if it was.
+    val post = interactions.asEdited(given)
+    interactions.gone(post)?.let { gone ->
+        GoneRow(post, gone, actions, interactions, below)
+        return
+    }
+    val stands = interactions.changed(post.author.did)
+    val moderation = remember(post, stands, actions.account.moderation) { PostModeration.of(interactions.asSeen(post), actions.account.moderation) }
+    // Replies sent from here, under it at once, joined by the thread's line, as the iOS app has them. Not under a post
+    // the line carries on from (the conversation goes on under it there already, and its count says it's been
+    // answered), nor under one folded away, nor where the page shows them already.
+    val shows = LocalShownHere.current
+    val sentHere = interactions.sentUnder(post.uri).filter { it.uri !in shows }
+    val sent = if (below || moderation.fold != null) emptyList() else sentHere
+    if (sent.isEmpty()) {
+        // Replied to from here, the reply not under it: said so, with a way to it in the thread, as the iOS app has it.
+        if (sentHere.isEmpty() || small) {
+            PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below, said, small)
+            return
+        }
+        Column {
+            PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below = true, said, small)
+            RepliedLine(through = below) { actions.openThread(post) }
+        }
+        return
+    }
+    Column {
+        PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below = true, said, small)
+        sent.forEachIndexed { index, reply ->
+            PostRow(reply, actions, interactions, above = true, below = index < sent.lastIndex, small = small)
+        }
+    }
+}
+
+/**
+ * That a post was replied to from here, under it where the reply itself can't be (the thread's line carries on below it,
+ * or it's folded), with a way to see it in the thread: under the post's words, past its picture, the line on through it.
+ */
+@Composable
+private fun RepliedLine(through: Boolean, open: () -> Unit) {
+    val colors = Parfait.colors
+    val start = 16 + PostSize.AVATAR + PostSize.GAP
+    Row(
+        Modifier.fillMaxWidth()
+            .drawBehind {
+                if (through) {
+                    val x = (16 + PostSize.AVATAR / 2f).dp.toPx()
+                    drawLine(colors.line, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                }
+            }
+            .clickable(onClickLabel = "See it in the thread", onClick = open)
+            .padding(start = start.dp, end = 16.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Done, null, Modifier.size(14.dp), tint = colors.faint)
+        Text("Replied", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+        Text("·", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+        Text("See it in the thread", style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline), color = colors.faint)
+    }
+}
+
+/**
+ * Where a post came from a custom feed that asks to be told what's done with its posts (its `acceptsInteractions`): the
+ * service that makes it, and what it said about the post, to be given back. Its menu then offers Show more or less.
+ */
+data class FeedTell(val service: String, val feedContext: String?, val reqId: String?)
+
+val LocalFeedTell = compositionLocalOf<FeedTell?> { null }
+
+/**
+ * The post a reply's being written to in the bar under the page: rows showing it keep it in sight right above the bar,
+ * however tall the bar and the keyboard under it come to be (`bar`, in pixels). Asked again (`bring`) when what's answered
+ * is tapped; `rows` counts those showing it, none meaning it's elsewhere, to be opened instead.
+ */
+class ReplyingHere(val uri: String, val bar: Int, val bring: Int, val rows: MutableIntState)
+
+val LocalReplying = compositionLocalOf<ReplyingHere?> { null }
+
+/** Kept in sight right above the reply bar, where it's the post being replied to (see [ReplyingHere]). */
+@Composable
+fun Modifier.keptInSight(uri: String): Modifier {
+    val replying = LocalReplying.current
+    if (replying == null || replying.uri != uri) return this
+    val requester = remember { BringIntoViewRequester() }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    DisposableEffect(replying.rows) {
+        replying.rows.intValue++
+        onDispose { replying.rows.intValue-- }
+    }
+    LaunchedEffect(replying.bring, replying.bar, size) {
+        if (size == IntSize.Zero) return@LaunchedEffect
+        // Once the keyboard's settled a moment: the post, and under it room for the bar.
+        delay(80)
+        requester.bringIntoView(Rect(0f, 0f, size.width.toFloat(), size.height.toFloat() + replying.bar))
+    }
+    return bringIntoViewRequester(requester).onSizeChanged { size = it }
+}
+
+/** What the page shows already: a reply sent from here that it has isn't shown again under the post it answers. */
+val LocalShownHere = compositionLocalOf<Set<String>> { emptySet() }
+
+/** A post's own row, without the replies sent to it from here. */
+@Composable
+private fun PostItself(
+    post: PostView,
+    moderation: PostModeration,
+    actions: PostActions,
+    interactions: Interactions,
+    reason: FeedViewPost.Reason?,
+    replyingTo: String?,
+    above: Boolean,
+    below: Boolean,
+    said: Pair<ImageVector, String>?,
+    small: Boolean = false,
+) {
+    val colors = Parfait.colors
+    val tell = LocalFeedTell.current
+    val picture = if (small) PostSize.SMALL_AVATAR else PostSize.AVATAR
+    // How tall the note over it is, for the thread's line to meet its picture under it.
+    var noteHeight by remember { mutableIntStateOf(0) }
+    val note = said ?: when {
+        reason is FeedViewPost.Reason.Repost -> Icons.Repost to "Reposted by ${reason.by.name}"
+        reason == FeedViewPost.Reason.Pin -> Icons.Pin to "Pinned"
+        else -> null
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .keptInSight(post.uri)
+            // Its conversation asked for as a finger comes down on it, before it's lifted: opened, it's that much nearer.
+            .pointerInput(post.uri) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    actions.lookAhead(post)
+                }
+            }
+            .combinedClickable(onLongClickLabel = "More", onLongClick = { actions.onMenu(post, tell) }) { actions.openThread(post) }
+            .drawBehind {
+                val x = (16 + picture / 2).dp.toPx()
+                val top = 12.dp.toPx() + if (note != null) noteHeight + 6.dp.toPx() else 0f
+                val width = 2.dp.toPx()
+                if (above) drawLine(colors.line, Offset(x, 0f), Offset(x, top - 4.dp.toPx()), width)
+                if (below) drawLine(colors.line, Offset(x, top + picture.dp.toPx() + 4.dp.toPx()), Offset(x, size.height), width)
+                else if (!small) drawLine(colors.line, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
+            }
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+    ) {
+        if (note != null) {
+            RowNote(note.first, note.second, Modifier.padding(bottom = 6.dp).onSizeChanged { noteHeight = it.height })
+        }
+        Row {
+            Box {
+                Avatar(
+                    post.author.avatar, picture, moderation.hidesAvatar,
+                    Modifier.roundClickable(picture) { actions.openProfile(post.author) }, live = post.author.liveNow() != null, name = post.author.name,
+                )
+                // What's noted about their account, on their picture, clear of a live tag at its foot.
+                val live = post.author.liveNow() != null
+                LabelMark(
+                    moderation.authorBadges, actions,
+                    Modifier.align(if (live) Alignment.TopEnd else Alignment.BottomEnd).offset(x = 8.dp, y = if (live) (-8).dp else 8.dp),
+                )
+            }
+            Spacer(Modifier.width(if (small) 10.dp else PostSize.GAP.dp))
+            Column(Modifier.weight(1f)) {
+                Byline(post.author, ago(post), edited = if (post.editedAt != null) ({ actions.openEditHistory(post) }) else null) { actions.openProfile(post.author) }
+                Badges(moderation.badges, actions)
+                if (replyingTo != null) {
+                    Text(
+                        "Replying to $replyingTo", Modifier.padding(top = 1.dp), style = MaterialTheme.typography.bodyMedium,
+                        color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                PostBody(post, moderation, actions, MaterialTheme.typography.bodyLarge, textTop = 3, embedTop = 8)
+                Counts(post, actions, interactions, Modifier.padding(top = 2.dp))
+            }
+        }
+    }
+}
+
+/**
+ * The post a thread is open on: its author over it, its words a size up, when it was made in full, and what can be
+ * be done with it. A line from the post it answers, where there's one.
+ */
+@Composable
+fun OpenPost(
+    given: PostView, actions: PostActions, interactions: Interactions, above: Boolean,
+    /** Where its thread's rules for replying are: a reply's are its thread's first post's. */
+    gates: PostView? = null,
+    /** Whether it's part of a long thread its author wrote as one, to be read as one. */
+    readable: Boolean = false,
+) {
+    val colors = Parfait.colors
+    // As it is now: edited here since it was loaded, if it was.
+    val post = interactions.asEdited(given)
+    val stands = interactions.changed(post.author.did)
+    val moderation = remember(post, stands, actions.account.moderation) { PostModeration.of(interactions.asSeen(post), actions.account.moderation) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .keptInSight(post.uri)
+            .drawBehind {
+                val x = (16 + PostSize.AVATAR / 2).dp.toPx()
+                if (above) drawLine(colors.line, Offset(x, 0f), Offset(x, 10.dp.toPx()), 2.dp.toPx())
+                drawLine(colors.line, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
+            }
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+    ) {
+        Row(
+            Modifier.clip(RoundedCornerShape(8.dp)).clickable { actions.openProfile(post.author) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box {
+                Avatar(post.author.avatar, PostSize.AVATAR, moderation.hidesAvatar, live = post.author.liveNow() != null, name = post.author.name)
+                val live = post.author.liveNow() != null
+                LabelMark(
+                    moderation.authorBadges, actions,
+                    Modifier.align(if (live) Alignment.TopEnd else Alignment.BottomEnd).offset(x = 8.dp, y = if (live) (-8).dp else 8.dp),
+                )
+            }
+            Spacer(Modifier.width(PostSize.GAP.dp))
+            Column {
+                Text(post.author.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("@${post.author.handle}", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Badges(moderation.badges, actions, top = 6)
+        PostBody(post, moderation, actions, MaterialTheme.typography.openPost, textTop = 12, embedTop = 12, selectable = true)
+        // On as many lines as it takes, as the web wraps it.
+        FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(Ago.full(post.record.createdAt ?: post.indexedAt), Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+            // Edited, its versions a tap away, as on the web and the iOS app.
+            if (post.editedAt != null) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show its versions") { actions.openEditHistory(post) }.padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Edit, null, Modifier.size(15.dp), tint = colors.faint)
+                    Text("Edited", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                }
+            }
+            // The app it was posted from, where it says: anyone's own words, so only as text.
+            post.record.via?.let { Text(it, Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint) }
+            // Who can reply and quote: yours to change; others' only when it's limited.
+            InteractionLine(post, gates, actions)
+            // Its author's thread, read as one, from its first post: beside when, a thing to do.
+            if (readable) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Read thread") { actions.openReader(post) }.padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Read, null, Modifier.size(14.dp), tint = colors.faint)
+                    Text("Read thread", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                }
+            }
+        }
+        Counts(post, actions, interactions, Modifier.padding(top = 4.dp))
+    }
+}
+
+/**
+ * Who may reply to a post and quote it, under its date on its own page, as on the web and the iOS app. On your own post,
+ * always, read from its records, which say exactly what was chosen, and tapped, changed; on anyone else's, only when
+ * something's limited, and tapped, said in full.
+ */
+@Composable
+private fun InteractionLine(post: PostView, gates: PostView?, actions: PostActions) {
+    val account = actions.account
+    val colors = Parfait.colors
+    val viewer = account.viewer
+    val own = viewer != null && post.author.did == viewer
+    var read by remember(post.uri) { mutableStateOf<PostInteraction?>(null) }
+    var changing by remember { mutableStateOf(false) }
+    var explaining by remember { mutableStateOf(false) }
+    LaunchedEffect(post.uri, own) {
+        if (own) read = quietly { (account.pds ?: account.client).interaction(post.uri, viewer) }
+    }
+    fun sign(anyone: Boolean, nobody: Boolean) = if (anyone) Icons.Everyone else if (nobody) Icons.Nobody else Icons.People
+    val line: Pair<ImageVector, String>? = if (own) {
+        read?.let { chosen ->
+            // A reply follows its thread's rules for replies: only quoting is its own, said only when it's off.
+            if (post.record.reply != null) {
+                if (chosen.quotes) null else Icons.Quote to "No quotes"
+            } else {
+                sign(chosen.allow == null, chosen.allow?.isEmpty() == true) to chosen.label + if (chosen.quotes) "" else ", no quotes"
+            }
+        }
+    } else {
+        val gate = (gates ?: post).threadgate
+        val replies = if (gate?.allow != null) gate.label else if (post.viewer?.replyDisabled == true) "Replies are limited" else null
+        val noQuotes = post.viewer?.embeddingDisabled == true
+        if (replies == null && !noQuotes) null
+        // Only quoting off: the quote marks, the words saying it's off.
+        else (if (replies == null) Icons.Quote else gate?.allow?.let { sign(false, it.isEmpty()) } ?: Icons.Nobody) to
+            (replies?.let { it + if (noQuotes) ", no quotes" else "" } ?: "No quotes")
+    }
+    line ?: return
+    Box {
+        Row(
+            Modifier.clip(RoundedCornerShape(8.dp))
+                .clickable(onClickLabel = if (own) "Change who can reply or quote" else "Why") { if (own) changing = true else explaining = true }
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(line.first, null, Modifier.size(14.dp), tint = colors.faint)
+            Text(line.second, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1)
+            if (own) Icon(Icons.Expand, null, Modifier.padding(start = 4.dp).size(14.dp), tint = colors.faint)
+        }
+        // What the line says in short, in full: who may reply, by name, and whether it can be quoted.
+        DropdownMenu(explaining, { explaining = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+            val thread = gates ?: post
+            val details = listOfNotNull(
+                thread.threadgate?.why(thread.author.handle) ?: "Replies to this post are limited.".takeIf { post.viewer?.replyDisabled == true },
+                "Quotes are off.".takeIf { post.viewer?.embeddingDisabled == true },
+            )
+            for (each in details) {
+                Text(each, Modifier.widthIn(max = 280.dp).padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+            }
+        }
+    }
+    val now = read
+    if (changing && now != null && viewer != null) {
+        GatesPicker(now, account, close = { changing = false }) { chosen ->
+            val was = read
+            read = chosen
+            actions.model.act {
+                try {
+                    (account.pds ?: account.client).setInteraction(chosen, post.uri, viewer)
+                    actions.say(chosen.label)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    read = was
+                    actions.say("Couldn't change who can reply")
+                }
+            }
+        }
+    }
+}
+
+/** A post hidden or deleted here: said so, in its place, a hidden one with the way to show it again. */
+@Composable
+private fun GoneRow(post: PostView, gone: Interactions.Gone, actions: PostActions, interactions: Interactions, below: Boolean) {
+    val colors = Parfait.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .drawBehind { if (!below) drawLine(colors.line, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f) }
+            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Hide, null, Modifier.size(16.dp), tint = colors.faint)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            if (gone == Interactions.Gone.HIDDEN) "Post hidden" else "Post deleted", Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium, color = colors.faint,
+        )
+        if (gone == Interactions.Gone.HIDDEN) {
+            TextButton({ actions.model.act { interactions.setHidden(post, false, actions.account, actions.say) } }) { Text("Undo") }
+        } else {
+            Spacer(Modifier.height(40.dp))
+        }
+    }
+}
+
+/** What a post says and carries, or why it's folded away. */
+@Composable
+private fun PostBody(
+    post: PostView, moderation: PostModeration, actions: PostActions, style: TextStyle, textTop: Int, embedTop: Int, selectable: Boolean = false,
+) {
+    var unfolded by remember(post.uri) { mutableStateOf(false) }
+    val fold = moderation.fold
+    if (fold != null && !unfolded) {
+        Folded(fold, Modifier.padding(top = 6.dp)) { unfolded = true }
+        return
+    }
+    if (post.record.text.isNotEmpty()) {
+        // As written, or, chosen to be read translated, its translation, its mentions, links and hashtags still the post's.
+        val translations = actions.model.translations
+        val translated = translations.shown(post.uri)
+        val words = @Composable {
+            if (translated != null) {
+                RichTextView(translated, Translation.facets(translated, post.record.text, post.record.facets), actions, Modifier.padding(top = textTop.dp), style = style)
+            } else {
+                RichTextView(post.record.text, post.record.facets, actions, Modifier.padding(top = textTop.dp), style = style)
+            }
+        }
+        // An open post's words to be picked out and copied, as only the open post's are: a row's are a tap to open it.
+        if (selectable) SelectionContainer { words() } else words()
+        TranslateLink(post, translations, actions)
+    }
+    post.embed?.let { embed ->
+        CompositionLocalProvider(LocalQuotedVersion provides post.record.quotedCid) {
+            EmbedView(embed, actions, moderation.media, Modifier.padding(top = embedTop.dp), post = post.uri)
+        }
+    }
+}
+
+/** Why a post sits here: a sign under the picture's right edge, its words lined up with the name. */
+@Composable
+private fun RowNote(icon: ImageVector, text: String, modifier: Modifier = Modifier) {
+    val faint = Parfait.colors.faint
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(PostSize.AVATAR.dp), contentAlignment = Alignment.CenterEnd) {
+            Icon(icon, null, Modifier.size(15.dp), tint = faint)
+        }
+        Spacer(Modifier.width(PostSize.GAP.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * Who wrote it, then when, on one line: the name first, as much of it as fits; the handle in what's left; the time
+ * always whole, at the end.
+ */
+@Composable
+private fun Byline(
+    author: ProfileBasic, time: String,
+    /** The post's been edited: the pencil before its time, smaller than it, to its versions. */
+    edited: (() -> Unit)? = null,
+    openProfile: () -> Unit,
+) {
+    val colors = Parfait.colors
+    val type = MaterialTheme.typography
+    val handle = "@${author.handle}".takeIf { author.name != author.handle }
+    Layout(
+        content = {
+            Text(author.name, Modifier.clickable(onClick = openProfile), style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(handle ?: "", style = type.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (edited != null) {
+                    Icon(
+                        Icons.Edit, "Edited", Modifier.clip(CircleShape).clickable(onClickLabel = "Show its versions", onClick = edited).padding(4.dp).size(12.dp),
+                        tint = colors.faint,
+                    )
+                    Spacer(Modifier.width(2.dp))
+                }
+                Text(time, style = type.bodyMedium, color = colors.faint, maxLines = 1)
+            }
+        },
+    ) { (name, handleText, timeText), constraints ->
+        val gap = 5.dp.roundToPx()
+        val loose = Constraints(maxWidth = constraints.maxWidth)
+        val timePlaced = timeText.measure(loose)
+        val room = (constraints.maxWidth - timePlaced.width - 2 * gap).coerceAtLeast(0)
+        val namePlaced = name.measure(Constraints(maxWidth = room))
+        val left = room - namePlaced.width - gap
+        // A handle cut to a few letters says nothing: left out.
+        val handlePlaced = if (handle != null && left > 36.dp.roundToPx()) handleText.measure(Constraints(maxWidth = left)) else null
+        val placed = listOfNotNull(namePlaced, handlePlaced, timePlaced)
+        val baseline = placed.maxOf { it[FirstBaseline] }
+        val height = placed.maxOf { baseline - it[FirstBaseline] + it.height }
+        layout(constraints.maxWidth, height) {
+            namePlaced.place(0, baseline - namePlaced[FirstBaseline])
+            handlePlaced?.place(namePlaced.width + gap, baseline - handlePlaced[FirstBaseline])
+            timePlaced.place(constraints.maxWidth - timePlaced.width, baseline - timePlaced[FirstBaseline])
+        }
+    }
+}
+
+/** A post folded away: the reason, and, where that's allowed, anywhere on it shows it. */
+@Composable
+fun Folded(cover: ModerationCover, modifier: Modifier = Modifier, show: () -> Unit) {
+    val colors = Parfait.colors
+    Row(
+        modifier.fillMaxWidth().clip(PostSize.corner).background(colors.raised).clickable(enabled = cover.canUncover, onClick = show)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Hide, null, Modifier.size(18.dp), tint = colors.faint)
+        Spacer(Modifier.width(8.dp))
+        Text(cover.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (cover.canUncover) Text("Show", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+    }
+}
+
+/**
+ * How a post's been taken, and the account's own part in it: replies, reposts, likes, each a fixed step from the last
+ * where there's room; at the end, saving it for later and sharing it. Lit in gold when it's the account's own doing.
+ */
+@Composable
+private fun Counts(post: PostView, actions: PostActions, interactions: Interactions, modifier: Modifier = Modifier) {
+    val colors = Parfait.colors
+    val account = actions.account
+    val tell = LocalFeedTell.current
+    val done = interactions.of(post)
+    val guest = account.isGuest
+    // Felt as each is lit or taken back, as the iOS app has it.
+    val haptics = LocalHapticFeedback.current
+    fun felt(on: Boolean) = haptics.performHapticFeedback(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+    Row(modifier.fillMaxWidth().bleed(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.widthIn(max = (3 * 92).dp).fillMaxWidth()) {
+                Count(Icons.Comment, interactions.replyCount(post), Modifier.weight(1f), enabled = !guest && post.viewer?.replyDisabled != true, label = "Reply") {
+                    actions.onReply(post)
+                }
+                // Reposted, or quoted: asked which, as on the web and the iOS app.
+                var choosing by remember { mutableStateOf(false) }
+                Box(Modifier.weight(1f)) {
+                    Count(Icons.Repost, done.repostCount, Modifier, on = done.repost != null, enabled = !guest, label = "Repost or quote") {
+                        choosing = true
+                    }
+                    DropdownMenu(choosing, { choosing = false }, shape = RoundedCornerShape(18.dp), containerColor = Parfait.colors.lifted) {
+                        DropdownMenuItem(
+                            { MenuText(if (done.repost != null) "Undo repost" else "Repost") },
+                            {
+                                choosing = false
+                                felt(done.repost == null)
+                                actions.model.act { interactions.toggleRepost(post, account) }
+                            },
+                            leadingIcon = { Icon(Icons.Repost, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
+                        )
+                        DropdownMenuItem(
+                            { MenuText(if (post.viewer?.embeddingDisabled == true) "Quotes are off for this post" else "Quote post") },
+                            { choosing = false; actions.onQuote(post) },
+                            enabled = post.viewer?.embeddingDisabled != true,
+                            leadingIcon = { Icon(Icons.Quote, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
+                        )
+                    }
+                }
+                // Held, liked as another of your accounts instead: tapped, as this one.
+                var likingAs by remember { mutableStateOf(false) }
+                val others = actions.likeAsAccounts
+                Box(Modifier.weight(1f)) {
+                    Count(
+                        Icons.Like, done.likeCount + OthersLikes.change(post, account.did), Modifier,
+                        on = done.like != null, enabled = !guest, label = "Like",
+                        hold = if (others.isNotEmpty()) ({ likingAs = true }) else null, holdLabel = "Like as another account",
+                        filled = Icons.LikeFilled, flourish = Flourish.LIKE,
+                    ) {
+                        felt(done.like == null)
+                        actions.model.act { interactions.toggleLike(post, account) }
+                    }
+                    DropdownMenu(likingAs, { likingAs = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                        Text("Like as", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
+                        for (other in others) {
+                            DropdownMenuItem(
+                                { MenuText(other.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                { likingAs = false; actions.likeAs(post, other) },
+                                leadingIcon = { Avatar(other.profile?.avatar, 24) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        // At the far end, as on the web and the iOS app: a pencil while a post of yours can still be edited, gone once the
+        // time's up (counting only for a post of yours not edited yet: for anyone else's, nothing runs); the post's menu,
+        // for a guest too, who can still share it; then the bookmark, last so it's in the same place on every post.
+        if (post.author.did == account.viewer && post.editedAt == null) EditPencil(post, actions, interactions)
+        Plain(Icons.More, "More") { actions.onMenu(post, tell) }
+        if (!guest) {
+            // Filled from its top as it's saved, its ribbon tugged and swinging, as the iOS app and the web have it.
+            val saved = done.bookmarked
+            Box(
+                Modifier.clip(CircleShape).clickable(onClickLabel = if (saved) "Remove bookmark" else "Save for later") {
+                    felt(!saved)
+                    actions.model.act { interactions.toggleBookmark(post, account) }
+                }.padding(8.dp),
+            ) {
+                PouredSign(
+                    Icons.Bookmark, Icons.BookmarkFilled, saved, if (saved) "Saved" else "Save for later", tint = if (saved) colors.gold else colors.faint,
+                    modifier = Modifier.size(18.dp).flourish(Flourish.BOOKMARK, saved), fromTop = true,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Count(
+    icon: ImageVector, count: Int, modifier: Modifier, on: Boolean = false, enabled: Boolean = true, label: String,
+    /** Held: something else, said by `holdLabel`. */
+    hold: (() -> Unit)? = null, holdLabel: String? = null,
+    /** Its sign filled once it's lit (a heart), poured in as it's lit here. */
+    filled: ImageVector? = null,
+    /** How its sign moves as it's lit here and now. */
+    flourish: Flourish? = null,
+    action: () -> Unit,
+) {
+    val colors = Parfait.colors
+    val tint = if (on) colors.gold else colors.faint
+    // Whether the count changes with its being lit or taken back here, just now: rolled to its new number then, as a
+    // counter's wheel turns; changed by a refresh, simply shown.
+    var litWas by remember { mutableStateOf(on) }
+    val rolls = on != litWas
+    SideEffect { litWas = on }
+    Box(modifier) {
+        Row(
+            Modifier.clip(CircleShape)
+                .combinedClickable(enabled = enabled, onClickLabel = label, onLongClickLabel = holdLabel, onLongClick = hold, onClick = action)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (filled != null) {
+                PouredSign(icon, filled, on, label, tint = tint, modifier = Modifier.size(18.dp).flourish(flourish, on), wave = flourish == Flourish.LIKE)
+            } else {
+                Icon(icon, label, Modifier.size(18.dp).flourish(flourish, on), tint = tint)
+            }
+            Spacer(Modifier.width(6.dp))
+            // Nought is said by the sign alone. A new count rolls in: up from below as it grows, down from above as it shrinks.
+            AnimatedContent(
+                count,
+                transitionSpec = {
+                    if (!rolls) EnterTransition.None togetherWith ExitTransition.None
+                    else {
+                        val up = targetState > initialState
+                        (slideInVertically(tween(300)) { if (up) it else -it } + fadeIn(tween(300))) togetherWith
+                            (slideOutVertically(tween(300)) { if (up) -it else it } + fadeOut(tween(200))) using SizeTransform(clip = false)
+                    }
+                },
+                label = "count",
+            ) { shown ->
+                Text(
+                    if (shown > 0) compact(shown) else "", style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    color = if (on) colors.goldInk else colors.faint, maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** The way to edit a post of yours while there's time, before its menu and bookmark: looked at again each second, so it goes once the time's up. */
+@Composable
+private fun EditPencil(post: PostView, actions: PostActions, interactions: Interactions) {
+    val now by produceState(java.time.Instant.now(), post.uri) {
+        while (interactions.canEdit(post, actions.account, value)) {
+            delay(1_000)
+            value = java.time.Instant.now()
+        }
+    }
+    if (!interactions.canEdit(post, actions.account, now)) return
+    Plain(Icons.Edit, "Edit post, ${PostEditing.clock(PostEditing.timeLeft(interactions.asEdited(post), now))} left") {
+        interactions.editing = interactions.asEdited(post)
+    }
+}
+
+@Composable
+private fun Plain(icon: ImageVector, label: String, on: Boolean = false, action: () -> Unit) {
+    val colors = Parfait.colors
+    Box(Modifier.clip(CircleShape).clickable(onClickLabel = label, onClick = action).padding(8.dp)) {
+        Icon(icon, label, Modifier.size(18.dp), tint = if (on) colors.gold else colors.faint)
+    }
+}
