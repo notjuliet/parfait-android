@@ -53,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -174,10 +175,12 @@ class PostActions(
     /** Looks for something, over the page in front: a tag, or what was typed. */
     fun search(words: String) = model.push(Route.Search(words), words)
 
-    fun openThread(post: PostView) {
+    /** Opens a post's conversation; with what it answers, where that's known here, shown above it at once. */
+    fun openThread(post: PostView, answering: PostView? = null) {
         // Opened from a feed that asks: told.
         account.telling?.interacted(post.uri, FeedEvent.CLICKTHROUGH)
         model.opening[post.uri] = post
+        if (answering != null && answering.uri == post.record.reply?.parent?.uri) model.answering[post.uri] = answering else model.answering.remove(post.uri)
         model.push(Route.Thread(post.uri), post.pageTitle, post.author.avatar)
     }
 
@@ -390,6 +393,8 @@ fun PostRow(
     said: Pair<ImageVector, String>? = null,
     /** In a thread's tree of replies: its picture smaller, and no line under it, the tree's own lines joining it. */
     small: Boolean = false,
+    /** What it answers, where it's known here: shown above it at once, opened. */
+    answers: PostView? = null,
 ) {
     // As it is now: edited here since it was loaded, if it was.
     val post = interactions.asEdited(given)
@@ -408,17 +413,17 @@ fun PostRow(
     if (sent.isEmpty()) {
         // Replied to from here, the reply not under it: said so, with a way to it in the thread, as the iOS app has it.
         if (sentHere.isEmpty() || small) {
-            PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below, said, small)
+            PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below, said, small, answers)
             return
         }
         Column {
-            PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below = true, said, small)
+            PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below = true, said, small, answers)
             RepliedLine(through = below) { actions.openThread(post) }
         }
         return
     }
     Column {
-        PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below = true, said, small)
+        PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below = true, said, small, answers)
         sent.forEachIndexed { index, reply ->
             PostRow(reply, actions, interactions, above = true, below = index < sent.lastIndex, small = small)
         }
@@ -492,6 +497,9 @@ fun Modifier.keptInSight(uri: String): Modifier {
 /** What the page shows already: a reply sent from here that it has isn't shown again under the post it answers. */
 val LocalShownHere = compositionLocalOf<Set<String>> { emptySet() }
 
+/** Whether the open post leaves out its pictures, link or quote: shown over its pictures, which are right above it. */
+val LocalOpenPostHidesEmbed = staticCompositionLocalOf { false }
+
 /** A post's own row, without the replies sent to it from here. */
 @Composable
 private fun PostItself(
@@ -505,6 +513,7 @@ private fun PostItself(
     below: Boolean,
     said: Pair<ImageVector, String>?,
     small: Boolean = false,
+    answers: PostView? = null,
 ) {
     val colors = Parfait.colors
     val tell = LocalFeedTell.current
@@ -527,7 +536,7 @@ private fun PostItself(
                     actions.lookAhead(post)
                 }
             }
-            .combinedClickable(onLongClickLabel = "More", onLongClick = { actions.onMenu(post, tell) }) { actions.openThread(post) }
+            .combinedClickable(onLongClickLabel = "More", onLongClick = { actions.onMenu(post, tell) }) { actions.openThread(post, answers) }
             .drawBehind {
                 val x = (16 + picture / 2).dp.toPx()
                 val top = 12.dp.toPx() + if (note != null) noteHeight + 6.dp.toPx() else 0f
@@ -564,7 +573,7 @@ private fun PostItself(
                         color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                PostBody(post, moderation, actions, MaterialTheme.typography.bodyLarge, textTop = 3, embedTop = 8)
+                PostBody(post, moderation, actions, interactions, MaterialTheme.typography.bodyLarge, textTop = 3, embedTop = 8)
                 Counts(post, actions, interactions, Modifier.padding(top = 2.dp))
             }
         }
@@ -618,7 +627,11 @@ fun OpenPost(
             }
         }
         Badges(moderation.badges, actions, top = 6)
-        PostBody(post, moderation, actions, MaterialTheme.typography.openPost, textTop = 12, embedTop = 12, selectable = true)
+        // Shown over its own pictures, which are right above it, without them.
+        PostBody(
+            post, moderation, actions, interactions, MaterialTheme.typography.openPost, textTop = 12, embedTop = 12, selectable = true,
+            here = true, embed = !LocalOpenPostHidesEmbed.current,
+        )
         // On as many lines as it takes, as the web wraps it.
         FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             Text(Ago.full(post.record.createdAt ?: post.indexedAt), Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
@@ -759,7 +772,12 @@ private fun GoneRow(post: PostView, gone: Interactions.Gone, actions: PostAction
 /** What a post says and carries, or why it's folded away. */
 @Composable
 private fun PostBody(
-    post: PostView, moderation: PostModeration, actions: PostActions, style: TextStyle, textTop: Int, embedTop: Int, selectable: Boolean = false,
+    post: PostView, moderation: PostModeration, actions: PostActions, interactions: Interactions, style: TextStyle, textTop: Int, embedTop: Int,
+    selectable: Boolean = false,
+    /** The post a page is of: its pictures opened, opening it goes back here. */
+    here: Boolean = false,
+    /** Whether what's attached is shown. */
+    embed: Boolean = true,
 ) {
     var unfolded by remember(post.uri) { mutableStateOf(false) }
     val fold = moderation.fold
@@ -782,9 +800,12 @@ private fun PostBody(
         if (selectable) SelectionContainer { words() } else words()
         TranslateLink(post, translations, actions)
     }
-    post.embed?.let { embed ->
-        CompositionLocalProvider(LocalQuotedVersion provides post.record.quotedCid) {
-            EmbedView(embed, actions, moderation.media, Modifier.padding(top = embedTop.dp), post = post.uri)
+    if (!embed) return
+    post.embed?.let { attached ->
+        // Under its pictures once they're opened, with its buttons: a big picture leaves little of its post to tap.
+        val from = remember(post, moderation.hidesAvatar, interactions, here) { MediaPost.of(post, moderation.hidesAvatar, actions, interactions, here) }
+        CompositionLocalProvider(LocalQuotedVersion provides post.record.quotedCid, LocalMediaPost provides from) {
+            EmbedView(attached, actions, moderation.media, Modifier.padding(top = embedTop.dp), post = post.uri)
         }
     }
 }
@@ -961,7 +982,7 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
 }
 
 @Composable
-private fun Count(
+internal fun Count(
     icon: ImageVector, count: Int, modifier: Modifier, on: Boolean = false, enabled: Boolean = true, label: String,
     /** Held: something else, said by `holdLabel`. */
     hold: (() -> Unit)? = null, holdLabel: String? = null,

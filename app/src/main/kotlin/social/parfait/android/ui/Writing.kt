@@ -51,14 +51,17 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -256,7 +259,7 @@ fun WritingBar(
             .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.22f))
             .clip(shape)
             .background(colors.lifted)
-            .border(1.dp, colors.line.copy(alpha = 0.7f), shape)
+            .border(1.dp, colors.rim, shape)
             .padding(top = 4.dp, bottom = 6.dp),
     ) {
         // What's answered or quoted, as the page under it can be anything once you've moved on: whose post, its first words.
@@ -285,8 +288,8 @@ fun WritingBar(
                 PartEditor(writer, part, index, parts.size, account, describe = { picture -> asking = Pending.Describe(part.id, picture) }, bubble = true)
             }
         }
-        Suggestions(writer)
-        if (formatting) FormatRow(writer)
+        Suggestions(writer.field(writer.focused), writer.account)
+        if (formatting) FormatRow(writer.field(writer.focused))
         Toolbar(
             writer, writing, account,
             formatting = formatting,
@@ -376,6 +379,7 @@ fun WritingBar(
                     colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     modifier = Modifier.height(36.dp),
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     val word = if (post != null) "Reply" else "Post"
                     if (writer.sending) CircularProgressIndicator(Modifier.size(16.dp), color = colors.paper, strokeWidth = 2.dp)
@@ -545,7 +549,13 @@ private fun PartEditor(
             // Its first link's card, or the post it links to, quoted: each with a way not to, as the web and the iOS app have it.
             val bare = part.images.isEmpty() && part.video == null && part.gif == null
             when (val seen = writer.found[part.id]) {
-                is Writer.Found.Quote -> if ((index > 0 || part.quote == null) && !part.noCard) {
+                // Its author has quotes off: its link stays a link, said where its quote would be, as on the web and the iOS app.
+                is Writer.Found.Quote -> if ((index > 0 || part.quote == null) && seen.post.viewer?.embeddingDisabled == true) {
+                    Row(Modifier.heightIn(min = 28.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Link, null, Modifier.size(14.dp), tint = colors.faint)
+                        Text("  Quotes are off, kept as a link", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                    }
+                } else if ((index > 0 || part.quote == null) && !part.noCard) {
                     Removable({ writer.model.changeDrafts { update(part.id) { it.copy(noCard = true) } } }, "Don't quote it") {
                         QuotedDraft(seen.post.author.name, seen.post.author.handle, seen.post.author.avatar, seen.post.record.text)
                     }
@@ -670,6 +680,7 @@ private fun DraftThumb(writer: Writer, picture: Draft.Attached, description: Str
 }
 
 /** A draft's video: a frame of it, how far it's got on its way to Bluesky, its cross, and whether it's been described. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DraftVideo(writer: Writer, part: Draft, video: Draft.Video, describe: () -> Unit) {
     val colors = Parfait.colors
@@ -708,7 +719,8 @@ private fun DraftVideo(writer: Writer, part: Draft, video: Draft.Video, describe
             }
             val progress = writer.uploading[part.id]
             when {
-                progress != null -> CircularProgressIndicator({ progress }, Modifier.size(44.dp), color = Color.White, trackColor = Color.White.copy(alpha = 0.3f))
+                // On its way up, a wave going round, as Android's own apps show it.
+                progress != null -> CircularWavyProgressIndicator({ progress }, Modifier.size(44.dp), color = Color.White, trackColor = Color.White.copy(alpha = 0.3f))
                 video.stored(writer.account.did) == null -> Unit
                 else -> Unit
             }
@@ -828,23 +840,23 @@ private fun CardDraft(card: LinkCard) {
 
 /** People to mention, over the toolbar, as an @handle's typed: looked for a moment after the last letter, not at every one. */
 @Composable
-private fun Suggestions(writer: Writer) {
+internal fun Suggestions(field: TextFieldState, account: AccountContext) {
     val colors = Parfait.colors
     var people by remember { mutableStateOf<List<ProfileBasic>>(emptyList()) }
-    val typed = writer.mentionTyped()?.first
+    val typed = field.mentionTyped()?.first
     LaunchedEffect(typed) {
         if (typed.isNullOrEmpty()) {
             people = emptyList()
             return@LaunchedEffect
         }
         delay(200)
-        people = runCatching { writer.account.client.suggestPeople(typed) }.getOrDefault(emptyList())
+        people = runCatching { account.client.suggestPeople(typed) }.getOrDefault(emptyList())
     }
     if (typed == null || people.isEmpty()) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (who in people) {
             Row(
-                Modifier.clip(CircleShape).background(colors.raised).clickable { writer.mention(who) }.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                Modifier.clip(CircleShape).background(colors.raised).clickable { field.mention(who) }.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Avatar(who.avatar, 24)
@@ -859,14 +871,14 @@ private fun Suggestions(writer: Writer) {
 
 /** The formatting, as buttons: a phone's keyboard keeps its asterisks and tildes two layers down. */
 @Composable
-private fun FormatRow(writer: Writer) {
+internal fun FormatRow(field: TextFieldState) {
     val colors = Parfait.colors
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         for ((button, label) in listOf(
             Compose.FormatButton.BOLD to "B", Compose.FormatButton.ITALIC to "I", Compose.FormatButton.STRIKETHROUGH to "S",
             Compose.FormatButton.CODE to "<>", Compose.FormatButton.SPOILER to "||", Compose.FormatButton.LINK to "Link",
         )) {
-            TextButton({ writer.format(button) }) {
+            TextButton({ field.format(button) }) {
                 Text(
                     label, color = colors.ink,
                     fontWeight = if (button == Compose.FormatButton.BOLD) FontWeight.Bold else null,

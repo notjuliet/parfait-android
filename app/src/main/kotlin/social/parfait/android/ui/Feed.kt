@@ -377,7 +377,7 @@ private fun NewPosts(state: FeedState, account: AccountContext, modifier: Modifi
         enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut() + scaleOut(targetScale = 0.9f),
     ) {
         Row(
-            Modifier.height(40.dp).lifted(CircleShape, press = true)
+            Modifier.height(40.dp).liftedButton()
                 .clickable(enabled = !reloading, onClickLabel = "Show new posts") {
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     scope.launch {
@@ -425,7 +425,7 @@ private fun SliceView(slice: FeedSlice, actions: PostActions, interactions: Inte
                 FeedSlice.TopAnswers.Post -> "a post"
                 null -> null
             }
-            PostRow(post, actions, interactions, replyingTo = note, above = index > 0, below = true)
+            PostRow(post, actions, interactions, replyingTo = note, above = index > 0, below = true, answers = slice.above.getOrNull(index - 1))
             if (index == 0) {
                 // All its author's own thread: theirs to read as one, from the row between, as on the web and the iOS app.
                 val own = item.continuesOwnThread && slice.above.all { it.author.did == item.post.author.did }
@@ -441,6 +441,8 @@ private fun SliceView(slice: FeedSlice, actions: PostActions, interactions: Inte
             item.post, actions, interactions, reason = item.reason,
             replyingTo = item.replyingTo?.name?.takeIf { slice.above.isEmpty() },
             above = slice.above.isNotEmpty(),
+            // What it answers, as the feed brought it.
+            answers = slice.above.lastOrNull() ?: item.reply?.parent?.post,
         )
     }
 }

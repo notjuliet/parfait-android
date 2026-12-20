@@ -14,16 +14,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -46,6 +50,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -55,6 +61,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -126,12 +133,12 @@ fun RefreshMark(built: Float, waiting: Boolean, size: Dp = 22.dp) {
 }
 
 /**
- * Pulled down from its top, the page refreshes, shown with parfait's mark as the web and the iOS app show it: coming down
- * with the finger, built a layer at a time as it comes, felt as it comes whole; let go then, it refreshes, the mark waiting
- * at the top, its layers rising in turn, a whole wave at least, until the page is done. Its tab or place tapped again
- * while it's in front takes it to its top, and tapped again there, refreshes it.
+ * Pulled down from its top, the page refreshes, shown as Android's own apps show it: a shape coming down with the finger,
+ * growing and turning as it comes, felt as it comes whole; let go then, it refreshes, the shape waiting at the top,
+ * morphing from one to the next, a moment at least, until the page is done. Its tab or place tapped again while it's in
+ * front takes it to its top, and tapped again there, refreshes it.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun Refreshing(
     refreshing: Boolean,
@@ -142,9 +149,11 @@ fun Refreshing(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val pull = rememberPullToRefreshState()
+    // Where the page's top is on the screen, so what's shown waiting clears the status bar.
+    var top by remember { mutableIntStateOf(0) }
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    // A refresh begun here, shown waiting a whole wave at least, so a quick one doesn't just flicker; or one begun elsewhere.
+    // A refresh begun here, shown waiting as long as a wave of the mark at least, so a quick one doesn't just flicker; or one begun elsewhere.
     var mine by remember { mutableStateOf(false) }
     val waiting = mine || refreshing
     fun start() {
@@ -182,7 +191,7 @@ fun Refreshing(
     PullToRefreshBox(
         isRefreshing = waiting,
         onRefresh = ::start,
-        modifier = modifier.semantics {
+        modifier = modifier.onPlaced { top = it.positionInWindow().y.roundToInt() }.semantics {
             // Asked for by name, as a pull would: TalkBack's own way to refresh.
             customActions = listOf(CustomAccessibilityAction("Refresh") { start(); true })
         },
@@ -190,12 +199,20 @@ fun Refreshing(
         indicator = {
             val fraction = pull.distanceFraction
             if (waiting || fraction > 0f) {
-                // Out from under the top of the page, with the finger; waiting, a little way down.
+                // Out from under the top of the page, with the finger; waiting, a little way down: below the status bar,
+                // where the page runs under it.
                 val down = if (waiting) 52.dp else 80.dp * fraction.coerceAtMost(1.5f)
+                val status = WindowInsets.statusBars
                 Box(
-                    Modifier.align(Alignment.TopCenter).offset { IntOffset(0, (down - 44.dp).roundToPx()) }.size(40.dp).lifted(CircleShape),
+                    Modifier.align(Alignment.TopCenter)
+                        .offset { IntOffset(0, (down - 44.dp).roundToPx() + (status.getTop(this) - top).coerceAtLeast(0)) }
+                        .size(40.dp).lifted(CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { RefreshMark(built = if (waiting) 1f else fraction.coerceIn(0f, 1f), waiting = waiting) }
+                ) {
+                    // Android's own: a shape that grows and turns with the pull, then morphs from one to the next while it waits.
+                    if (waiting) LoadingIndicator(Modifier.size(30.dp), color = Parfait.colors.gold)
+                    else LoadingIndicator({ fraction.coerceIn(0f, 1f) }, Modifier.size(30.dp), color = Parfait.colors.gold)
+                }
             }
         },
         content = content,

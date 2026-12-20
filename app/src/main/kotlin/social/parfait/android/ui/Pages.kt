@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,11 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +46,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -315,15 +320,42 @@ fun PageButton(label: String, done: Boolean, enabled: Boolean = true, padding: D
     val colors = Parfait.colors
     // On one line, always: a word broken over two in a pill reads as two.
     if (done) {
-        OutlinedButton(action, enabled = enabled, border = BorderStroke(1.dp, colors.line), contentPadding = PaddingValues(horizontal = padding)) {
+        OutlinedButton(action, enabled = enabled, border = BorderStroke(1.dp, colors.line), contentPadding = PaddingValues(horizontal = padding), shapes = ButtonDefaults.shapes()) {
             Text(label, style = MaterialTheme.typography.titleSmall, color = colors.ink, maxLines = 1, softWrap = false)
         }
     } else {
         Button(
             action, enabled = enabled, colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
             contentPadding = PaddingValues(horizontal = padding),
+            shapes = ButtonDefaults.shapes(),
         ) { Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false) }
     }
+}
+
+/**
+ * Following someone, or not, as Android's toggle buttons show it: round to follow, a rounded square once you do, its
+ * corners moving from the one to the other, and squaring a little more under the finger. Filled in ink to follow on a
+ * profile; an outline in a list of people. Followed, a soft grey.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun FollowToggle(
+    following: Boolean, change: (Boolean) -> Unit, modifier: Modifier = Modifier, height: Dp = 32.dp, filled: Boolean = false,
+    /** The words' colour once followed. */
+    quiet: Color = Parfait.colors.muted, content: @Composable RowScope.() -> Unit,
+) {
+    val colors = Parfait.colors
+    ToggleButton(
+        checked = following, onCheckedChange = change, modifier = modifier.height(height),
+        shapes = ToggleButtonDefaults.shapesFor(height),
+        colors = ToggleButtonDefaults.colors(
+            containerColor = if (filled) colors.ink else Color.Transparent, contentColor = if (filled) colors.paper else colors.ink,
+            checkedContainerColor = colors.raised, checkedContentColor = quiet,
+        ),
+        border = if (following || filled) null else BorderStroke(1.dp, colors.line),
+        contentPadding = PaddingValues(horizontal = if (height < 40.dp) 14.dp else 20.dp),
+        content = content,
+    )
 }
 
 /** Whether a feed or list is pinned among an account's tabs. */

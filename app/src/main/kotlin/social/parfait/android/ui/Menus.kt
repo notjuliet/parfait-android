@@ -413,6 +413,7 @@ fun Confirm(title: String, text: String, act: String, dismiss: () -> Unit, confi
             Button(
                 { dismiss(); confirm() },
                 colors = ButtonDefaults.buttonColors(containerColor = colors.live, contentColor = Color.White),
+                shapes = ButtonDefaults.shapes(),
             ) { Text(act) }
         },
         dismissButton = { TextButton(dismiss) { Text("Cancel", color = colors.ink) } },
@@ -530,8 +531,9 @@ fun ReportSheet(subject: Reporting.Subject, actions: PostActions, close: () -> U
                                 }
                             }
                         },
-                        Modifier.fillMaxWidth(), enabled = !sending,
+                        modifier = Modifier.fillMaxWidth(), enabled = !sending,
                         colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
+                        shapes = ButtonDefaults.shapes(),
                     ) { Text(if (sending) "Sending…" else "Send report") }
                 }
             }

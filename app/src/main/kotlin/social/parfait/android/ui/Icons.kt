@@ -65,6 +65,15 @@ object Icons {
         )
     }
 
+    /** `airplay` */
+    val Airplay: ImageVector by lazy {
+        icon(
+            "airplay",
+            Part("M 5 17 H 4 a 2 2 0 0 1 -2 -2 V 5 a 2 2 0 0 1 2 -2 h 16 a 2 2 0 0 1 2 2 v 10 a 2 2 0 0 1 -2 2 h -1", stroked = true, filled = false, width = 1.75f),
+            Part("m 12 15 5 6 H 7 Z", stroked = true, filled = false, width = 1.75f),
+        )
+    }
+
     /** `back` */
     val Back: ImageVector by lazy {
         icon(
@@ -579,6 +588,14 @@ object Icons {
         )
     }
 
+    /** `pause` */
+    val Pause: ImageVector by lazy {
+        icon(
+            "pause",
+            Part("M 6.5 4.25 H 8 C 8.77 4.25 9.25 4.73 9.25 5.5 V 18.5 C 9.25 19.27 8.77 19.75 8 19.75 H 6.5 C 5.73 19.75 5.25 19.27 5.25 18.5 V 5.5 C 5.25 4.73 5.73 4.25 6.5 4.25 Z M 16 4.25 H 17.5 C 18.27 4.25 18.75 4.73 18.75 5.5 V 18.5 C 18.75 19.27 18.27 19.75 17.5 19.75 H 16 C 15.23 19.75 14.75 19.27 14.75 18.5 V 5.5 C 14.75 4.73 15.23 4.25 16 4.25 Z", stroked = true, filled = true, width = 1.75f),
+        )
+    }
+
     /** `people` */
     val People: ImageVector by lazy {
         icon(
@@ -664,14 +681,6 @@ object Icons {
         icon(
             "read",
             Part("M 3 6 H 21 M 3 12 H 14.5 M 3 18 H 17.75", stroked = true, filled = false, width = 1.75f),
-        )
-    }
-
-    /** `record` */
-    val Record: ImageVector by lazy {
-        icon(
-            "record",
-            Part("M 8.5 6.5 L 3 12 L 8.5 17.5 M 15.5 6.5 L 21 12 L 15.5 17.5", stroked = true, filled = false, width = 1.75f),
         )
     }
 

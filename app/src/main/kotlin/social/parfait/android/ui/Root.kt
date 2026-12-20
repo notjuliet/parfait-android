@@ -67,6 +67,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -743,6 +744,9 @@ fun ParfaitRoot(model: AppModel) {
             } else {
                 Pane(model.tabs.frontSide ?: TabList.Side.LEADING, false, Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).fillMaxSize())
             }
+            // Over the pages, and under what's opened from it: a post's menu from the conversation under a picture, what's
+            // said meanwhile.
+            StageView(stage)
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp))
             TabsPanel(
                 tabsOpen, model, account, roomy, close = { tabsOpen = false }, say = { tell(it) },
@@ -757,7 +761,6 @@ fun ParfaitRoot(model: AppModel) {
                 val theirs = interactionsFor(each.did)
                 theirs.editing?.let { post -> EditPostSheet(post, actionsFor(each), theirs) { theirs.editing = null } }
             }
-            StageView(stage)
         }
     }
     // An account whose sign-in has run out, asked to be signed in again once; turned down, it's left until it's asked for.
@@ -867,7 +870,7 @@ private fun PageView(model: AppModel, page: Page, actions: PostActions, interact
         is Route.SettingsPart -> SettingsPartScreen(route.section, actions, bottom)
         is Route.People -> PeopleList(model.pageStates.getOrPut(key) { PeopleState.of(route.actor, route.kind) } as PeopleState, actions, interactions, bottom = bottom)
         is Route.EditHistory -> EditHistoryScreen(route.uri, page.id, actions, bottom)
-        is Route.Thread -> ThreadScreen(model.pageStates.getOrPut(key) { ThreadState(route.uri, model.opening.remove(route.uri)) } as ThreadState, actions, interactions, bottom, page.id)
+        is Route.Thread -> ThreadScreen(model.pageStates.getOrPut(key) { ThreadState(route.uri, model.opening.remove(route.uri), model.answering.remove(route.uri)) } as ThreadState, actions, interactions, bottom, page.id)
         is Route.Reader -> ReaderScreen(model.pageStates.getOrPut(key) { ReaderState(route.uri) } as ReaderState, actions, interactions, bottom, page.id)
         is Route.Profile -> ProfileScreen(model.pageStates.getOrPut(key) { ProfileState(route.actor) } as ProfileState, actions, interactions, bottom, page.id)
         Route.Notifications -> NotificationsScreen(model.pageStates.getOrPut(key) { NotificationsState() } as NotificationsState, actions, interactions, bottom)
@@ -884,7 +887,7 @@ private fun PageView(model: AppModel, page: Page, actions: PostActions, interact
 private fun NewPostButton(reply: Boolean, modifier: Modifier, write: () -> Unit, newPost: () -> Unit) {
     val colors = Parfait.colors
     Box(
-        modifier.size(52.dp).lifted(CircleShape, press = true)
+        modifier.size(52.dp).liftedButton()
             .combinedClickable(onClickLabel = if (reply) "Reply" else "New post", onClick = write, onLongClickLabel = "New post", onLongClick = newPost),
         contentAlignment = Alignment.Center,
     ) {
@@ -896,7 +899,7 @@ private fun NewPostButton(reply: Boolean, modifier: Modifier, write: () -> Unit,
 @Composable
 private fun RoundButton(icon: ImageVector, label: String, action: () -> Unit) {
     Box(
-        Modifier.size(52.dp).lifted(CircleShape, press = true).clickable(onClickLabel = label, onClick = action),
+        Modifier.size(52.dp).liftedButton().clickable(onClickLabel = label, onClick = action),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, Modifier.size(20.dp), tint = Parfait.colors.ink) }
 }
@@ -1028,7 +1031,7 @@ private fun SideBar(
         }
         if (alone) {
             Box(
-                Modifier.size(52.dp).lifted(CircleShape, press = true).clickable(onClickLabel = "Sign in", onClick = signIn),
+                Modifier.size(52.dp).liftedButton().clickable(onClickLabel = "Sign in", onClick = signIn),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Account, "Sign in", Modifier.size(20.dp), tint = colors.goldInk) }
         }
@@ -1115,7 +1118,7 @@ private fun Bar(
             val signInPill: @Composable () -> Unit = {
                 if (alone) {
                     Box(
-                        Modifier.height(52.dp).lifted(CircleShape, press = true).clickable(onClick = signIn).padding(horizontal = 20.dp),
+                        Modifier.height(52.dp).liftedButton().clickable(onClick = signIn).padding(horizontal = 20.dp),
                         contentAlignment = Alignment.Center,
                     ) { Text("Sign in", style = type.titleMedium, color = colors.goldInk) }
                 }
@@ -1380,7 +1383,7 @@ private fun SignInSheet(model: AppModel, again: AccountContext?, close: () -> Un
                 keyboardActions = KeyboardActions(onGo = { if (handle.isNotBlank()) model.signIn(handle) }),
             )
             model.signInError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button({ model.signIn(handle) }, Modifier.fillMaxWidth(), enabled = handle.isNotBlank() && !model.signingIn) {
+            Button({ model.signIn(handle) }, modifier = Modifier.fillMaxWidth(), enabled = handle.isNotBlank() && !model.signingIn, shapes = ButtonDefaults.shapes()) {
                 Text(if (model.signingIn) "Waiting for your approval…" else "Sign in")
             }
             // Where to make an account, for someone with none yet, as the iOS app offers: Bluesky's own site, in the browser,

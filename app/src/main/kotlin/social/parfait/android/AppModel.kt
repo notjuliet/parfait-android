@@ -461,6 +461,9 @@ class AppModel(private val context: Context) {
     /** Posts just tapped to open their thread, by address: shown at once, at the top, while their thread comes. Taken as it opens. */
     val opening = java.util.concurrent.ConcurrentHashMap<String, PostView>()
 
+    /** What a reply opened from a feed answers, as the feed brought it, by the reply's address: shown above it at once too. */
+    val answering = java.util.concurrent.ConcurrentHashMap<String, PostView>()
+
     /** An account whose sign-in has run out, while it's asked to be signed in again. */
     var signInAgain by mutableStateOf<AccountContext?>(null)
 

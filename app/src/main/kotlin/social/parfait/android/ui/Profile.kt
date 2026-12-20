@@ -58,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -136,20 +137,6 @@ fun FollowPill(profile: ProfileDetailed, actions: PostActions, interactions: Int
     var open by remember { mutableStateOf(false) }
     var told by remember(who.did) { mutableStateOf(profile.postNotices) }
     val felt = LocalHapticFeedback.current
-    if (!following) {
-        Button(
-            {
-                // Felt, as the iOS app has it.
-                felt.performHapticFeedback(HapticFeedbackType.ToggleOn)
-                actions.model.act { interactions.toggleFollow(who, account, actions.say) }
-            },
-            Modifier.height(HEADER_BUTTON),
-            enabled = stands.following != "pending",
-            colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
-            contentPadding = PaddingValues(horizontal = 22.dp),
-        ) { Text(if (followsYou) "Follow back" else "Follow", style = MaterialTheme.typography.titleSmall) }
-        return
-    }
     // Whether they let you be told of their posts: anyone who follows them unless they've said only mutuals, or nobody.
     val letsYou = when (profile.allowsNotices) {
         PostNotices.FOLLOWERS -> true
@@ -157,17 +144,34 @@ fun FollowPill(profile: ProfileDetailed, actions: PostActions, interactions: Int
         PostNotices.NONE -> false
     }
     Box {
-        OutlinedButton(
-            { open = true }, Modifier.height(HEADER_BUTTON), border = BorderStroke(1.dp, colors.line),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink), contentPadding = PaddingValues(horizontal = 18.dp),
+        // One button, followed or not, so its shape moves from the one to the other.
+        FollowToggle(
+            following,
+            { now ->
+                if (now) {
+                    // Felt, as the iOS app has it.
+                    felt.performHapticFeedback(HapticFeedbackType.ToggleOn)
+                    actions.model.act { interactions.toggleFollow(who, account, actions.say) }
+                } else {
+                    open = true
+                }
+            },
+            height = HEADER_BUTTON, filled = true, quiet = colors.ink,
         ) {
-            if (told.isOn) {
+            if (following && told.isOn) {
                 Icon(Icons.Notified, "Notified when they post", Modifier.size(16.dp), tint = colors.goldInk)
                 Spacer(Modifier.width(6.dp))
             }
-            Text(if (followsYou) "Mutuals" else "Following", style = MaterialTheme.typography.titleSmall)
+            Text(
+                when {
+                    following -> if (followsYou) "Mutuals" else "Following"
+                    followsYou -> "Follow back"
+                    else -> "Follow"
+                },
+                style = MaterialTheme.typography.titleSmall,
+            )
         }
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+        if (following) DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
             if (told.isOn || letsYou) {
                 Text(
                     "Get notified when they post", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -448,8 +452,9 @@ fun <T> MadeList(made: List<T>?, empty: String, header: @Composable () -> Unit, 
 }
 
 /**
- * Photos and videos from someone's posts, as a wall of thumbnails in their own shapes, three across, as the iOS app has
- * it: each opening its post; a video, a GIF or several pictures marked; one the account's settings cover, covered.
+ * Photos and videos from someone's posts, as a wall of thumbnails in their own shapes, three across, as the web and the
+ * iOS app have it: pictures and videos opening to be looked at, their post under them, a GIF its post; a video, a GIF or
+ * several pictures marked; one the account's settings cover, covered, saying why.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -479,34 +484,7 @@ fun MediaWall(state: FeedState, actions: PostActions, interactions: Interactions
         ) {
             item("header", span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) { header() }
             items(tiles.size, key = { tiles[it].id }) { index ->
-                val tile = tiles[index]
-                val cover = remember(tile.post, account.moderation) { PostModeration.of(interactions.asSeen(tile.post), account.moderation).media }
-                // Held, opened in a new tab instead, as the iOS app offers.
-                var holding by remember { mutableStateOf(false) }
-                Box(
-                    Modifier.fillMaxWidth().aspectRatio((1 / tile.height).toFloat()).background(colors.raised)
-                        .combinedClickable(onClickLabel = "Open post", onLongClickLabel = "Open in new tab", onLongClick = { holding = true }) { actions.openThread(tile.post) },
-                ) {
-                    // From the tile held.
-                    DropdownMenu(holding, { holding = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
-                        MenuRow(Icons.Outward, "Open in new tab") { holding = false; actions.openInNewTab(tile.post) }
-                    }
-                    if (cover == null) AsyncImage(tile.thumb, tile.alt.ifEmpty { null }, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-                    else Icon(Icons.Hide, cover.label, Modifier.align(Alignment.Center).size(22.dp), tint = colors.faint)
-                    val mark = when (tile.kind) {
-                        MediaTile.Kind.VIDEO -> Icons.Video
-                        MediaTile.Kind.IMAGES -> Icons.Pictures
-                        else -> null
-                    }
-                    if (mark != null) Icon(mark, null, Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp), tint = androidx.compose.ui.graphics.Color.White)
-                    if (tile.kind == MediaTile.Kind.GIF) {
-                        Text(
-                            "GIF", Modifier.align(Alignment.TopEnd).padding(6.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 4.dp),
-                            style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White,
-                        )
-                    }
-                }
+                MediaTileView(tiles[index], actions, interactions)
             }
             if (tiles.isEmpty()) {
                 item("empty", span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) {
@@ -519,6 +497,90 @@ fun MediaWall(state: FeedState, actions: PostActions, interactions: Interactions
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * One of the wall's tiles. Pictures and videos open in the viewer, growing out of it, their post under them; a GIF opens
+ * its post. Covered, it says why under its sign, so a tap on it, which shows it, is knowing what it shows: shown, here and
+ * opened, with a way to cover it again there. What may not be seen at all is left to its post, to say why.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MediaTileView(tile: MediaTile, actions: PostActions, interactions: Interactions) {
+    val account = actions.account
+    val colors = Parfait.colors
+    val stage = LocalStage.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val moderation = remember(tile.post, account.moderation) { PostModeration.of(interactions.asSeen(tile.post), account.moderation) }
+    val cover = moderation.media
+    // Shown from under its cover, here or in the viewer: uncovered here too, until it's covered again.
+    val shown = remember(tile.id) { mutableStateOf(false) }
+    val veil = cover.takeIf { !shown.value }
+    val place = "tile ${tile.id}"
+    // Held, opened in a new tab instead, as the iOS app offers.
+    var holding by remember { mutableStateOf(false) }
+
+    fun open() {
+        val media = if (cover?.canUncover == false) null else tile.post.embed?.media
+        val from = MediaPost.of(tile.post, moderation.hidesAvatar, actions, interactions)
+        val covering = cover?.let { MediaCover(it.label, shown) }
+        when {
+            media is Embed.Images && media.images.isNotEmpty() -> {
+                shown.value = true
+                // Back into the tile from the first picture, which it shows; from another, faded where it is.
+                stage?.opened = Stage.Opened.Pictures(
+                    media.images, 0, tile.post.uri, from = from, cover = covering, places = media.images.indices.map { if (it == 0) place else null },
+                )
+            }
+            media is Embed.Video && tile.kind == MediaTile.Kind.VIDEO -> {
+                shown.value = true
+                stage?.opened = Stage.Opened.Video(media.video, viewerVideo(context, media.video), place = place, from = from, cover = covering)
+            }
+            else -> actions.openThread(tile.post)
+        }
+    }
+
+    Box(
+        Modifier.fillMaxWidth().aspectRatio((1 / tile.height).toFloat()).picturePlace(stage, place).background(colors.raised)
+            .combinedClickable(onClickLabel = "Open", onLongClickLabel = "Open in new tab", onLongClick = { holding = true }) { open() },
+    ) {
+        // From the tile held.
+        DropdownMenu(holding, { holding = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+            MenuRow(Icons.Outward, "Open in new tab") { holding = false; actions.openInNewTab(tile.post) }
+        }
+        if (veil?.canUncover != false) {
+            AsyncImage(
+                tile.thumb, tile.alt.ifEmpty { null }.takeIf { veil == null },
+                Modifier.fillMaxSize().then(if (veil != null) Modifier.blur(24.dp) else Modifier),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
+        }
+        if (veil != null) {
+            Column(
+                Modifier.matchParentSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f)).padding(6.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val white = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.9f)
+                Icon(Icons.Hide, null, Modifier.size(20.dp), tint = white)
+                Text(veil.label, style = MaterialTheme.typography.labelMedium, color = white, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            }
+            return@Box
+        }
+        val mark = when (tile.kind) {
+            MediaTile.Kind.VIDEO -> Icons.Video
+            MediaTile.Kind.IMAGES -> Icons.Pictures
+            else -> null
+        }
+        if (mark != null) Icon(mark, null, Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp), tint = androidx.compose.ui.graphics.Color.White)
+        if (tile.kind == MediaTile.Kind.GIF) {
+            Text(
+                "GIF", Modifier.align(Alignment.TopEnd).padding(6.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp),
+                style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White,
+            )
         }
     }
 }
@@ -975,16 +1037,18 @@ private fun ProfileHeader(
                             own -> {
                                 var editing by remember { mutableStateOf(false) }
                                 OutlinedButton(
-                                    { editing = true }, Modifier.height(HEADER_BUTTON), border = BorderStroke(1.dp, colors.line),
+                                    { editing = true }, modifier = Modifier.height(HEADER_BUTTON), border = BorderStroke(1.dp, colors.line),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink), contentPadding = PaddingValues(horizontal = 18.dp),
+                                    shapes = ButtonDefaults.shapes(),
                                 ) { Text("Edit profile", style = MaterialTheme.typography.titleSmall) }
                                 if (editing) EditProfile(profile, actions) { saved -> editing = false; if (saved) edited() }
                             }
                             // Blocked by you: unblocking, in Follow's place and shape, as the iOS app has it.
                             blocking -> OutlinedButton(
-                                { actions.model.act { interactions.toggleBlock(who, account, actions.say) } }, Modifier.height(HEADER_BUTTON),
+                                { actions.model.act { interactions.toggleBlock(who, account, actions.say) } }, modifier = Modifier.height(HEADER_BUTTON),
                                 border = BorderStroke(1.dp, colors.line),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink), contentPadding = PaddingValues(horizontal = 18.dp),
+                                shapes = ButtonDefaults.shapes(),
                             ) { Text("Unblock", style = MaterialTheme.typography.titleSmall) }
                             // Across a block of theirs, or a list's: nothing to follow.
                             blocked -> Unit

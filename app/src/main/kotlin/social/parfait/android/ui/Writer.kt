@@ -121,15 +121,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
     }
 
     /** Puts a formatting's markers around what's selected in the post being typed in, or takes them off. */
-    fun format(kind: Compose.FormatButton) {
-        val state = field(focused)
-        val selected = state.selection
-        val change = Compose.format(state.text.toString(), Span(selected.min, selected.max), kind)
-        state.edit {
-            replace(change.range.start, change.range.end, change.text)
-            selection = TextRange(change.select.start, change.select.end)
-        }
-    }
+    fun format(kind: Compose.FormatButton) = field(focused).format(kind)
 
     /** The time with its zone the caret's in, in the post being typed in, if it's in one. */
     fun timeTyped(): Compose.WrittenTime? {
@@ -158,23 +150,10 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
     }
 
     /** The @handle being typed just before the caret, if any: what to suggest people for. */
-    fun mentionTyped(): Pair<String, Int>? {
-        val state = field(focused)
-        if (!state.selection.collapsed) return null
-        return Compose.mentionBeingTyped(state.text.toString(), state.selection.start)
-    }
+    fun mentionTyped(): Pair<String, Int>? = field(focused).mentionTyped()
 
     /** Finishes the mention being typed with someone's handle. */
-    fun mention(who: ProfileBasic) {
-        val state = field(focused)
-        val (_, start) = mentionTyped() ?: return
-        val handle = "@${who.handle} "
-        val caret = state.selection.start
-        state.edit {
-            replace(start, caret, handle)
-            selection = TextRange(start + handle.length)
-        }
-    }
+    fun mention(who: ProfileBasic) = field(focused).mention(who)
 
     /** A post after the one being typed in, making it a thread: typed in next. */
     fun addPost() {
@@ -503,8 +482,8 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
                     index == 0 && !part.isReply -> chosen
                     else -> PostInteraction(allow = null, quotes = chosen.quotes)
                 }
-                // Not quoted once it's been said not to be: left a link.
-                val linked = (found[part.id] as? Found.Quote)?.takeIf { !part.noCard }
+                // Not quoted once it's been said not to be, nor where its author has quotes off: left a link.
+                val linked = (found[part.id] as? Found.Quote)?.takeIf { !part.noCard && it.post.viewer?.embeddingDisabled != true }
                 val ownQuote = if (index == 0) part.quote?.ref else null
                 val quote = ownQuote ?: linked?.post?.let { RecordRef(it.uri, it.cid) }
                 // A post linked and quoted: its link goes from the words when it opens or closes them.
@@ -568,5 +547,32 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
             }
             return text
         }
+    }
+}
+
+/** Puts a formatting's markers around what's selected in a post's words, or takes them off. */
+fun TextFieldState.format(kind: Compose.FormatButton) {
+    val selected = selection
+    val change = Compose.format(text.toString(), Span(selected.min, selected.max), kind)
+    edit {
+        replace(change.range.start, change.range.end, change.text)
+        selection = TextRange(change.select.start, change.select.end)
+    }
+}
+
+/** The mention being typed where the caret is in a post's words, if it's in one: what's typed of it, and where it starts. */
+fun TextFieldState.mentionTyped(): Pair<String, Int>? {
+    if (!selection.collapsed) return null
+    return Compose.mentionBeingTyped(text.toString(), selection.start)
+}
+
+/** Finishes the mention being typed with someone's handle. */
+fun TextFieldState.mention(who: ProfileBasic) {
+    val (_, start) = mentionTyped() ?: return
+    val handle = "@${who.handle} "
+    val caret = selection.start
+    edit {
+        replace(start, caret, handle)
+        selection = TextRange(start + handle.length)
     }
 }

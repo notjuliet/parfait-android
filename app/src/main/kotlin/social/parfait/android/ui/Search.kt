@@ -275,7 +275,7 @@ fun SearchCard(
     Column(
         modifier.fillMaxWidth()
             .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.22f))
-            .clip(shape).background(colors.lifted).border(1.dp, colors.line.copy(alpha = 0.7f), shape)
+            .clip(shape).background(colors.lifted).border(1.dp, colors.rim, shape)
             .verticalScroll(rememberScrollState())
             .padding(vertical = 8.dp),
     ) {
@@ -507,7 +507,7 @@ fun SearchBar(
             }
         }
         Box(
-            Modifier.size(52.dp).lifted(CircleShape, press = true).clickable(onClickLabel = "Close search") {
+            Modifier.size(52.dp).liftedButton().clickable(onClickLabel = "Close search") {
                 focusManager.clearFocus()
                 close()
             },
@@ -566,18 +566,16 @@ fun FollowButton(who: ProfileBasic, actions: PostActions, interactions: Interact
         actions.model.act { interactions.toggleFollow(who, account, actions.say) }
     }
     Box(modifier) {
-        Text(
-            when {
-                following -> if (followsYou) "Mutuals" else "Following"
-                followsYou -> "Follow back"
-                else -> "Follow"
-            },
-            Modifier.widthIn(min = 108.dp).clip(CircleShape)
-                .then(if (following) Modifier.background(colors.raised) else Modifier.border(1.dp, colors.line, CircleShape))
-                .clickable(onClickLabel = if (following) "Unfollow" else null) { if (following) menu = true else toggle() }
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.titleSmall, color = if (following) colors.muted else colors.ink, textAlign = TextAlign.Center,
-        )
+        FollowToggle(following, { now -> if (now) toggle() else menu = true }, Modifier.widthIn(min = 108.dp)) {
+            Text(
+                when {
+                    following -> if (followsYou) "Mutuals" else "Following"
+                    followsYou -> "Follow back"
+                    else -> "Follow"
+                },
+                style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+            )
+        }
         DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
             DropdownMenuItem(
                 { MenuText("Unfollow", color = colors.live) }, { menu = false; toggle() },

@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -24,6 +26,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -46,10 +49,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -69,9 +72,11 @@ import social.parfait.kit.quietly
 
 /**
  * A post of yours, its words, its languages and its pictures' descriptions, to change once while there's time, as the web
- * and the iOS app have it: how long is left counts down beside the title as you write. Saved, it's shown edited
- * everywhere at once; what Bluesky won't let change (its pictures, what it quotes, who can reply) isn't offered. Changed,
- * it's put away only by Cancel, not by a swipe or a tap beside it.
+ * and the iOS app have it: how long is left counts down beside the title as you write. Written as in the composer, its
+ * mentions, links and formatting shown as they're meant, people to mention offered as an @handle's typed, and the
+ * formatting's buttons a tap away over the keyboard, beside what it's written in. Saved, it's shown edited everywhere at
+ * once; what Bluesky won't let change (its pictures, what it quotes, who can reply) isn't offered. Changed, it's put away
+ * only by Cancel, not by a swipe or a tap beside it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,8 +89,10 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
     val pictures = remember(post.uri) { PostEditing.pictures(post) }
     val langsBefore = remember(post.uri) { post.record.langs.orEmpty() }
     // The caret at its end, where more is written.
-    var field by remember(post.uri) { mutableStateOf(TextFieldValue(before, TextRange(before.length))) }
-    val text = field.text
+    val field = remember(post.uri) { TextFieldState(before, TextRange(before.length)) }
+    val text = field.text.toString()
+    // Whether the formatting's buttons are out, in place of the row they're asked for from.
+    var formatting by remember { mutableStateOf(false) }
     val alts = remember(post.uri) { mutableStateListOf(*pictures.map { it.alt }.toTypedArray()) }
     var langs by remember(post.uri) { mutableStateOf(langsBefore) }
     var saving by remember { mutableStateOf(false) }
@@ -146,20 +153,32 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
                 if (saving) {
                     Box(Modifier.padding(horizontal = 20.dp)) { CircularProgressIndicator(Modifier.size(20.dp), color = colors.gold, strokeWidth = 2.dp) }
                 } else {
-                    Button(::save, enabled = can, colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper)) { Text("Save") }
+                    Button(::save, enabled = can, colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper), shapes = ButtonDefaults.shapes()) { Text("Save") }
                 }
             }
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 tooNew?.let { days ->
                     Text(
                         "Bluesky lets accounts edit their posts once they're a week old: ${if (days == 1) "1 day" else "$days days"} to go.",
                         style = type.bodyMedium, color = colors.muted,
                     )
                 }
-                OutlinedTextField(
-                    field, { field = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp).focusRequester(words), enabled = !saving, minLines = 4,
-                    placeholder = { Text("Your post") },
+                // As in the composer: its marks shown as they're meant, the words themselves unchanged.
+                BasicTextField(
+                    field, Modifier.fillMaxWidth().heightIn(min = 96.dp).focusRequester(words), enabled = !saving,
+                    textStyle = type.bodyLarge.copy(color = colors.ink),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    outputTransformation = rememberMarks(),
+                    cursorBrush = SolidColor(colors.gold),
+                    decorator = { inner ->
+                        Box {
+                            if (field.text.isEmpty()) Text("Your post", style = type.bodyLarge, color = colors.faint)
+                            inner()
+                        }
+                    },
                 )
                 if (remaining < 40) {
                     Text(
@@ -178,17 +197,30 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
                     }
                 }
                 failure?.let { Text(it, style = type.bodyMedium, color = colors.live) }
-                // What it's written in, as in the writing card: in a small popup at its button.
-                Box {
-                    Row(
-                        Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !saving, onClickLabel = "Choose its languages") { choosingLangs = true }
-                            .padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Language, null, Modifier.size(18.dp), tint = colors.muted)
-                        Text(if (langs.isEmpty()) "—" else langs.joinToString(", ") { PostLanguages.name(it) }, style = type.bodyMedium, color = colors.muted)
+            }
+            // Over the keyboard, as the composer's: people to mention as an @handle's typed; then what it's written in and
+            // the formatting, or the formatting's buttons once asked for.
+            Suggestions(field, account)
+            if (formatting) {
+                Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { FormatRow(field) }
+                    IconButton({ formatting = false }) { Icon(Icons.TextStyle, "Hide formatting", Modifier.size(19.dp), tint = colors.gold) }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // What it's written in, as in the writing card: in a small popup at its button.
+                    Box {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !saving, onClickLabel = "Choose its languages") { choosingLangs = true }
+                                .heightIn(min = 44.dp).padding(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Language, null, Modifier.size(18.dp), tint = colors.muted)
+                            Text(if (langs.isEmpty()) "—" else langs.joinToString(", ") { PostLanguages.name(it) }, style = type.bodyMedium, color = colors.muted)
+                        }
+                        LanguageMenu(choosingLangs, langs, actions.model.lastLangs, close = { choosingLangs = false }, choose = { langs = it })
                     }
-                    LanguageMenu(choosingLangs, langs, actions.model.lastLangs, close = { choosingLangs = false }, choose = { langs = it })
+                    IconButton({ formatting = true }, enabled = !saving) { Icon(Icons.TextStyle, "Formatting", Modifier.size(19.dp), tint = colors.muted) }
                 }
             }
         }

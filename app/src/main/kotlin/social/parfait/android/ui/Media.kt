@@ -14,6 +14,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -37,29 +38,44 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetScaffold
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetScaffoldState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -67,10 +83,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -79,6 +99,8 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -89,15 +111,22 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.unit.round
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
@@ -109,10 +138,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
-import androidx.media3.ui.PlayerView
 import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import coil3.compose.AsyncImage
@@ -131,6 +160,10 @@ import okhttp3.Request
 import social.parfait.kit.Embed
 import social.parfait.kit.Gif
 import social.parfait.kit.Http
+import social.parfait.kit.PostView
+import social.parfait.kit.ProfileBasic
+import social.parfait.kit.Route
+import social.parfait.kit.WebLink
 import social.parfait.kit.fileAddress
 import social.parfait.kit.quietly
 
@@ -156,11 +189,27 @@ class HeldPlayer(val player: ExoPlayer) {
  */
 class Stage {
     sealed interface Opened {
-        /** A post's pictures, from the one tapped. */
-        data class Pictures(val images: List<Embed.Image>, val start: Int, val post: String? = null) : Opened
+        /** The post it's from, told under it (see [MediaPost]). */
+        val from: MediaPost?
 
-        /** A post's video, playing on from where it was, with its controls; growing out of its place on the page (`from`). */
-        data class Video(val video: Embed.VideoView, val held: HeldPlayer, val from: String? = null) : Opened
+        /** Why it's covered, where its post covers it, and whether it's been shown (see [MediaCover]). */
+        val cover: MediaCover?
+
+        /**
+         * A post's pictures, from the one tapped, each going back into its place on the page by its address there, if it
+         * has one; the post they're in by its address, for describing one posted without alt text.
+         */
+        data class Pictures(
+            val images: List<Embed.Image>, val start: Int, val post: String? = null,
+            override val from: MediaPost? = null, override val cover: MediaCover? = null,
+            val places: List<String?> = images.map { it.thumb },
+        ) : Opened
+
+        /** A post's video, playing on from where it was, with its controls; growing out of its place on the page (`place`). */
+        data class Video(
+            val video: Embed.VideoView, val held: HeldPlayer, val place: String? = null,
+            override val from: MediaPost? = null, override val cover: MediaCover? = null,
+        ) : Opened
     }
 
     var opened by mutableStateOf<Opened?>(null)
@@ -185,6 +234,49 @@ class Stage {
 }
 
 val LocalStage = staticCompositionLocalOf<Stage?> { null }
+
+/**
+ * Who posted pictures or a video and what they said, told under them once they're opened, with the post's own buttons, as
+ * the web and the iOS app have it: a big picture leaves little of its post to tap. A post with all that's known of it, or
+ * a quoted one, opened by its address, with no counts to show.
+ */
+@Stable
+class MediaPost(
+    /** The post itself, where it's known whole. */
+    val post: PostView?,
+    val uri: String,
+    val author: ProfileBasic,
+    /** Whether the post's moderation hides its author's picture. */
+    val hidesAvatar: Boolean,
+    /** What they said with them. */
+    val text: String,
+    /** Opened on the post's own page, which opening it goes back to. */
+    val here: Boolean,
+    val actions: PostActions,
+    val interactions: Interactions?,
+) {
+    /** Its conversation, over the page in front. */
+    fun open() {
+        if (post != null) actions.openThread(post) else actions.model.push(Route.Thread(uri), titled(author.name, text, null), author.avatar)
+    }
+
+    companion object {
+        fun of(post: PostView, hidesAvatar: Boolean, actions: PostActions, interactions: Interactions, here: Boolean = false) =
+            MediaPost(post, post.uri, post.author, hidesAvatar, post.record.text.trim(), here, actions, interactions)
+
+        fun of(quoted: Embed.QuotedPost, hidesAvatar: Boolean, actions: PostActions) =
+            MediaPost(null, quoted.uri, quoted.author, hidesAvatar, quoted.record.text.trim(), here = false, actions, interactions = null)
+    }
+}
+
+/** The post the pictures or video here are in, told under them once they're opened (see [MediaPost]). */
+val LocalMediaPost = staticCompositionLocalOf<MediaPost?> { null }
+
+/**
+ * Why what's opened is covered, as its post covers it, and whether it's been shown: where it was opened from follows,
+ * uncovered with it, and covered again with it.
+ */
+class MediaCover(val label: String, val shown: MutableState<Boolean>)
 
 /**
  * Which of the videos on screen plays by itself: one at a time, as on the web and the iOS app, so two in view don't both
@@ -318,204 +410,548 @@ fun StageView(stage: Stage) {
     }
 }
 
+/** Something done with what's opened, held. */
+private class Hold(val icon: ImageVector, val name: String, val act: () -> Unit)
+
+/** Said over what's opened, briefly, where the page's own notices would be under it. */
+private class Told {
+    var words by mutableStateOf<String?>(null)
+}
+
 /**
- * A post's pictures, opened, as the iOS app opens them: the one tapped grows out of its place onto black, cropped as
- * it's shown there and opening out to the whole of it; swiped between; pinched or double tapped to look closer; pulled
- * down, it follows the finger, smaller the further it goes, and let go far enough, goes back into its place. What its
- * author said it shows is under it; a tap clears everything but the picture.
+ * What's opened out of a post, as the web and the iOS app have it, pictures and videos alike: it grows out of its place on
+ * the page onto black, cropped as it's shown there and opening out to the whole of it, and goes back into it; pulled down,
+ * it follows the finger, smaller the further it goes, and let go far enough, goes back. Over it, a way to close it at the
+ * top; at the foot, what's said of it, the post it's from with that post's own buttons, and whatever's under them (which of
+ * several pictures this is, a video's controls). A tap clears all that, the phone's bars with it; held, what can be done
+ * with it itself. Its post's reply button brings the conversation up in a sheet under it, which it shrinks to fit above.
+ * Covered where its post covers it: blurred under why until a tap shows it, with a way to cover it again.
+ *
+ * What's open is drawn by `media`, in one place whether it's flying or at rest, so nothing playing in it starts again: given
+ * the frame it fills while it flies (nothing at rest), the room it has at rest, and what a tap and a hold on it do.
  */
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
-    val images = opened.images
-    val pager = rememberPagerState(initialPage = opened.start) { images.size }
+private fun MediaViewer(
+    stage: Stage,
+    opened: Stage.Opened,
+    /** The one in front's shape, width over height, and its place on the page, by its address there. */
+    ratio: Double?,
+    place: String?,
+    /** Whether a pull takes it away just now: not while a picture's looked at closer. */
+    pullable: Boolean,
+    told: Told,
+    /** What's done with it held: nothing, and holding it does nothing. */
+    holds: List<Hold>,
+    media: @Composable (flight: Modifier?, room: Rect, tapped: () -> Unit, held: (Offset) -> Unit) -> Unit,
+    above: @Composable () -> Unit,
+    below: @Composable () -> Unit,
+) {
+    val from = opened.from
+    val cover = opened.cover
+    val veiled = cover != null && !cover.shown.value
     val progress = remember { Animatable(0f) }
     // How far it's pulled down, kept as it's dragged, so it's read as it is when let go.
     var pulled by remember { mutableFloatStateOf(0f) }
     var closing by remember { mutableStateOf(false) }
+    // Gone somewhere else from it: faded where it is, rather than back into a page that's now under another.
+    var fades by remember { mutableStateOf(false) }
     var chrome by remember { mutableStateOf(true) }
-    val zooms = remember { mutableStateMapOf<Int, Float>() }
+    // The post's conversation, brought up under it from its reply button.
+    var thread by remember { mutableStateOf<ThreadState?>(null) }
+    var holding by remember { mutableStateOf<Offset?>(null) }
     val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    // Said here, over the picture, where the page's own notices would be under it.
-    var told by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(told) {
-        if (told != null) {
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val placeNow by rememberUpdatedState(place)
+    val canPull by rememberUpdatedState(pullable)
+    val sheet = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded))
+    val scaffold = rememberBottomSheetScaffoldState(sheet)
+    LaunchedEffect(told.words) {
+        if (told.words != null) {
             delay(2200)
-            told = null
+            told.words = null
         }
     }
-    val say: (String) -> Unit = { told = it }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screen = Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-        val current = pager.currentPage
-        val zoomed = (zooms[current] ?: 1f) > 1.01f
+        val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
+        val navBottom = WindowInsets.navigationBars.getBottom(density)
+        val peek = screen.height * 0.55f
+        // All of it up, its top clear of the clock: what's in it as tall as that, less its handle (Material's, 48 tall).
+        val sheetHeight = screen.height - statusTop - with(density) { 48.dp.toPx() }
+        // How much of the screen the conversation takes from the foot, up to a little over half: what's open fits in
+        // what's left. Pulled up past that, it keeps that room and goes under it.
+        val sheetTop = if (thread != null) runCatching { sheet.requireOffset() }.getOrNull() else null
+        val covered = sheetTop?.let { (screen.height - it).coerceIn(0f, peek) } ?: 0f
+        val room = if (thread != null) Rect(0f, statusTop, screen.width, (screen.height - covered).coerceAtLeast(statusTop + 1f)) else screen
 
-        fun source(index: Int): Rect? = stage.places[images[index].thumb]?.takeIf { it.width > 1 && it.height > 1 && it.overlaps(screen) }
+        fun source(): Rect? = placeNow?.takeIf { !fades }?.let { stage.places[it] }?.takeIf { it.width > 1 && it.height > 1 && it.overlaps(screen) }
 
         fun close() {
             if (closing) return
             closing = true
-            stage.away = images[pager.currentPage].thumb
+            stage.away = placeNow.takeIf { !fades }
             scope.launch {
-                progress.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+                progress.animateTo(0f, tween(if (fades) 200 else 260, easing = FastOutSlowInEasing))
                 stage.away = null
                 stage.opened = null
             }
         }
 
+        /** Somewhere else opened at once, under it, which it fades out over. */
+        fun leave(open: () -> Unit) {
+            fades = true
+            open()
+            close()
+        }
+
+        fun reveal(now: Boolean) {
+            cover?.shown?.value = now
+        }
+
+        /** The conversation up: put away, what's open whole again. Otherwise, everything over it cleared, or back. */
+        fun tapped() {
+            if (thread != null) {
+                scope.launch { sheet.hide() }
+                return
+            }
+            if (cover != null && !cover.shown.value) return reveal(true)
+            chrome = !chrome
+        }
+
+        fun held(at: Offset) {
+            if (holds.isEmpty() || (cover != null && !cover.shown.value)) return
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            holding = at
+        }
+
         LaunchedEffect(Unit) {
-            stage.away = images[opened.start].thumb
+            stage.away = place
             progress.animateTo(1f, tween(300, easing = FastOutSlowInEasing))
             stage.away = null
         }
-        BackHandler { close() }
+        // Up from its reply button: a little over half the screen, to be pulled up to all of it, or put away.
+        LaunchedEffect(thread) { if (thread != null) sheet.partialExpand() }
+        LaunchedEffect(sheet) { snapshotFlow { sheet.currentValue }.collect { if (it == SheetValue.Hidden) thread = null } }
+        // Gone somewhere from the conversation (a reply, someone's profile, writing back): put away at once, where it went
+        // in front, as on the web and the iOS app.
+        val front = from?.actions?.model?.tabs?.activeTab?.current?.id
+        val startedOn = remember { front }
+        LaunchedEffect(front) { if (front != startedOn) leave {} }
+        BackHandler { if (thread != null) scope.launch { sheet.hide() } else close() }
+
+        // The phone's bars away with everything else over it, as a tap clears it, and back with it.
+        val view = LocalView.current
+        val bare = !chrome && thread == null
+        DisposableEffect(bare) {
+            val window = (view.context as? Activity)?.window
+            val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+            if (bare) {
+                bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                bars?.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                bars?.show(WindowInsetsCompat.Type.systemBars())
+            }
+            onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
+        }
 
         val pullFraction = (abs(pulled) / (screen.height * 0.5f)).coerceIn(0f, 1f)
         val shrink = 1f - pullFraction * 0.35f
         val at = progress.value
         val flying = at < 1f || closing
 
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = at * (1f - pullFraction * 0.85f))))
-
-        // At rest: the pictures, swiped between, following any pull.
-        HorizontalPager(
-            state = pager,
-            // The pull's taken outside what it moves, so the finger's measured against the screen, not the picture.
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    val tracker = VelocityTracker()
-                    var pulling = false
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            tracker.resetTracking()
-                            pulling = (zooms[pager.currentPage] ?: 1f) <= 1.01f && progress.value == 1f
-                        },
-                        onDragEnd = {
-                            if (!pulling) return@detectVerticalDragGestures
-                            val speed = tracker.calculateVelocity().y
-                            if (abs(pulled) > screen.height * 0.12f || abs(speed) > 1600f) close()
-                            else scope.launch { animate(pulled, 0f, animationSpec = tween(200)) { at, _ -> pulled = at } }
-                        },
-                        onDragCancel = { scope.launch { animate(pulled, 0f, animationSpec = tween(200)) { at, _ -> pulled = at } } },
-                    ) { change, dy ->
-                        if (!pulling) return@detectVerticalDragGestures
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        change.consume()
-                        pulled += dy
+        BottomSheetScaffold(
+            sheetContent = {
+                Box(Modifier.fillMaxWidth().height(with(density) { sheetHeight.toDp() })) {
+                    val state = thread
+                    val interactions = from?.interactions
+                    if (state != null && from != null && interactions != null) {
+                        // What's under the screen's foot while it's only partly up, kept clear for the list to end above.
+                        val under = if (sheet.currentValue == SheetValue.Expanded) 0f else screen.height - statusTop - peek
+                        ViewerThread(state, from, interactions, with(density) { (under.roundToInt() + navBottom).toDp() }.value.roundToInt(), ::leave)
                     }
                 }
-                .graphicsLayer {
-                    alpha = if (flying) 0f else 1f
-                    translationY = pulled
-                    scaleX = shrink
-                    scaleY = shrink
-                },
-            userScrollEnabled = !zoomed,
-            beyondViewportPageCount = 1,
-        ) { index ->
-            ZoomablePicture(
-                images[index], screen.size,
-                onTap = { chrome = !chrome },
-                onScale = { zooms[index] = it },
-            )
-        }
-
-        // On its way out of its place or back into it: the picture as it's shown small, filling a frame that moves
-        // from its place to where it rests, cropped to it as it goes.
-        if (flying) {
-            val image = images[current]
-            val rest = fitted(image.aspectRatio?.ratio, screen).let { rect ->
-                Rect(
-                    Offset(rect.center.x - rect.width * shrink / 2, rect.center.y - rect.height * shrink / 2 + pulled),
-                    Size(rect.width * shrink, rect.height * shrink),
-                )
+            },
+            scaffoldState = scaffold,
+            sheetPeekHeight = with(density) { peek.toDp() },
+            sheetContainerColor = Parfait.colors.paper,
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            sheetShadowElevation = 0.dp,
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = at * (1f - pullFraction * 0.85f))))
+                // What's open, flying or at rest, following any pull. The pull's taken around it, so the finger's
+                // measured against the screen, not the picture.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            val tracker = VelocityTracker()
+                            var pulling = false
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    tracker.resetTracking()
+                                    pulling = canPull && progress.value == 1f && thread == null
+                                },
+                                onDragEnd = {
+                                    if (!pulling) return@detectVerticalDragGestures
+                                    val speed = tracker.calculateVelocity().y
+                                    if (abs(pulled) > screen.height * 0.12f || abs(speed) > 1600f) close()
+                                    else scope.launch { animate(pulled, 0f, animationSpec = tween(200)) { now, _ -> pulled = now } }
+                                },
+                                onDragCancel = { scope.launch { animate(pulled, 0f, animationSpec = tween(200)) { now, _ -> pulled = now } } },
+                            ) { change, dy ->
+                                if (!pulling) return@detectVerticalDragGestures
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                change.consume()
+                                pulled += dy
+                            }
+                        }
+                        .graphicsLayer {
+                            if (!flying) {
+                                translationY = pulled
+                                scaleX = shrink
+                                scaleY = shrink
+                            }
+                        },
+                ) {
+                    // On its way out of its place or back into it: a frame that moves from its place to where it rests,
+                    // what's open filling it, cropped to it as it goes, its corners squaring as it comes.
+                    val flight = if (!flying) null else {
+                        val rest = fitted(ratio, room).let { rect ->
+                            Rect(
+                                Offset(rect.center.x - rect.width * shrink / 2, rect.center.y - rect.height * shrink / 2 + pulled),
+                                Size(rect.width * shrink, rect.height * shrink),
+                            )
+                        }
+                        val start = source()
+                        Modifier.at(if (start != null) lerp(start, rest, at) else rest)
+                            .clip(RoundedCornerShape(((1f - at) * 12f).dp))
+                            .graphicsLayer { alpha = if (start != null) 1f else at }
+                    }
+                    CompositionLocalProvider(LocalMediaVeiled provides veiled) {
+                        media(flight, room, ::tapped, ::held)
+                    }
+                }
+                // Blurred past making out, why over it, as a post covers it: a tap on what's open shows it.
+                if (veiled && !flying) {
+                    Row(
+                        Modifier.at(room).wrapContentSize().background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Hide, null, Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.8f))
+                        Text(cover.label, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                        Text("Show", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Color.White)
+                    }
+                }
+                // Held: what can be done with it, by the finger.
+                holding?.let { spot ->
+                    Box(Modifier.offset { (room.topLeft + spot).round() }.size(1.dp)) {
+                        OnDark {
+                            DropdownMenu(true, { holding = null }, shape = RoundedCornerShape(18.dp), containerColor = Parfait.colors.lifted) {
+                                for (hold in holds) MenuRow(hold.icon, hold.name) { holding = null; hold.act() }
+                            }
+                        }
+                    }
+                }
+                AnimatedVisibility(chrome && thread == null && !flying && pullFraction < 0.05f, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
+                    OnDark {
+                        Box(Modifier.fillMaxSize()) {
+                            Row(
+                                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ViewerButton(Icons.Close, "Close", ::close)
+                                Spacer(Modifier.weight(1f))
+                                // Shown from under its cover: covered again, as a post's is.
+                                if (cover != null && !veiled) {
+                                    Row(
+                                        Modifier.height(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
+                                            .clickable(onClickLabel = "Hide again") { reveal(false) }.padding(horizontal = 14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(Icons.Hide, null, Modifier.size(14.dp), tint = Color.White)
+                                        Text("Hide", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                                    }
+                                }
+                            }
+                            Column(
+                                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                                    // The words over what's open still read where it reaches them: darkened under them, more the
+                                    // lower they are, nearly black by the first of them: over a screenshot, it's words on words.
+                                    .drawBehind {
+                                        val reach = 64.dp.toPx()
+                                        drawRect(
+                                            Brush.verticalGradient(
+                                                0f to Color.Black.copy(alpha = 0f), 0.25f to Color.Black.copy(alpha = 0.8f), 1f to Color.Black.copy(alpha = 0.9f),
+                                                startY = -reach, endY = size.height,
+                                            ),
+                                            topLeft = Offset(0f, -reach), size = Size(size.width, size.height + reach),
+                                        )
+                                    }
+                                    .navigationBarsPadding().padding(bottom = 4.dp),
+                            ) {
+                                // Not while it's covered: what's said of it may say what's covered.
+                                if (!veiled) above()
+                                if (from != null) {
+                                    ViewerPost(
+                                        from, Modifier.padding(top = 8.dp),
+                                        // Opened from its own page: back to it.
+                                        open = { if (from.here) close() else leave { from.open() } },
+                                        openProfile = { leave { from.actions.openProfile(from.author) } },
+                                        reply = {
+                                            val post = from.post
+                                            if (post != null && from.interactions != null) thread = ThreadState(post.uri, preview = post) else leave { from.open() }
+                                        },
+                                        quote = { post -> leave { from.actions.onQuote(post) } },
+                                    )
+                                }
+                                // Last, at the foot, so they stay put however long the words above run.
+                                below()
+                            }
+                        }
+                    }
+                }
+                told.words?.let {
+                    Text(
+                        it,
+                        Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(20.dp))
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodyMedium, color = Color.White,
+                    )
+                }
             }
-            val from = source(current)
-            val rect = if (from != null) lerp(from, rest, at) else rest
-            AsyncImage(
-                image.thumb, null,
-                Modifier.at(rect).clip(RoundedCornerShape(((1f - at) * 12f).dp)).graphicsLayer { alpha = if (from != null) 1f else at },
-                contentScale = ContentScale.Crop,
-            )
-        }
-
-        AnimatedVisibility(chrome && !flying && pullFraction < 0.05f, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
-            PictureChrome(
-                images, current, opened.post, stage.generatedAlt,
-                describe = { index -> val post = opened.post; val generated = stage.generatedAlt; if (post != null && generated != null) scope.launch { generated.describe(post, index) } },
-                close = ::close,
-                share = { scope.launch { sharePicture(context, images[current].fullsize, say) } },
-                save = { scope.launch { savePicture(context, images[current].fullsize, say) } },
-            )
-        }
-        told?.let {
-            Text(
-                it,
-                Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.bodyMedium, color = Color.White,
-            )
         }
     }
 }
 
-/** Over an opened picture: a way out and what can be done with it at the top; its description and which it is, under it. */
+/** A round button over what's open. */
 @Composable
-private fun PictureChrome(
-    images: List<Embed.Image>, current: Int, post: String?, generated: GeneratedAlt?, describe: (Int) -> Unit,
-    close: () -> Unit, share: () -> Unit, save: () -> Unit,
+private fun ViewerButton(icon: ImageVector, label: String, act: () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable(onClickLabel = label, onClick = act),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, Modifier.size(22.dp), tint = Color.White) }
+}
+
+/**
+ * The post a picture or video is from, at the foot of the viewer, as the web and the iOS app have it: who, a couple of
+ * lines of what they said, and its buttons. Who they are opens their profile; the rest of it, the post.
+ */
+@Composable
+private fun ViewerPost(
+    from: MediaPost, modifier: Modifier, open: () -> Unit, openProfile: () -> Unit, reply: () -> Unit, quote: (PostView) -> Unit,
 ) {
-    Box(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.5f), Color.Transparent)))
-                .statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(close) { Icon(Icons.Close, "Close", tint = Color.White) }
-            Spacer(Modifier.weight(1f))
-            IconButton(save) { Icon(Icons.Download, "Save to Pictures", tint = Color.White) }
-            IconButton(share) { Icon(Icons.Share, "Share picture", tint = Color.White) }
-        }
+    val type = MaterialTheme.typography
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
-                .navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.fillMaxWidth().clickable(interactionSource = null, indication = null, onClickLabel = "Open post", onClick = open),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val alt = images[current].alt
-            val written = generated?.text(post, current)
-            when {
-                alt.isNotBlank() -> Description(alt)
-                written != null -> {
-                    Description(written)
-                    Text("Written for you by parfait", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.6f))
+            // On one line, as in a post's row: the picture keeps the room. The name first, the handle in what's left.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Open their profile", onClick = openProfile),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Avatar(from.author.avatar, 26, from.hidesAvatar, name = from.author.name)
+                    Spacer(Modifier.width(8.dp))
+                    Text(from.author.name, style = type.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                // None of its own: one written for whoever's looking, as on the web, in the caption's place.
-                post != null && generated != null -> {
-                    val asking = generated.isAsking(post, current)
-                    Text(
-                        when {
-                            asking -> "Generating…"
-                            generated.hasFailed(post, current) -> "Couldn't generate it. Try again"
-                            else -> "Generate alt text"
-                        },
-                        Modifier.clickable(enabled = !asking) { describe(current) }.padding(vertical = 6.dp),
-                        style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = if (asking) 0.4f else 0.75f),
-                    )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    "@${from.author.handle}", Modifier.weight(1f, fill = false), style = type.bodyMedium, color = Color.White.copy(alpha = 0.65f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (from.text.isNotEmpty()) Text(from.text, style = type.bodyMedium, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        val post = from.post
+        val interactions = from.interactions
+        if (post != null && interactions != null) ViewerCounts(post, from.actions, interactions, reply, quote, Modifier.padding(top = 4.dp))
+    }
+}
+
+/**
+ * The post's buttons over its pictures or video, as under it: replies, reposts and likes with their counts, then saving it
+ * and sharing its link; what's open itself is shared by holding it.
+ */
+@Composable
+private fun ViewerCounts(post: PostView, actions: PostActions, interactions: Interactions, reply: () -> Unit, quote: (PostView) -> Unit, modifier: Modifier) {
+    val colors = Parfait.colors
+    val account = actions.account
+    val context = LocalContext.current
+    val done = interactions.of(post)
+    val guest = account.isGuest
+    val haptics = LocalHapticFeedback.current
+    fun felt(on: Boolean) = haptics.performHapticFeedback(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+    val closed = post.viewer?.replyDisabled == true
+    Row(modifier.fillMaxWidth().bleed(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) {
+            Row(Modifier.widthIn(max = (3 * 92).dp).fillMaxWidth()) {
+                Count(Icons.Comment, interactions.replyCount(post), Modifier.weight(1f).alpha(if (closed) 0.4f else 1f), enabled = !closed, label = "Replies") { reply() }
+                var choosing by remember { mutableStateOf(false) }
+                Box(Modifier.weight(1f)) {
+                    Count(Icons.Repost, done.repostCount, Modifier, on = done.repost != null, enabled = !guest, label = "Repost or quote") { choosing = true }
+                    DropdownMenu(choosing, { choosing = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                        DropdownMenuItem(
+                            { MenuText(if (done.repost != null) "Undo repost" else "Repost") },
+                            {
+                                choosing = false
+                                felt(done.repost == null)
+                                actions.model.act { interactions.toggleRepost(post, account) }
+                            },
+                            leadingIcon = { Icon(Icons.Repost, null, Modifier.size(20.dp), tint = colors.muted) },
+                        )
+                        DropdownMenuItem(
+                            { MenuText(if (post.viewer?.embeddingDisabled == true) "Quotes are off for this post" else "Quote post") },
+                            { choosing = false; quote(post) },
+                            enabled = post.viewer?.embeddingDisabled != true,
+                            leadingIcon = { Icon(Icons.Quote, null, Modifier.size(20.dp), tint = colors.muted) },
+                        )
+                    }
+                }
+                Count(
+                    Icons.Like, done.likeCount + OthersLikes.change(post, account.did), Modifier.weight(1f),
+                    on = done.like != null, enabled = !guest, label = "Like", filled = Icons.LikeFilled, flourish = Flourish.LIKE,
+                ) {
+                    felt(done.like == null)
+                    actions.model.act { interactions.toggleLike(post, account) }
                 }
             }
+        }
+        // At the far end, as under a post.
+        if (!guest) {
+            val saved = done.bookmarked
+            Box(
+                Modifier.clip(CircleShape).clickable(onClickLabel = if (saved) "Remove bookmark" else "Save for later") {
+                    felt(!saved)
+                    actions.model.act { interactions.toggleBookmark(post, account) }
+                }.padding(8.dp),
+            ) {
+                PouredSign(
+                    Icons.Bookmark, Icons.BookmarkFilled, saved, if (saved) "Saved" else "Save for later", tint = if (saved) colors.gold else colors.faint,
+                    modifier = Modifier.size(18.dp).flourish(Flourish.BOOKMARK, saved), fromTop = true,
+                )
+            }
+        }
+        WebLink.post(post.uri)?.let { link ->
+            Box(
+                Modifier.clip(CircleShape).clickable(onClickLabel = "Share post") {
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null))
+                }.padding(8.dp),
+            ) { Icon(Icons.Share, "Share post", Modifier.size(18.dp), tint = colors.faint) }
+        }
+    }
+}
+
+/**
+ * A post's conversation in a sheet under its pictures or video, as its page shows it but for them, right above it. What's
+ * opened from it (a reply, someone's profile) opens over the page in front, the viewer put away; replying or quoting opens
+ * the post's page to write it.
+ */
+@Composable
+private fun ViewerThread(state: ThreadState, from: MediaPost, interactions: Interactions, bottom: Int, leave: (() -> Unit) -> Unit) {
+    val base = from.actions
+    val actions = remember(base) {
+        PostActions(
+            base.model, base.account,
+            onReply = { post -> leave { base.openThread(post); base.onReply(post) } },
+            onQuote = { post -> leave { base.onQuote(post) } },
+            onMenu = base.onMenu, say = base.say, outside = base.outside, likeAs = base.likeAs,
+        )
+    }
+    // No bar under it for its sections' row to stand over, nor a new post's button beside that.
+    CompositionLocalProvider(LocalPageTop provides 0.dp, LocalOpenPostHidesEmbed provides true, LocalBarAside provides true) {
+        ThreadScreen(state, actions, interactions, bottom)
+    }
+}
+
+/**
+ * A post's pictures, opened, as the web and the iOS app open them (see [MediaViewer]): swiped between, pinched or double
+ * tapped to look closer. What its author said one shows is over its post, or one written for whoever's looking; which of
+ * them it is, under it. Held, it's saved or shared.
+ */
+@Composable
+private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
+    val images = opened.images
+    val pager = rememberPagerState(initialPage = opened.start) { images.size }
+    val zooms = remember { mutableStateMapOf<Int, Float>() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val told = remember { Told() }
+    val say: (String) -> Unit = { told.words = it }
+    val current = pager.currentPage
+    val zoomed = (zooms[current] ?: 1f) > 1.01f
+    MediaViewer(
+        stage, opened, images[current].aspectRatio?.ratio, opened.places.getOrNull(current), pullable = !zoomed, told,
+        holds = listOf(
+            Hold(Icons.Download, "Save to Pictures") { scope.launch { savePicture(context, images[pager.currentPage].fullsize, say) } },
+            Hold(Icons.Share, "Share picture") { scope.launch { sharePicture(context, images[pager.currentPage].fullsize, say) } },
+        ),
+        media = { flight, room, tapped, held ->
+            // At rest: the pictures, swiped between. Made ready behind the one flying, so the whole of it's there sooner.
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.at(room).graphicsLayer { alpha = if (flight != null) 0f else 1f },
+                userScrollEnabled = !zoomed,
+                beyondViewportPageCount = 1,
+            ) { index ->
+                ZoomablePicture(images[index], room.size, onTap = tapped, onHold = held, onScale = { zooms[index] = it })
+            }
+            if (flight != null) {
+                val veiled = LocalMediaVeiled.current
+                AsyncImage(images[current].thumb, null, flight.then(if (veiled) Modifier.blur(40.dp) else Modifier), contentScale = ContentScale.Crop)
+            }
+        },
+        above = { PictureCaption(images, current, opened.post, stage.generatedAlt) },
+        below = {
+            // Which of them this is, as a strip of them in a post says it; past a dozen, too many to tell apart, a count.
             if (images.size > 1) {
-                if (images.size > 12) {
-                    Text("${current + 1} of ${images.size}", Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelLarge, color = Color.White)
-                } else {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-                        repeat(images.size) { index ->
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(if (index == current) Color.White else Color.White.copy(alpha = 0.35f)))
+                Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
+                    if (images.size > 12) {
+                        Text("${current + 1} / ${images.size}", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = Color.White.copy(alpha = 0.7f))
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            repeat(images.size) { index ->
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(if (index == current) Color.White else Color.White.copy(alpha = 0.3f)))
+                            }
                         }
                     }
                 }
+            }
+        },
+    )
+}
+
+/** What the picture in front shows, in words: its own, or one written for whoever's looking, quietly in its place. */
+@Composable
+private fun PictureCaption(images: List<Embed.Image>, current: Int, post: String?, generated: GeneratedAlt?) {
+    val scope = rememberCoroutineScope()
+    val alt = images[current].alt
+    val written = generated?.text(post, current)
+    if (alt.isBlank() && written == null && (post == null || generated == null)) return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        when {
+            alt.isNotBlank() -> key(current) { Description(alt) }
+            written != null -> {
+                key(current) { Description(written) }
+                Text("Written for you by parfait", style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.6f))
+            }
+            post != null && generated != null -> {
+                val asking = generated.isAsking(post, current)
+                Text(
+                    when {
+                        asking -> "Generating…"
+                        generated.hasFailed(post, current) -> "Couldn't generate it. Try again"
+                        else -> "Generate alt text"
+                    },
+                    Modifier.clickable(enabled = !asking) { scope.launch { generated.describe(post, current) } }.padding(vertical = 4.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = if (asking) 0.4f else 0.7f),
+                )
             }
         }
     }
@@ -533,7 +969,8 @@ private fun Description(text: String) {
         Text(
             text,
             Modifier.heightIn(max = 240.dp).then(if (open) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-            style = MaterialTheme.typography.bodyMedium, color = Color.White,
+            // A shade dimmer than what the post says, under it: the picture's words, not theirs.
+            style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.8f),
             maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!open) more = it.hasVisualOverflow },
         )
@@ -551,7 +988,12 @@ private fun Description(text: String) {
  * screen. At its own size, it takes no drag of one finger: that's for swiping to the next, or pulling it away.
  */
 @Composable
-private fun ZoomablePicture(image: Embed.Image, screen: Size, onTap: () -> Unit, onScale: (Float) -> Unit) {
+private fun ZoomablePicture(image: Embed.Image, screen: Size, onTap: () -> Unit, onHold: (Offset) -> Unit, onScale: (Float) -> Unit) {
+    val tap by rememberUpdatedState(onTap)
+    val hold by rememberUpdatedState(onHold)
+    // Under its cover: blurred past making out, and not looked at closer.
+    val veiled = LocalMediaVeiled.current
+    val veiledNow by rememberUpdatedState(veiled)
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val scope = rememberCoroutineScope()
@@ -586,7 +1028,7 @@ private fun ZoomablePicture(image: Embed.Image, screen: Size, onTap: () -> Unit,
                     do {
                         val event = awaitPointerEvent()
                         val fingers = event.changes.count { it.pressed }
-                        if (fingers > 1 || scale > 1.01f) {
+                        if (!veiledNow && (fingers > 1 || scale > 1.01f)) {
                             val now = scale
                             val next = (now * event.calculateZoom()).coerceIn(1f, 5f)
                             val change = next / now
@@ -604,8 +1046,9 @@ private fun ZoomablePicture(image: Embed.Image, screen: Size, onTap: () -> Unit,
             }
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onDoubleTap = { at -> if (scale > 1.01f) zoomTo(1f, middle) else zoomTo(2.5f, at) },
-                    onTap = { onTap() },
+                    onDoubleTap = { at -> if (veiledNow) tap() else if (scale > 1.01f) zoomTo(1f, middle) else zoomTo(2.5f, at) },
+                    onTap = { tap() },
+                    onLongPress = { hold(it) },
                 )
             },
     ) {
@@ -616,7 +1059,7 @@ private fun ZoomablePicture(image: Embed.Image, screen: Size, onTap: () -> Unit,
                 scaleY = scale
                 translationX = offset.x
                 translationY = offset.y
-            },
+            }.then(if (veiled) Modifier.blur(40.dp) else Modifier),
             // The picture already shown small, until the whole of it's here.
             placeholder = rememberAsyncImagePainter(image.thumb),
             contentScale = ContentScale.Fit,
@@ -709,98 +1152,168 @@ suspend fun saveVideo(context: Context, video: Embed.VideoView, say: (String) ->
 }
 
 /**
- * A post's video, full screen, as the iOS app has it: grown out of its place on the page, cropped as it's shown there and
- * opening out to the whole of it, its corners squaring as it comes, while the dark fades in behind; playing on from where
- * it was, sound on, with the player's own controls once it's at rest; put away with its close button or Back, back into
- * its place the same way, where it plays on silently. Off the screen there, it fades in and out where it rests instead.
+ * A post's video, full screen, as the web and the iOS app have it (see [MediaViewer]): grown out of its place on the page,
+ * playing on from where it was, sound on, with its own controls at the foot, under its post; put away, back into its place,
+ * where it plays on silently. Covered where its post covers it: still, blurred, until it's shown. Held, it's saved.
  */
 @OptIn(UnstableApi::class)
 @Composable
 private fun VideoFull(stage: Stage, opened: Stage.Opened.Video) {
     val held = opened.held
     val player = held.player
-    // How far out of its place it is: 0 there, 1 at rest.
-    val progress = remember { Animatable(0f) }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var closing by remember { mutableStateOf(false) }
-    val density = LocalDensity.current
-    val window = LocalWindowInfo.current.containerSize
-    val screen = Rect(0f, 0f, window.width.toFloat(), window.height.toFloat())
-    val below = WindowInsets.navigationBars.getBottom(density)
-    // At rest: as large as fits above the bar at the foot, at its own shape.
-    val ratio = opened.video.aspectRatio?.ratio
-        ?: player.videoSize.takeIf { it.height > 0 }?.let { it.width.toDouble() / it.height }
-    val target = fitted(ratio, Rect(0f, 0f, screen.width, screen.height - below))
-
-    /** Where it is on the page, read when it's needed: nowhere, or off the screen, and it fades instead. */
-    fun source(): Rect? = opened.from?.let { stage.places[it] }?.takeIf { it.width > 1 && it.height > 1 && it.overlaps(screen) }
-    var from by remember { mutableStateOf(source()) }
-
-    fun close() {
-        if (closing) return
-        closing = true
-        // Back to where it is now: the page may have moved under it.
-        from = source()
-        scope.launch {
-            progress.animateTo(0f, tween(260))
-            stage.away = null
-            stage.opened = null
-        }
-    }
-
+    val told = remember { Told() }
+    val veiled = opened.cover?.shown?.value == false
     DisposableEffect(held) {
         held.full = true
         val wasVolume = player.volume
         player.volume = 1f
-        player.play()
         onDispose {
             player.volume = wasVolume
             held.full = false
             held.letGo()
         }
     }
-    LaunchedEffect(Unit) {
-        // Out of its place on the page, which hides meanwhile, so it isn't there twice.
-        stage.away = opened.from
-        progress.animateTo(1f, tween(300))
-    }
-    BackHandler { close() }
-
-    val resting = progress.value == 1f && !closing
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = progress.value)))
-    if (!resting) {
-        // On its way: the video itself, flying between its place and where it rests.
-        val start = from
-        val fraction = progress.value
-        ContentFrame(
-            player,
-            Modifier.at(if (start == null) target else lerp(start, target, fraction))
-                .clip(RoundedCornerShape(lerp(12.dp, 0.dp, fraction)))
-                .graphicsLayer { alpha = if (start == null) fraction else 1f },
-            surfaceType = SURFACE_TYPE_TEXTURE_VIEW, contentScale = ContentScale.Crop, keepContentOnReset = true,
-        ) { AsyncImage(opened.video.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        return
-    }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
-            factory = { context ->
-                PlayerView(context).apply {
-                    this.player = player
-                    setShowNextButton(false)
-                    setShowPreviousButton(false)
-                    setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    controllerShowTimeoutMs = 2500
-                    setBackgroundColor(android.graphics.Color.BLACK)
+    // Playing once it's shown: still under its cover.
+    LaunchedEffect(veiled) { if (veiled) player.pause() else player.play() }
+    val video = opened.video
+    val ratio = video.aspectRatio?.ratio ?: player.videoSize.takeIf { it.height > 0 }?.let { it.width.toDouble() / it.height }
+    MediaViewer(
+        stage, opened, ratio, opened.place, pullable = true, told,
+        holds = listOf(Hold(Icons.Download, "Save to Movies") { scope.launch { saveVideo(context, video) { told.words = it } } }),
+        media = { flight, room, tapped, hold ->
+            val rest = fitted(ratio, Rect(Offset.Zero, room.size)).translate(room.topLeft)
+            // The one frame, flying or at rest, so what plays in it never starts again.
+            Box(flight ?: Modifier.at(rest)) {
+                if (LocalMediaVeiled.current) {
+                    AsyncImage(video.thumbnail, null, Modifier.fillMaxSize().blur(40.dp), contentScale = ContentScale.Crop)
+                } else {
+                    ContentFrame(
+                        player, Modifier.fillMaxSize(), surfaceType = SURFACE_TYPE_TEXTURE_VIEW, contentScale = ContentScale.Crop, keepContentOnReset = true,
+                    ) { AsyncImage(video.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                 }
-            },
-            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-            onRelease = { it.player = null },
-        )
-        IconButton(::close, Modifier.statusBarsPadding().padding(4.dp)) {
-            Icon(Icons.Close, "Close", tint = Color.White)
+            }
+            if (flight == null) {
+                val tap by rememberUpdatedState(tapped)
+                val press by rememberUpdatedState(hold)
+                Box(Modifier.at(room).pointerInput(Unit) { detectTapGestures(onTap = { tap() }, onLongPress = { press(it) }) })
+            }
+        },
+        above = { video.alt?.trim()?.takeIf { it.isNotEmpty() }?.let { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Description(it) } } },
+        below = { VideoControls(player) },
+    )
+}
+
+/**
+ * A video's own controls, full screen, as the iOS app has them: a line for how far along it is, dragged to move through it
+ * and thicker while it's held; under it, pausing, how long's left, and its sound.
+ */
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoControls(player: ExoPlayer) {
+    var paused by remember { mutableStateOf(!player.playWhenReady) }
+    var muted by remember { mutableStateOf(player.volume == 0f) }
+    var position by remember { mutableLongStateOf(player.currentPosition) }
+    var length by remember { mutableLongStateOf(player.duration.coerceAtLeast(0)) }
+    // Where it's being dragged to, from 0 to 1, while it is; whether it was playing when the drag began, to play on after.
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    var wasPlaying by remember { mutableStateOf(false) }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                paused = !playWhenReady
+            }
+
+            override fun onVolumeChanged(volume: Float) {
+                muted = volume == 0f
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    // Read as it plays, a frame at a time while it does.
+    LaunchedEffect(player, paused, dragging) {
+        while (true) {
+            position = player.currentPosition
+            player.duration.takeIf { it > 0 }?.let { length = it }
+            if (paused && dragging == null) break
+            delay(33)
+        }
+    }
+    val at = dragging ?: if (length > 0) (position.toFloat() / length).coerceIn(0f, 1f) else 0f
+    val thick by animateDpAsState(if (dragging != null) 6.dp else 3.dp, label = "scrubber")
+
+    fun seek(fraction: Float, exactly: Boolean) {
+        player.setSeekParameters(if (exactly) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
+        player.seekTo((fraction * length).toLong())
+    }
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Box(
+            Modifier.fillMaxWidth().height(24.dp)
+                .pointerInput(player) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        if (length <= 0) return@awaitEachGesture
+                        fun fraction(x: Float) = (x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        wasPlaying = player.playWhenReady
+                        player.pause()
+                        dragging = fraction(down.position.x)
+                        seek(dragging ?: 0f, exactly = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.positionChanged()) {
+                                change.consume()
+                                dragging = fraction(change.position.x)
+                                seek(dragging ?: 0f, exactly = false)
+                            }
+                        } while (change.pressed)
+                        seek(dragging ?: 0f, exactly = true)
+                        dragging = null
+                        if (wasPlaying) player.play()
+                    }
+                }
+                .semantics {
+                    contentDescription = "Position"
+                    stateDescription = clock((at * length).toLong())
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(Modifier.fillMaxWidth().height(thick).clip(CircleShape).background(Color.White.copy(alpha = 0.25f)))
+            Box(Modifier.fillMaxWidth(at).height(thick).clip(CircleShape).background(Color.White))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = if (paused) "Play" else "Pause") {
+                    if (paused) player.play() else player.pause()
+                },
+                contentAlignment = Alignment.CenterStart,
+            ) { Icon(if (paused) Icons.Play else Icons.Pause, if (paused) "Play" else "Pause", Modifier.size(22.dp), tint = Color.White) }
+            // How long's left, or, while it's dragged, from where it's dragged to.
+            Text(
+                "-" + clock(if (length > 0) (length * (1 - at)).toLong() else 0),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = Color.White.copy(alpha = 0.8f),
+            )
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = if (muted) "Turn sound on" else "Turn sound off") {
+                    player.volume = if (muted) 1f else 0f
+                },
+                contentAlignment = Alignment.CenterEnd,
+            ) { Icon(if (muted) Icons.SoundOff else Icons.SoundOn, if (muted) "Sound off" else "Sound on", Modifier.size(22.dp), tint = Color.White) }
         }
     }
 }
+
+/**
+ * A video opened from somewhere with no player of its own for it (the media wall's tiles): one made for the viewer, let go
+ * of with it.
+ */
+@OptIn(UnstableApi::class)
+fun viewerVideo(context: Context, video: Embed.VideoView): HeldPlayer =
+    HeldPlayer(loopingPlayer(context, MediaItem.Builder().setUri(video.playlist).setMimeType(MimeTypes.APPLICATION_M3U8).build())).apply { inPost = false }
 
 /** How long, in minutes and seconds. */
 private fun clock(millis: Long): String {
@@ -861,6 +1374,7 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
         }
     }
     val full = (stage?.opened as? Stage.Opened.Video)?.held === held
+    val from = LocalMediaPost.current
     val place = "video ${video.playlist}"
     var sound by remember { mutableStateOf(false) }
     val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -891,7 +1405,7 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
             .onScreen { fraction, at -> turns?.place(me, fraction >= 0.6f, abs(at - middle)) }
             .clickable(onClickLabel = "Open full screen") {
                 turns?.byHand(me)
-                stage?.opened = Stage.Opened.Video(video, held, from = place)
+                stage?.opened = Stage.Opened.Video(video, held, place = place, from = from)
             },
     ) {
         // Full screen has the picture meanwhile; back, it's drawn here again.

@@ -242,6 +242,7 @@ fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: B
                 Button(
                     ::save, enabled = changed && fits && !saving,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
+                    shapes = ButtonDefaults.shapes(),
                 ) {
                     if (saving) CircularProgressIndicator(Modifier.size(16.dp), color = colors.paper, strokeWidth = 2.dp) else Text("Save")
                 }

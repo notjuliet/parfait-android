@@ -258,7 +258,7 @@ internal fun BoxScope.TabsPanel(
                 Column(
                     Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = tall * 0.72f)
                         .shadow(18.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.25f))
-                        .clip(RoundedCornerShape(28.dp)).background(colors.lifted).border(1.dp, colors.line.copy(alpha = 0.7f), RoundedCornerShape(28.dp))
+                        .clip(RoundedCornerShape(28.dp)).background(colors.lifted).border(1.dp, colors.rim, RoundedCornerShape(28.dp))
                         .nestedScroll(following)
                         .draggable(
                             rememberDraggableState { delta -> dragged = (dragged + delta).coerceAtLeast(0f) },
@@ -312,7 +312,7 @@ internal fun BoxScope.TabsPanel(
                     val saved: @Composable () -> Unit = {
                         if (!account.isGuest) {
                             Box(
-                                Modifier.size(52.dp).lifted(CircleShape, press = true).clickable(onClickLabel = "Saved") {
+                                Modifier.size(52.dp).liftedButton().clickable(onClickLabel = "Saved") {
                                     close()
                                     model.openPlace(Tab.Place.SAVED, Page(Route.Saved, "Saved"), account.did)
                                 },
@@ -322,7 +322,7 @@ internal fun BoxScope.TabsPanel(
                     }
                     if (leftHanded) saved()
                     Row(
-                        Modifier.weight(1f).height(52.dp).lifted(CircleShape, press = true).clickable(onClickLabel = "Search", onClick = search)
+                        Modifier.weight(1f).height(52.dp).liftedButton().clickable(onClickLabel = "Search", onClick = search)
                             .padding(horizontal = 18.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

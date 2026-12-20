@@ -75,6 +75,5 @@ dependencies {
     // Videos and GIFs: Bluesky's videos are HLS streams; full screen has the player's own controls.
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
-    implementation(libs.media3.ui)
     implementation(libs.media3.ui.compose)
 }

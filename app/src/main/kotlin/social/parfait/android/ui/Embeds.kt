@@ -193,7 +193,8 @@ private fun clamped(ratio: Double?): Float {
 @Composable
 private fun Pictures(images: List<Embed.Image>, post: String?) {
     val stage = LocalStage.current
-    val open = { index: Int -> stage?.opened = Stage.Opened.Pictures(images, index, post) }
+    val from = LocalMediaPost.current
+    val open = { index: Int -> stage?.opened = Stage.Opened.Pictures(images, index, post, from = from) }
     val single = images.singleOrNull()
     if (single != null) {
         Still(single.thumb, single.alt, single.aspectRatio?.ratio, place = single.thumb) { open(0) }
@@ -247,15 +248,18 @@ private fun Tile(url: String?, alt: String, modifier: Modifier, badge: String? =
     val stage = LocalStage.current
     // Under a cover: blurred past making out, and not opened.
     val veiled = LocalMediaVeiled.current
+    // On a shade only until it's here, as the iOS app has it: under it, the shade showed through what's clear in one.
+    var arrived by remember(url) { mutableStateOf(false) }
     Box(
         modifier
             .then(if (place != null) Modifier.picturePlace(stage, place) else Modifier)
-            .clip(PostSize.corner).background(colors.raised).border(1.dp, colors.edge, PostSize.corner)
+            .clip(PostSize.corner).then(if (arrived) Modifier else Modifier.background(colors.raised)).border(1.dp, colors.edge, PostSize.corner)
             .then(if (open != null && !veiled) Modifier.clickable(onClickLabel = "Open picture", onClick = open) else Modifier),
     ) {
         AsyncImage(
             url, if (veiled) null else alt.ifEmpty { null }, Modifier.matchParentSize().then(if (veiled) Modifier.blur(28.dp) else Modifier),
             contentScale = ContentScale.Crop,
+            onSuccess = { arrived = true },
         )
         if (veiled) return@Box
         val mark = badge ?: "ALT".takeIf { alt.isNotBlank() }
@@ -359,7 +363,13 @@ fun QuoteCard(quote: Embed.Quote, actions: PostActions) {
                     // With its formatting only: its links are plain words here, where the whole card leads to the post.
                     RichTextView(quoted.record.text, RichText.formattingOnly(quoted.record.facets), actions, maxLines = 6, style = type.bodyMedium)
                 }
-                quoted.embeds.firstOrNull()?.media?.let { media -> EmbedView(media, actions, moderation.media, Modifier.padding(top = 4.dp), post = quoted.uri, quoted = true) }
+                quoted.embeds.firstOrNull()?.media?.let { media ->
+                    // Under its pictures once they're opened: the quoted post's own, opened by its address.
+                    val from = remember(quoted, moderation.hidesAvatar) { MediaPost.of(quoted, moderation.hidesAvatar, actions) }
+                    CompositionLocalProvider(LocalMediaPost provides from) {
+                        EmbedView(media, actions, moderation.media, Modifier.padding(top = 4.dp), post = quoted.uri, quoted = true)
+                    }
+                }
             }
         }
         is Embed.Quote.Blocked -> Note(frame, "Post blocked")

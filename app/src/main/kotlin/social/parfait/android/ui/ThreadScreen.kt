@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -111,6 +110,8 @@ class ThreadState(
     val uri: String,
     /** The post as it was tapped, shown at once at the top while its thread comes, held there as what it answers comes in above it. */
     val preview: PostView? = null,
+    /** What it answers, where where it was tapped had it (a feed brings it with a reply): there above it at once too. */
+    val answers: PostView? = null,
 ) {
     /** Whether the post's been put at the page's top yet, the first time its thread came. */
     var placed = false
@@ -255,9 +256,22 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
         // comes in above it, the list keeping it where it is, as the iOS app holds it. Opened from a link, the shapes alone.
         val preview = state.preview
         if (error == null && preview != null) {
+            // What it answers above it, scrolled to, as it will be once the thread comes; known or not, a reply's line up to
+            // it, as there's more above and it's on its way.
+            val answers = state.answers?.takeIf { it.uri == preview.record.reply?.parent?.uri }
+            LaunchedEffect(answers) { if (answers != null && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) list.requestScrollToItem(1) }
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = pagePadding(bottom)) {
-                item("focus") { OpenPost(preview, actions, interactions, above = false) }
-                item("waiting") { PostsLoading(count = 3) }
+                if (answers != null) item("answers") { PostRow(answers, actions, interactions, below = true) }
+                item("focus") { OpenPost(preview, actions, interactions, above = preview.record.reply != null) }
+                // Its replies' shapes, as many as it says it has, a few at most; none said to be coming, still a sign the rest
+                // is on its way, as more of a feed is at its foot.
+                val replies = interactions.replyCount(preview)
+                item("waiting") {
+                    if (replies > 0) PostsLoading(count = minOf(replies, 3))
+                    else Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) { Waiting(size = 28.dp) }
+                }
+                // Room to scroll, so the post can stand at the top with what it answers above it.
+                if (answers != null) item("room") { Spacer(Modifier.fillParentMaxHeight()) }
             }
             return
         }
@@ -298,7 +312,9 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
     SideEffect {
         if (state.placed) return@SideEffect
         state.placed = true
-        val held = if (state.preview != null && list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset else 0
+        // Where the post as tapped stood, kept: scrolled up to what it answers above it or not.
+        val shown = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "focus" }
+        val held = if (state.preview != null && shown != null) -shown.offset else 0
         list.requestScrollToItem((if (shape.startsHigher) 1 else 0) + shape.above.size, held)
     }
     // Each section read once it's looked at, and more of it as its end nears.
@@ -504,7 +520,7 @@ private fun ThreadOrder(state: ThreadState, section: ThreadState.Section, action
         exit = fadeOut(tween(150)) + slideOutVertically(tween(200)) { it / 2 },
     ) { Box {
         Box(
-            Modifier.size(50.dp).lifted(CircleShape, press = true).clickable(onClickLabel = label) { open = true },
+            Modifier.size(50.dp).liftedButton().clickable(onClickLabel = label) { open = true },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Filters, label, Modifier.size(20.dp), tint = colors.ink) }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {

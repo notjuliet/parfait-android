@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -177,7 +178,13 @@ private fun ReadingPost(given: PostView, actions: PostActions, interactions: Int
                 }
             }
         }
-        post.embed?.let { EmbedView(it, actions, moderation.media, Modifier.padding(top = if (post.record.text.isEmpty()) 0.dp else 12.dp), post = post.uri) }
+        post.embed?.let { embed ->
+            // Under its pictures once they're opened, as anywhere.
+            val from = remember(post, moderation.hidesAvatar, interactions) { MediaPost.of(post, moderation.hidesAvatar, actions, interactions) }
+            CompositionLocalProvider(LocalMediaPost provides from) {
+                EmbedView(embed, actions, moderation.media, Modifier.padding(top = if (post.record.text.isEmpty()) 0.dp else 12.dp), post = post.uri)
+            }
+        }
     }
 }
 

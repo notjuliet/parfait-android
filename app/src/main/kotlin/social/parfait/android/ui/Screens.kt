@@ -459,7 +459,7 @@ fun BoxScope.RisingCard(up: Boolean, bottom: Int, close: () -> Unit, content: @C
                 Modifier.padding(start = 10.dp, end = 10.dp, bottom = above).widthIn(max = 560.dp).fillMaxWidth()
                     .heightIn(max = minOf(maxHeight * 0.75f, maxHeight - above - top - 8.dp).coerceAtLeast(160.dp))
                     .shadow(18.dp, shape, ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.25f))
-                    .clip(shape).background(colors.paper).border(1.dp, colors.line.copy(alpha = 0.7f), shape)
+                    .clip(shape).background(colors.paper).border(1.dp, colors.rim, shape)
                     .verticalScroll(rememberScrollState()),
             ) { content() }
         }

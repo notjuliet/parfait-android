@@ -499,16 +499,12 @@ private fun FollowBack(who: ProfileBasic, actions: PostActions, interactions: In
     val following = interactions.viewer(who).following != null
     if (already && following) return
     val felt = LocalHapticFeedback.current
-    Text(
-        if (following) "Following" else "Follow back",
-        Modifier
-            .clip(CircleShape)
-            .then(if (following) Modifier.background(colors.raised) else Modifier.border(1.dp, colors.line, CircleShape))
-            .clickable {
-                felt.performHapticFeedback(if (following) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
-                actions.model.act { interactions.toggleFollow(who, account, actions.say) }
-            }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        style = MaterialTheme.typography.titleSmall, color = if (following) colors.faint else colors.ink,
-    )
+    FollowToggle(
+        following,
+        { now ->
+            felt.performHapticFeedback(if (now) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+            actions.model.act { interactions.toggleFollow(who, account, actions.say) }
+        },
+        quiet = colors.faint,
+    ) { Text(if (following) "Following" else "Follow back", style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false) }
 }

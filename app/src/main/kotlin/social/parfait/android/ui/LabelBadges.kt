@@ -1,5 +1,6 @@
 package social.parfait.android.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -114,6 +116,10 @@ private fun LabelerPicture(labeler: String?, actions: PostActions, size: Int) {
 private fun LabelDetails(open: Boolean, badges: List<LabelBadge>, onPost: Boolean, actions: PostActions, close: () -> Unit) {
     val colors = Parfait.colors
     val type = MaterialTheme.typography
+    // Many labels: a line of each description, as on the web and the iOS app, so the names can be run down, each tapped to
+    // read all of it; few, all of it.
+    val compact = badges.size > 3
+    var unfolded by remember(badges) { mutableStateOf(emptySet<String>()) }
     DropdownMenu(open, close, Modifier.width(300.dp).heightIn(max = 420.dp), shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             for (group in byLabeler(badges)) {
@@ -141,7 +147,17 @@ private fun LabelDetails(open: Boolean, badges: List<LabelBadge>, onPost: Boolea
                         )
                     }
                     for (badge in group) {
-                        Column(Modifier.padding(start = 26.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val folds = compact && badge.id !in unfolded
+                        val opens = compact && badge.description != null
+                        Column(
+                            Modifier.fillMaxWidth().then(
+                                if (!opens) Modifier
+                                else Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = if (folds) "Read all of it" else "Fold it") {
+                                    unfolded = if (badge.id in unfolded) unfolded - badge.id else unfolded + badge.id
+                                },
+                            ).padding(start = 26.dp).animateContentSize(),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
                                 buildAnnotatedString {
                                     withStyle(SpanStyle(fontWeight = FontWeight.Medium, color = colors.ink)) { append(badge.name) }
@@ -150,7 +166,7 @@ private fun LabelDetails(open: Boolean, badges: List<LabelBadge>, onPost: Boolea
                                 style = type.bodyLarge,
                             )
                             badge.description?.let {
-                                Text(it, style = type.bodyMedium, color = colors.muted, maxLines = if (badges.size > 3) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+                                Text(it, style = type.bodyMedium, color = colors.muted, maxLines = if (folds) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
                             }
                             if (onPost && badge.onAccount) Text("Shown on every post from this account", style = type.bodyMedium, color = colors.faint)
                         }

@@ -305,7 +305,7 @@ fun ChatsScreen(state: ChatsState, actions: PostActions, bottom: Int) {
         )
         // A conversation started, where the new post button is on other pages.
         Box(
-            overBarEnd(bottom).size(52.dp).lifted(CircleShape, press = true)
+            overBarEnd(bottom).size(52.dp).liftedButton()
                 .clickable(onClickLabel = "New chat") { starting = true },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.NewChat, "New chat", Modifier.size(22.dp), tint = colors.ink) }
@@ -793,7 +793,7 @@ fun ConversationScreen(state: ConversationState, actions: PostActions, interacti
                 enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f),
             ) {
                 Box(
-                    Modifier.size(44.dp).lifted(CircleShape, press = true).clickable(onClickLabel = "Newest messages") { scope.launch { state.list.animateScrollToItem(0) } },
+                    Modifier.size(44.dp).liftedButton().clickable(onClickLabel = "Newest messages") { scope.launch { state.list.animateScrollToItem(0) } },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.ToLatest, "Newest messages", Modifier.size(20.dp), tint = colors.ink) }
             }
@@ -1082,7 +1082,7 @@ fun ChatBar(state: ConversationState, actions: PostActions, back: () -> Unit) {
             Text(it, Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.live)
         }
         Row(verticalAlignment = Alignment.Bottom) {
-            Box(Modifier.size(52.dp).lifted(CircleShape, press = true).clickable(onClickLabel = "Back", onClick = back), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(52.dp).liftedButton().clickable(onClickLabel = "Back", onClick = back), contentAlignment = Alignment.Center) {
                 Icon(Icons.Back, "Back", Modifier.size(22.dp), tint = colors.ink)
             }
             Spacer(Modifier.width(8.dp))

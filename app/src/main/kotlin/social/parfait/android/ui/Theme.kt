@@ -1,16 +1,19 @@
 package social.parfait.android.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -24,8 +27,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -35,9 +43,13 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.invalidateLayer
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
@@ -67,6 +79,8 @@ data class Palette(
     val edge: Color,
     /** What floats over the page, off it by a soft shadow: the bar's pills, a page's sections. */
     val lifted: Color,
+    /** The edge round what floats, so it stands clear of the page, and of a picture under it: dark on light, light on dark. */
+    val rim: Color,
     val gold: Color,
     val goldInk: Color,
     /** Your own chat messages' ground: the gold, a breath of it on the paper. */
@@ -107,7 +121,7 @@ data class Palette(
         val Light = Palette(
             paper = Color(0xFFFDFCFA), raised = Color(0xFFF5F4F1), ink = Color(0xFF151411),
             muted = Color(0xFF5D5A56), faint = Color(0xFF77746F), line = Color(0xFFE4E3DF), edge = Color(0x12000000),
-            lifted = Color.White, gold = Color(0xFFE79D00), goldInk = Color(0xFF8D6B33), bubble = Color(0xFFFBF3E3), live = Color(0xFFCC272E),
+            lifted = Color.White, rim = Color(0x24000000), gold = Color(0xFFE79D00), goldInk = Color(0xFF8D6B33), bubble = Color(0xFFFBF3E3), live = Color(0xFFCC272E),
             code = Code(
                 ground = Color(0xFFF1EFEC), keyword = Color(0xFFA6344F), string = Color(0xFF2F751D), number = Color(0xFFAA4D00),
                 function = Color(0xFF4158BD), type = Color(0xFF00767E), property = Color(0xFF076798), comment = Color(0xFF6E6B67),
@@ -116,7 +130,7 @@ data class Palette(
         val Dark = Palette(
             paper = Color(0xFF131311), raised = Color(0xFF1F1E1C), ink = Color(0xFFE6E4E0),
             muted = Color(0xFFA5A39D), faint = Color(0xFF8A8883), line = Color(0xFF2E2C2A), edge = Color(0x1AFFFFFF),
-            lifted = Color(0xFF242321), gold = Color(0xFFDFB956), goldInk = Color(0xFFE5C370), bubble = Color(0xFF302B22), live = Color(0xFFDE3B3D),
+            lifted = Color(0xFF2C2B28), rim = Color(0x1FFFFFFF), gold = Color(0xFFDFB956), goldInk = Color(0xFFE5C370), bubble = Color(0xFF302B22), live = Color(0xFFDE3B3D),
             code = Code(
                 ground = Color(0xFF0B0A09), keyword = Color(0xFFEF8D9D), string = Color(0xFF9FC988), number = Color(0xFFEFAF6F),
                 function = Color(0xFF9BB1F5), type = Color(0xFF79CBCA), property = Color(0xFFA2C7DD), comment = Color(0xFF918F8A),
@@ -196,18 +210,128 @@ val Typography.openPost: TextStyle get() = bodyLarge.copy(fontSize = 19.sp, line
 @Composable
 fun ParfaitTheme(dark: Boolean = isSystemInDarkTheme(), accent: Double = Accent.GOLD, greys: Double = accent, content: @Composable () -> Unit) {
     val palette = remember(dark, accent, greys) { (if (dark) Palette.Dark else Palette.Light).accented(accent, greys) }
-    CompositionLocalProvider(LocalPalette provides palette) {
+    CompositionLocalProvider(LocalPalette provides palette, LocalHues provides (accent to greys)) {
         MaterialExpressiveTheme(colorScheme = scheme(palette, dark), motionScheme = MotionScheme.expressive(), typography = type, content = content)
+    }
+}
+
+/** The accent's hue and the greys', as the theme was given them: for a part of the screen in the other palette. */
+private val LocalHues = staticCompositionLocalOf { Accent.GOLD to Accent.GOLD }
+
+/**
+ * In the dark palette whatever the app's in, its accent kept: for what's over a picture or video on black, as the iOS
+ * app draws its signs and counts there.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun OnDark(content: @Composable () -> Unit) {
+    val (accent, greys) = LocalHues.current
+    val palette = remember(accent, greys) { Palette.Dark.accented(accent, greys) }
+    CompositionLocalProvider(LocalPalette provides palette) {
+        MaterialExpressiveTheme(colorScheme = scheme(palette, true), motionScheme = MotionScheme.expressive(), typography = type, content = content)
     }
 }
 
 /** Lifted off the page: a soft shadow, the lifted colour, a hairline edge. */
 @Composable
-fun Modifier.lifted(shape: Shape, press: Boolean = false): Modifier {
+fun Modifier.lifted(shape: Shape): Modifier {
     val colors = Parfait.colors
-    return (if (press) pressSpring() else this)
-        .shadow(10.dp, shape, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.16f))
-        .clip(shape).background(colors.lifted).border(1.dp, colors.line.copy(alpha = 0.7f), shape)
+    return shadow(12.dp, shape, ambientColor = colors.liftedShadow, spotColor = colors.liftedSpot)
+        .clip(shape).background(colors.lifted).border(1.dp, colors.rim, shape)
+}
+
+// A deeper shadow on light, where the pill's white is the page's all but; on dark, a lighter fill and its rim do it.
+private val Palette.liftedShadow get() = Color.Black.copy(alpha = if (dark) 0.30f else 0.18f)
+private val Palette.liftedSpot get() = Color.Black.copy(alpha = if (dark) 0.38f else 0.26f)
+
+/**
+ * A round button lifted off the page, as [lifted]. Pressed, it gives a little and its round ends square off, and it springs
+ * back as it's let go, as Android's expressive buttons do. The finger's watched, not taken, so what's pressed still does its
+ * own thing; and it's all in its layer and its drawing, so nothing's composed or laid out again for it.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun Modifier.liftedButton(): Modifier {
+    val colors = Parfait.colors
+    return this then LiftedButtonElement(colors.lifted, colors.rim, colors.liftedShadow, colors.liftedSpot, MaterialTheme.motionScheme.fastSpatialSpec())
+}
+
+private data class LiftedButtonElement(
+    val fill: Color, val rim: Color, val shadow: Color, val spot: Color, val spring: FiniteAnimationSpec<Float>,
+) : ModifierNodeElement<LiftedButtonNode>() {
+    override fun create() = LiftedButtonNode(fill, rim, shadow, spot, spring)
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "liftedButton"
+    }
+
+    override fun update(node: LiftedButtonNode) {
+        node.fill = fill
+        node.rim = rim
+        node.shadow = shadow
+        node.spot = spot
+        node.spring = spring
+        node.invalidateLayer()
+        node.invalidateDraw()
+    }
+}
+
+private class LiftedButtonNode(
+    var fill: Color, var rim: Color, var shadow: Color, var spot: Color, var spring: FiniteAnimationSpec<Float>,
+) : Modifier.Node(), LayoutModifierNode, DrawModifierNode, PointerInputModifierNode {
+    /** 0 at rest, 1 held down; a spring's overshoot a little past either. */
+    private val press = Animatable(0f)
+    private var down = false
+
+    private fun press(now: Boolean) {
+        if (now == down) return
+        down = now
+        coroutineScope.launch { press.animateTo(if (now) 1f else 0f, spring) }
+    }
+
+    /** Its corners at [t]: round at rest, a quarter of its height held down. */
+    private fun corner(size: Size, t: Float): Float {
+        val round = size.minDimension / 2
+        return round - (round - size.minDimension / 4) * t.coerceIn(0f, 1f)
+    }
+
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        if (pass != PointerEventPass.Initial) return
+        when {
+            pointerEvent.changes.any { it.changedToDownIgnoreConsumed() } -> press(true)
+            pointerEvent.changes.all { !it.pressed } -> press(false)
+        }
+    }
+
+    override fun onCancelPointerInput() = press(false)
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val t = press.value
+                scaleX = 1f - 0.05f * t
+                scaleY = 1f - 0.05f * t
+                shape = RoundedCornerShape(corner(size, t))
+                clip = true
+                shadowElevation = 12.dp.toPx()
+                ambientShadowColor = shadow
+                spotShadowColor = spot
+            }
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val corner = corner(size, press.value)
+        drawRoundRect(fill, cornerRadius = CornerRadius(corner))
+        drawContent()
+        // A hairline just inside its edge, over what's in it, as a border is.
+        val line = 1.dp.toPx()
+        drawRoundRect(
+            rim, topLeft = Offset(line / 2, line / 2), size = Size(size.width - line, size.height - line),
+            cornerRadius = CornerRadius(corner - line / 2), style = Stroke(line),
+        )
+    }
 }
 
 /**
@@ -219,6 +343,11 @@ fun Modifier.pressSpring(pressed: Float = 0.92f): Modifier = this then PressSpri
 
 private data class PressSpringElement(val pressed: Float) : ModifierNodeElement<PressSpringNode>() {
     override fun create() = PressSpringNode(pressed)
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "pressSpring"
+        properties["pressed"] = pressed
+    }
 
     override fun update(node: PressSpringNode) {
         node.pressed = pressed

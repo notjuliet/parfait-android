@@ -110,7 +110,7 @@ private fun EditorSheet(
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (cancellable) TextButton(close, enabled = !busy) { Text("Cancel") } else Spacer(Modifier.width(72.dp))
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                Button(act, enabled = enabled && !busy, colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper)) {
+                Button(act, enabled = enabled && !busy, colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper), shapes = ButtonDefaults.shapes()) {
                     if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = colors.paper, strokeWidth = 2.dp) else Text(action)
                 }
             }
