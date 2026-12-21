@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -422,9 +424,10 @@ private class Told {
  * What's opened out of a post, as the web and the iOS app have it, pictures and videos alike: it grows out of its place on
  * the page onto black, cropped as it's shown there and opening out to the whole of it, and goes back into it; pulled down,
  * it follows the finger, smaller the further it goes, and let go far enough, goes back. Over it, a way to close it at the
- * top; at the foot, what's said of it, the post it's from with that post's own buttons, and whatever's under them (which of
- * several pictures this is, a video's controls). A tap clears all that, the phone's bars with it; held, what can be done
- * with it itself. Its post's reply button brings the conversation up in a sheet under it, which it shrinks to fit above.
+ * top, and beside that which of several pictures this is; at the foot, what's said of it, the post it's from with that
+ * post's own buttons, and whatever's under them (a video's controls). A tap clears all that, the phone's bars with it;
+ * held, what can be done with it itself. Its post's reply button brings the conversation up in a sheet under it, which
+ * it shrinks to fit above.
  * Covered where its post covers it: blurred under why until a tap shows it, with a way to cover it again.
  *
  * What's open is drawn by `media`, in one place whether it's flying or at rest, so nothing playing in it starts again: given
@@ -446,6 +449,8 @@ private fun MediaViewer(
     media: @Composable (flight: Modifier?, room: Rect, tapped: () -> Unit, held: (Offset) -> Unit) -> Unit,
     above: @Composable () -> Unit,
     below: @Composable () -> Unit,
+    /** Which of several pictures this is, and how to go to another: in the bar at the top. */
+    among: ViewerPlace? = null,
 ) {
     val from = opened.from
     val cover = opened.cover
@@ -660,6 +665,12 @@ private fun MediaViewer(
                 AnimatedVisibility(chrome && thread == null && !flying && pullFraction < 0.05f, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
                     OnDark {
                         Box(Modifier.fillMaxSize()) {
+                            // Centred on the screen, whichever buttons are beside it.
+                            if (among != null) {
+                                Box(Modifier.fillMaxWidth().statusBarsPadding().padding(vertical = 8.dp).height(44.dp), contentAlignment = Alignment.Center) {
+                                    ViewerPills(among)
+                                }
+                            }
                             Row(
                                 Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -723,6 +734,28 @@ private fun MediaViewer(
                         style = MaterialTheme.typography.bodyMedium, color = Color.White,
                     )
                 }
+            }
+        }
+    }
+}
+
+/** Which of a post's pictures is open, how many there are, and how to go to another. */
+private class ViewerPlace(val at: Int, val of: Int, val go: (Int) -> Unit)
+
+/**
+ * Which of a post's pictures is open, in the viewer's top bar, as a strip of them in a post says it and as the iOS app
+ * has it: a pill each, the one shown lit and longer, a tap on one to go there. On the shade its buttons are on, so they
+ * read over a bright picture.
+ */
+@Composable
+private fun ViewerPills(place: ViewerPlace) {
+    Row(
+        Modifier.height(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(place.of) { index ->
+            Pill(index == place.at, Color.White, Color.White.copy(alpha = 0.3f), "Picture ${index + 1} of ${place.of}", Modifier.fillMaxHeight()) {
+                place.go(index)
             }
         }
     }
@@ -908,21 +941,10 @@ private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
             }
         },
         above = { PictureCaption(images, current, opened.post, stage.generatedAlt) },
-        below = {
-            // Which of them this is, as a strip of them in a post says it; past a dozen, too many to tell apart, a count.
-            if (images.size > 1) {
-                Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
-                    if (images.size > 12) {
-                        Text("${current + 1} / ${images.size}", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = Color.White.copy(alpha = 0.7f))
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            repeat(images.size) { index ->
-                                Box(Modifier.size(6.dp).clip(CircleShape).background(if (index == current) Color.White else Color.White.copy(alpha = 0.3f)))
-                            }
-                        }
-                    }
-                }
-            }
+        below = {},
+        // Which of them this is, at the top, a pill tapped sliding along to it.
+        among = if (images.size < 2) null else ViewerPlace(current, images.size) { to ->
+            scope.launch { pager.animateScrollToPage(to, animationSpec = tween(340, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) }
         },
     )
 }

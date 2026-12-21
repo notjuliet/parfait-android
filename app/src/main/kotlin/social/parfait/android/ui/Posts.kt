@@ -6,6 +6,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -53,13 +55,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +69,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -74,8 +78,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -525,6 +532,21 @@ private fun PostItself(
         reason == FeedViewPost.Reason.Pin -> Icons.Pin to "Pinned"
         else -> null
     }
+    // Its picture made smaller, while pictures scrolled under its column would come near it.
+    var shrunk by remember { mutableStateOf(false) }
+    val shrink by animateFloatAsState(if (shrunk) 0.8f else 1f, tween(200, easing = LinearOutSlowInEasing))
+    val face = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val near = with(LocalDensity.current) { 8.dp.toPx() }
+    // The room its pictures' strip runs on into: to the page's edges, under the picture column too where nothing runs
+    // down it, as on the web and the iOS app.
+    val under = !below && !small
+    val room = remember(under, near) {
+        StripRoom(lead = if (under) PostSize.TEXT.dp else 0.dp, trail = 16.dp) { strip ->
+            val at = face[0]
+            shrunk = strip != null && at != null && at.isAttached && strip.isAttached &&
+                at.size.height > at.localPositionOf(strip, Offset.Zero).y - near
+        }
+    }
     Column(
         Modifier
             .fillMaxWidth()
@@ -551,7 +573,13 @@ private fun PostItself(
             RowNote(note.first, note.second, Modifier.padding(bottom = 6.dp).onSizeChanged { noteHeight = it.height })
         }
         Row {
-            Box {
+            Box(
+                Modifier.onPlaced { face[0] = it }.graphicsLayer {
+                    scaleX = shrink
+                    scaleY = shrink
+                    transformOrigin = TransformOrigin(0.5f, 0f)
+                },
+            ) {
                 Avatar(
                     post.author.avatar, picture, moderation.hidesAvatar,
                     Modifier.roundClickable(picture) { actions.openProfile(post.author) }, live = post.author.liveNow() != null, name = post.author.name,
@@ -573,7 +601,9 @@ private fun PostItself(
                         color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                PostBody(post, moderation, actions, interactions, MaterialTheme.typography.bodyLarge, textTop = 3, embedTop = 8)
+                CompositionLocalProvider(LocalStripRoom provides room) {
+                    PostBody(post, moderation, actions, interactions, MaterialTheme.typography.bodyLarge, textTop = 3, embedTop = 8)
+                }
                 Counts(post, actions, interactions, Modifier.padding(top = 2.dp))
             }
         }
@@ -627,11 +657,14 @@ fun OpenPost(
             }
         }
         Badges(moderation.badges, actions, top = 6)
-        // Shown over its own pictures, which are right above it, without them.
-        PostBody(
-            post, moderation, actions, interactions, MaterialTheme.typography.openPost, textTop = 12, embedTop = 12, selectable = true,
-            here = true, embed = !LocalOpenPostHidesEmbed.current,
-        )
+        // Shown over its own pictures, which are right above it, without them. Its strip on to the page's edges, as in a
+        // feed: nothing's beside it here.
+        CompositionLocalProvider(LocalStripRoom provides remember { StripRoom(16.dp, 16.dp) }) {
+            PostBody(
+                post, moderation, actions, interactions, MaterialTheme.typography.openPost, textTop = 12, embedTop = 12, selectable = true,
+                here = true, embed = !LocalOpenPostHidesEmbed.current,
+            )
+        }
         // On as many lines as it takes, as the web wraps it.
         FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             Text(Ago.full(post.record.createdAt ?: post.indexedAt), Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint)

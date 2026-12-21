@@ -1,9 +1,15 @@
 package social.parfait.android.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,11 +36,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -43,15 +52,27 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.HorizontalAlignmentLine
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import coil3.compose.AsyncImage
 import java.text.NumberFormat
+import kotlin.math.min
+import kotlinx.coroutines.launch
 import social.parfait.kit.Embed
 import social.parfait.kit.LinkPlayer
 import social.parfait.kit.ModerationCover
@@ -129,7 +150,20 @@ private fun Covering(cover: ModerationCover?, post: String?, quoted: Boolean, ac
         if (post == null) shownHere = now else if (now) kept.add(post) else kept.remove(post)
     }
     Box {
-        media(!shown)
+        // Covered and shown alike the one view, only its blur and buttons changing. Its way to cover it again over the
+        // pictures themselves, not a strip's pills above them.
+        OverMedia({ media(!shown) }) {
+            if (shown) {
+                Row(
+                    Modifier.padding(8.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.6f))
+                        .clickable(onClickLabel = "Hide again") { show(false) }.padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Hide, null, Modifier.size(12.dp), tint = Color.White)
+                    Text("Hide", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                }
+            }
+        }
         if (!shown) {
             Box(
                 Modifier.matchParentSize().clickable(onClickLabel = "Show") { show(true) }
@@ -145,15 +179,23 @@ private fun Covering(cover: ModerationCover?, post: String?, quoted: Boolean, ac
                     Text("Show", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Color.White)
                 }
             }
-        } else {
-            Row(
-                Modifier.align(Alignment.TopStart).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.6f))
-                    .clickable(onClickLabel = "Hide again") { show(false) }.padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Hide, null, Modifier.size(12.dp), tint = Color.White)
-                Text("Hide", style = MaterialTheme.typography.labelMedium, color = Color.White)
-            }
+        }
+    }
+}
+
+/** The top of a post's media itself, below anything over it, a strip's pills: where its own buttons go. */
+val MediaTop = HorizontalAlignmentLine { old, new -> min(old, new) }
+
+/** Media, and over its top corner (see [MediaTop]) what's given. */
+@Composable
+private fun OverMedia(media: @Composable () -> Unit, corner: @Composable () -> Unit) {
+    Layout({ Box { media() }; Box { corner() } }) { measurables, constraints ->
+        val body = measurables[0].measure(constraints)
+        val over = measurables[1].measure(constraints.copy(minWidth = 0, minHeight = 0))
+        val top = body[MediaTop].takeIf { it != AlignmentLine.Unspecified } ?: 0
+        layout(body.width, body.height) {
+            body.placeRelative(0, 0)
+            over.placeRelative(0, top)
         }
     }
 }
@@ -186,9 +228,21 @@ private fun clamped(ratio: Double?): Float {
 }
 
 /**
+ * Room a post in a list gives its pictures' strip past its column, as the web and the iOS app give it: on to the page's
+ * edges, and under the picture column too where nothing runs down it, the strip at rest still lined up with the words.
+ * Told where the strip is once it's scrolled off its first picture, and nothing once it's back: for the author's picture
+ * to make room, if they'd come near it.
+ */
+class StripRoom(val lead: Dp, val trail: Dp, val away: (LayoutCoordinates?) -> Unit = {})
+
+/** The room the pictures here may run on into (see [StripRoom]): none inside a quote, whose card holds them. */
+val LocalStripRoom = staticCompositionLocalOf<StripRoom?> { null }
+
+/**
  * A post's pictures. One, at its own shape. Several, as a strip that slides sideways: each at its own shape, all the
- * same height, the next one peeking in at the edge, and dots under it for how many and which is in view. Tapped, a
- * picture opens to be looked at properly, growing out of its place in the post (see [Stage]).
+ * same height, the next one peeking in at the edge, and pills over it for how many and which is in view, a pill tapped
+ * going to its picture. Where the post gives it room (see [StripRoom]), it runs on past its column. Tapped, a picture
+ * opens to be looked at properly, growing out of its place in the post (see [Stage]).
  */
 @Composable
 private fun Pictures(images: List<Embed.Image>, post: String?) {
@@ -200,43 +254,113 @@ private fun Pictures(images: List<Embed.Image>, post: String?) {
         Still(single.thumb, single.alt, single.aspectRatio?.ratio, place = single.thumb) { open(0) }
         return
     }
+    val strip = LocalStripRoom.current
+    val veiled = LocalMediaVeiled.current
+    val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Its pictures' own room, inside what it runs on into.
         val room = maxWidth.value.toDouble()
         val layout = remember(images, room) { StripLayout.of(images.map { it.aspectRatio?.ratio ?: 1.0 }, room) }
         val list = rememberLazyListState()
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val scope = rememberCoroutineScope()
+        val lead = strip?.lead ?: 0.dp
+        val trail = strip?.trail ?: 0.dp
+        // The picture a pill was tapped for: the one marked till the strip's moved by hand, not each passed on the way,
+        // nor the one before it near the end, where it can't reach the edge.
+        var aimed by remember { mutableStateOf<Int?>(null) }
+        val dragged by list.interactionSource.collectIsDraggedAsState()
+        LaunchedEffect(dragged) { if (dragged) aimed = null }
+        val placed = remember { arrayOfNulls<LayoutCoordinates>(1) }
+        Column {
+            if (layout.scrolls) {
+                val shown by remember(list) {
+                    derivedStateOf { if (!list.canScrollForward) images.lastIndex else list.firstVisibleItemIndex }
+                }
+                StripPills(images.size, aimed ?: shown) { index ->
+                    aimed = index
+                    scope.launch { list.animateScrollToItem(index) }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
             LazyRow(
                 state = list,
-                modifier = Modifier.fillMaxWidth().height(layout.height.dp),
+                modifier = Modifier.runOn(lead, trail).height(layout.height.dp).onPlaced { placed[0] = it },
                 horizontalArrangement = Arrangement.spacedBy(StripLayout.GAP.dp),
-                userScrollEnabled = layout.scrolls,
-                flingBehavior = rememberSnapFlingBehavior(list),
-                contentPadding = PaddingValues(0.dp),
+                // Covered, it's still: the way to show it is over it.
+                userScrollEnabled = layout.scrolls && !veiled,
+                // Each picture snapping to where the words start, as on the web and the iOS app, at rest lined up with them.
+                flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Start),
+                contentPadding = PaddingValues(start = lead, end = trail),
             ) {
                 itemsIndexed(images) { index, image ->
                     Tile(image.thumb, image.alt, Modifier.width(layout.widths[index].dp).height(layout.height.dp), place = image.thumb) { open(index) }
                 }
             }
-            if (layout.scrolls) {
-                val shown by remember(list) {
-                    derivedStateOf { if (!list.canScrollForward) images.lastIndex else list.firstVisibleItemIndex }
-                }
-                Dots(images.size, shown)
+        }
+        // Off its first picture, under the picture column: where it is, told to the post.
+        if (strip != null && lead > 0.dp && layout.scrolls) {
+            val slack = with(density) { 4.dp.toPx() }
+            val away by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > slack } }
+            val now = away
+            DisposableEffect(now) {
+                if (now) strip.away(placed[0])
+                onDispose { if (now) strip.away(null) }
             }
         }
     }
 }
 
-/** How many pictures a strip has, and which is in view, lit in gold. */
+/**
+ * Wider than its column by `lead` before it and `trail` after, run on into them, and marking where it starts as the
+ * media's top (see [MediaTop]).
+ */
+private fun Modifier.runOn(lead: Dp, trail: Dp) = layout { measurable, constraints ->
+    val before = lead.roundToPx()
+    val width = constraints.maxWidth + before + trail.roundToPx()
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(constraints.maxWidth, placeable.height, mapOf(MediaTop to 0)) { placeable.placeRelative(-before, 0) }
+}
+
+/** Laid out as if smaller by this much on each side, drawn and touched all the same: room to tap that takes none. */
+fun Modifier.overhang(horizontal: Dp, vertical: Dp) = layout { measurable, constraints ->
+    val h = horizontal.roundToPx()
+    val v = vertical.roundToPx()
+    val placeable = measurable.measure(constraints.offset(2 * h, 2 * v))
+    layout((placeable.width - 2 * h).coerceAtLeast(0), (placeable.height - 2 * v).coerceAtLeast(0)) { placeable.placeRelative(-h, -v) }
+}
+
+/**
+ * How many pictures a strip has, and which is in view, as the web and the iOS app mark them: a short pill each, the
+ * one in view longer and lit in gold. Tapped, a pill goes to its picture.
+ */
 @Composable
-private fun Dots(count: Int, at: Int) {
+private fun StripPills(count: Int, at: Int, go: (Int) -> Unit) {
     val colors = Parfait.colors
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+    Row(Modifier.overhang(2.dp, 6.dp)) {
         repeat(count) { index ->
-            Box(Modifier.size(6.dp).clip(CircleShape).background(if (index == at) colors.gold else colors.line))
+            Pill(index == at, colors.gold, colors.faint.copy(alpha = 0.4f), "Picture ${index + 1} of $count") { go(index) }
         }
     }
 }
+
+/** One of the pills saying which of several pictures is in view: longer and lit for the one that is, a tap going to it. */
+@Composable
+fun Pill(on: Boolean, lit: Color, unlit: Color, label: String, modifier: Modifier = Modifier, go: () -> Unit) {
+    val width by animateDpAsState(if (on) 18.dp else 10.dp, tween(300, easing = PillEasing))
+    val color by animateColorAsState(if (on) lit else unlit, tween(300, easing = PillEasing))
+    Box(
+        modifier
+            .clickable(interactionSource = null, indication = null, onClick = go)
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                selected = on
+            }
+            .padding(horizontal = 2.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.size(width, 4.dp).background(color, CircleShape)) }
+}
+
+private val PillEasing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 
 /**
  * A picture in a post: rounded, its edge drawn where it'd melt into the paper, and its description noted. Where it
@@ -366,7 +490,8 @@ fun QuoteCard(quote: Embed.Quote, actions: PostActions) {
                 quoted.embeds.firstOrNull()?.media?.let { media ->
                     // Under its pictures once they're opened: the quoted post's own, opened by its address.
                     val from = remember(quoted, moderation.hidesAvatar) { MediaPost.of(quoted, moderation.hidesAvatar, actions) }
-                    CompositionLocalProvider(LocalMediaPost provides from) {
+                    // Inside its card: its strip stays there.
+                    CompositionLocalProvider(LocalMediaPost provides from, LocalStripRoom provides null) {
                         EmbedView(media, actions, moderation.media, Modifier.padding(top = 4.dp), post = quoted.uri, quoted = true)
                     }
                 }
