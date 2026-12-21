@@ -67,7 +67,8 @@ data class PostModeration(
             // of a feed doesn't fold it where it's kept anyway: what it covers is its media. Mutes, muted words and
             // hidden posts still fold it.
             val own = (shown.filters.filter { it.label == null } + shown.blurs).filter { !it.downgraded && !(asked && it.isOwnChoice) }
-            val all = badges(decision.restrictions(DisplayContext.CONTENT_VIEW))
+            val content = decision.restrictions(DisplayContext.CONTENT_VIEW)
+            val all = labelBadges(listOf(content.alerts to true, content.informs to false))
             return PostModeration(
                 isFiltered = decision.restrictions(DisplayContext.CONTENT_LIST).filters.isNotEmpty(),
                 fold = own.firstOrNull()?.let { ModerationCover(it.name, !shown.noOverride) },
@@ -98,41 +99,52 @@ data class PostModeration(
             return shown.blurs.firstOrNull()?.let { ModerationCover(it.name, !shown.noOverride) }
         }
 
-        /** The labels to point out, warnings first, each once: on the post itself, and on its author's account. */
-        private fun badges(shown: DisplayRestrictions): List<LabelBadge> {
-            val badges = mutableListOf<LabelBadge>()
-            for ((causes, alert) in listOf(shown.alerts to true, shown.informs to false)) {
-                for (cause in causes.filter { !it.downgraded }) {
-                    val label = cause.label ?: continue
-                    val id = "${label.source ?: "self"} ${label.definition.identifier}"
-                    val onAccount = label.target != LabelTarget.CONTENT
-                    if (badges.any { it.id == id }) continue
-                    val words = label.definition.locales.firstOrNull { it.lang.startsWith("en") } ?: label.definition.locales.firstOrNull()
-                    badges += LabelBadge(
-                        id, cause.name, alert, onAccount, label.source,
-                        words?.description?.takeIf { it.isNotEmpty() },
-                        label.label.exp?.let(ATProtoDate::parse),
-                    )
-                }
-            }
-            return badges
-        }
     }
 }
 
-/** How someone's profile is shown: their picture and banner withheld, what's pointed out about them, and whether there's a block. */
-data class ProfileModeration(val hidesPictures: Boolean, val notices: List<String>, val isBlocked: Boolean) {
+/** The labels among some causes, warnings first, each once, as chips: on a post, or on someone's profile. */
+private fun labelBadges(groups: List<Pair<List<ModerationCause>, Boolean>>): List<LabelBadge> {
+    val badges = mutableListOf<LabelBadge>()
+    for ((causes, alert) in groups) {
+        for (cause in causes.filter { !it.downgraded }) {
+            val label = cause.label ?: continue
+            val id = "${label.source ?: "self"} ${label.definition.identifier}"
+            if (badges.any { it.id == id }) continue
+            val words = label.definition.locales.firstOrNull { it.lang.startsWith("en") } ?: label.definition.locales.firstOrNull()
+            badges += LabelBadge(
+                id, cause.name, alert, label.target != LabelTarget.CONTENT, label.source,
+                words?.description?.takeIf { it.isNotEmpty() },
+                label.label.exp?.let(ATProtoDate::parse),
+            )
+        }
+    }
+    return badges
+}
+
+/**
+ * How someone's profile is shown: their picture and banner withheld, what's pointed out about them, and whether there's a block.
+ * What's said about them that isn't a label is in notices; labels are badges, as on a post.
+ */
+data class ProfileModeration(
+    val hidesPictures: Boolean,
+    /** What's said about them besides labels, a mute for one: in a few words each. */
+    val notices: List<String>,
+    val isBlocked: Boolean,
+    /** The labels on them, to show as chips: warnings first, each once. */
+    val badges: List<LabelBadge> = emptyList(),
+) {
     companion object {
         fun of(profile: ProfileBasic, options: ModerationOptions): ProfileModeration {
             val decision = Moderation.decide(profile, options)
             val shown = decision.restrictions(DisplayContext.PROFILE_VIEW)
+            // A block's said in full where their posts would be, whose it is: not as a notice too.
+            val causes = (shown.blurs + shown.alerts + shown.informs)
+                .filter { it.kind !is ModerationCause.Kind.Blocking && it.kind !is ModerationCause.Kind.BlockedBy }
             return ProfileModeration(
                 hidesPictures = Moderation.hidesPicture(decision),
-                // A block's said in full where their posts would be, whose it is: not as a notice too.
-                notices = (shown.blurs + shown.alerts + shown.informs)
-                    .filter { it.kind !is ModerationCause.Kind.Blocking && it.kind !is ModerationCause.Kind.BlockedBy }
-                    .map { it.name }.distinct(),
+                notices = causes.filter { it.label == null }.map { it.name }.distinct(),
                 isBlocked = decision.causes.any { it.kind is ModerationCause.Kind.Blocking || it.kind is ModerationCause.Kind.BlockedBy },
+                badges = labelBadges(listOf(shown.blurs to true, shown.alerts to true, shown.informs to false)),
             )
         }
     }

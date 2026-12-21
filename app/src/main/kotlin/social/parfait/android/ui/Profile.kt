@@ -1093,14 +1093,23 @@ private fun ProfileHeader(
                 }
                 Counted(profile.followsCount, "following") { actions.model.push(Route.People(who.did, PeopleKind.FOLLOWING), PeopleKind.FOLLOWING.title) }
             }
-            if (moderation.notices.isNotEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (notice in moderation.notices) {
-                        Text(
-                            notice, Modifier.background(colors.raised, CircleShape).padding(horizontal = 9.dp, vertical = 4.dp),
-                            style = type.titleSmall, color = colors.goldInk,
-                        )
+            if (moderation.notices.isNotEmpty() || moderation.badges.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (moderation.notices.isNotEmpty()) {
+                        FlowRow(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for (notice in moderation.notices) {
+                                Text(
+                                    notice, Modifier.background(colors.raised, CircleShape).padding(horizontal = 9.dp, vertical = 4.dp),
+                                    style = type.titleSmall, color = colors.goldInk, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
+                    // Labels on them, as chips: each labeler's picture and its labels, together, wrapping to new lines.
+                    if (moderation.badges.isNotEmpty()) Badges(moderation.badges, actions, top = 0, onPost = false)
                 }
             }
             if (profile.description.isNotEmpty()) {

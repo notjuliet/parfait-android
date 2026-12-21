@@ -45,11 +45,11 @@ private fun byLabeler(badges: List<LabelBadge>): List<List<LabelBadge>> = badges
 /**
  * The labels a post carries that are pointed out rather than covering it, as the web and the iOS app show them: small, by
  * who put them there, each labeler's picture and its labels' names, louder in ink with a warning among them. Tapped, what
- * they are.
+ * they are. On a profile, they're the labels on the account there, not on a post.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Badges(badges: List<LabelBadge>, actions: PostActions, top: Int = 4) {
+fun Badges(badges: List<LabelBadge>, actions: PostActions, top: Int = 4, onPost: Boolean = true) {
     if (badges.isEmpty()) return
     val colors = Parfait.colors
     var explaining by remember { mutableStateOf(false) }
@@ -71,7 +71,7 @@ fun Badges(badges: List<LabelBadge>, actions: PostActions, top: Int = 4) {
                 }
             }
         }
-        LabelDetails(explaining, badges, onPost = true, actions) { explaining = false }
+        LabelDetails(explaining, badges, onPost = onPost, actions) { explaining = false }
     }
 }
 

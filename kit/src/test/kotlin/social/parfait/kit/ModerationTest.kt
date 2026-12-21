@@ -131,6 +131,31 @@ class ModerationTest {
     }
 
     @Test
+    fun aProfilesLabelsComeAsBadgesWithTheirLabeler() {
+        var options = options { copy(preferencesByLabeler = preferencesByLabeler + (other to emptyMap())) }
+        options = options.copy(
+            definitions = mapOf(
+                other to LabelDefinition.definitions(
+                    listOf("posts-a-lot", "scam"),
+                    listOf(
+                        LabelDefinition.Described("posts-a-lot", "inform", "none", "warn"),
+                        LabelDefinition.Described("scam", "alert", "none", "warn"),
+                    ),
+                )
+            )
+        )
+        val profile = ProfileBasic(
+            did = author, handle = "author.example",
+            labels = listOf(Label(other, "at://$author", "posts-a-lot"), Label(other, "at://$author", "scam")),
+        )
+        val moderation = ProfileModeration.of(profile, options)
+        assertTrue(moderation.notices.isEmpty())
+        assertEquals(listOf("scam", "posts-a-lot"), moderation.badges.map { it.name })
+        assertEquals(listOf(true, false), moderation.badges.map { it.alert })
+        assertTrue(moderation.badges.all { it.onAccount && it.labeler == other })
+    }
+
+    @Test
     fun aServicesOwnLabelsActAsItDescribesThem() {
         var options = options { copy(preferencesByLabeler = preferencesByLabeler + (other to emptyMap())) }
         options = options.copy(

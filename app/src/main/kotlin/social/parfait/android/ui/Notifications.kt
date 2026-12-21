@@ -414,7 +414,7 @@ private fun ReactionRow(row: NotificationRow, actions: PostActions, interactions
 }
 
 /** A line about a post: its words, or, where it has none, what it has instead after an icon saying what that is. */
-private class Line(val icon: ImageVector?, val text: String)
+private class Line(val icon: ImageVector?, val text: String, val iconAlt: String = "")
 
 /**
  * How a post starts, on one line. With no words of its own: a link by its title, a quote by what it quotes, each after
@@ -426,10 +426,10 @@ private fun shown(post: PostView): Line? {
     if (words.isNotEmpty()) return Line(null, words)
     if (MediaTile.of(post) != null) return null
     val link = post.embed?.media as? Embed.Link
-    if (link != null) return Line(Icons.Link, link.external.title.ifEmpty { link.external.host ?: link.external.uri })
+    if (link != null) return Line(Icons.Link, link.external.title.ifEmpty { link.external.host ?: link.external.uri }, "Link")
     val quoted = (post.embed?.quote as? Embed.Quote.Post)?.post ?: return null
     val theirs = RichText.plainLine(quoted.record.text, quoted.record.facets)
-    return Line(Icons.SectionQuotes, quoted.author.name + if (theirs.isEmpty()) "" else ": $theirs")
+    return Line(Icons.SectionQuotes, quoted.author.name + if (theirs.isEmpty()) "" else ": $theirs", "Quoted post")
 }
 
 /** A post's line, faint, on one line, its icon in the words' size and colour. */
@@ -440,7 +440,7 @@ private fun PostLine(line: Line) {
     Text(
         buildAnnotatedString {
             if (icon != null) {
-                appendInlineContent("icon", "")
+                appendInlineContent("icon", line.iconAlt)
                 append(" ")
             }
             append(line.text)
