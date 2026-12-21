@@ -25,8 +25,13 @@ python3 tools/icons.py ../parfait-ios/Parfait/Assets.xcassets/Icons app/src/main
 
 ## Releasing
 
-Raise `versionCode` in `app/build.gradle.kts`, run `./gradlew :kit:test :app:bundleRelease`, and
-upload `app/build/outputs/bundle/release/app-release.aab` in Play Console.
+```sh
+./gradlew deploy          # tests, builds and sends a release to Google Play's internal test
+./gradlew deploy -Pdry    # only checks it could
+```
+
+A release's version code is the minutes since 2026 began, so it never needs raising. From the internal
+test, promote it in Play Console.
 
 It's signed with the upload key named in `keystore.properties`, kept out of the repo:
 
@@ -36,6 +41,9 @@ storePassword=…
 keyAlias=upload
 keyPassword=…
 ```
+
+And sent as a Google Cloud service account allowed to release to testing tracks, whose JSON key is
+`play-service-account.json` beside the upload key (or `playKey=/path/to/key.json` above).
 
 Signing in only works for builds signed with a certificate listed in parfait.social's
 `assetlinks.json` (in the web app's `worker/index.ts`). A debug build from another computer needs
