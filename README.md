@@ -44,11 +44,3 @@ keyPassword=…
 
 And sent as a Google Cloud service account allowed to release to testing tracks, whose JSON key is
 `play-service-account.json` beside the upload key (or `playKey=/path/to/key.json` above).
-
-Signing in only works for builds signed with a certificate listed in parfait.social's
-`assetlinks.json` (in the web app's `worker/index.ts`). A debug build from another computer needs
-that computer's SHA-256 fingerprint added there:
-
-```sh
-keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
-```

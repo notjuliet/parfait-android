@@ -150,18 +150,19 @@ class OAuthTest {
 
     @Test
     fun theAnswerIsReadFromTheQueryOrTheFragment() {
-        val query = OAuthFlow.callbackParameters("https://parfait.social/oauth/android-callback?state=s&iss=https%3A%2F%2Fbsky.social&code=c")
+        val query = OAuthFlow.callbackParameters("social.parfait:/callback?state=s&iss=https%3A%2F%2Fbsky.social&code=c")
         assertEquals(mapOf("state" to "s", "iss" to "https://bsky.social", "code" to "c"), query)
-        val fragment = OAuthFlow.callbackParameters("https://parfait.social/oauth/android-callback#state=s&code=c")
+        val fragment = OAuthFlow.callbackParameters("social.parfait:/callback#state=s&code=c")
         assertEquals("c", fragment["code"])
     }
 
     @Test
-    fun thePublishedClientIsSentBackToParfaitSocial() {
+    fun thePublishedClientIsSentBackToItsOwnScheme() {
         val client = OAuthClient.published()
         assertEquals("https://parfait.social/oauth-android-client-metadata.json", client.clientId)
-        // An https address on the client's own site, as atproto lets a native app have.
-        assertEquals(client.clientId.toHttpUrl().host, client.redirectUri.toHttpUrl().host)
+        // The client's domain reversed, as atproto has a native app's scheme, and one slash.
+        val scheme = client.clientId.toHttpUrl().host.split(".").reversed().joinToString(".")
+        assertEquals("$scheme:/callback", client.redirectUri)
         assertTrue(client.scope.startsWith("atproto "))
     }
 

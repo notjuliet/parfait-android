@@ -31,11 +31,10 @@ data class OAuthClient(
         const val PUBLISHED_ID = "https://parfait.social/oauth-android-client-metadata.json"
 
         /**
-         * Where the person is sent back to: an address on parfait.social itself, which atproto lets a native
-         * app have when it's on its client's own site, and which opens the app, as parfait.social's
-         * assetlinks.json says it may (an Android App Link). The browser hands it back itself.
+         * Where the person is sent back to: the app's own scheme, the client's domain reversed, as atproto has a
+         * native app's and as the iOS app is sent back. Any build of the app takes it, whoever signed it.
          */
-        const val PUBLISHED_REDIRECT = "https://parfait.social/oauth/android-callback"
+        const val PUBLISHED_REDIRECT = "social.parfait:/callback"
 
         /** The app as published: its description at [PUBLISHED_ID]. */
         fun published(

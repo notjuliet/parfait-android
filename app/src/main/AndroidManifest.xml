@@ -30,17 +30,14 @@
             </intent-filter>
 
             <!--
-              Where a sign-in sends the person back: parfait.social's own address for it, which opens
-              the app as parfait.social's assetlinks.json says it may (an Android App Link). Auth Tab
-              hands it back by itself; this is for a browser without it, which opens it as a link.
+              Where a sign-in sends the person back: the app's own scheme (social.parfait:/callback).
+              Auth Tab hands it back by itself; this is for a browser without it, which opens it as a link.
             -->
-            <intent-filter android:autoVerify="true">
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="parfait.social" />
-                <data android:path="/oauth/android-callback" />
+                <data android:scheme="social.parfait" />
             </intent-filter>
 
             <!--

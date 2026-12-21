@@ -56,20 +56,20 @@ class OAuthServerTest {
         error.message ?: ""
     }
 
-    private val callback = "https://parfait.social/oauth/android-callback?state=s1&iss=https%3A%2F%2Fauth.test&code=c"
+    private val callback = "social.parfait:/callback?state=s1&iss=https%3A%2F%2Fauth.test&code=c"
 
     @Test
     fun anAnswerToAnotherSignInOrFromAnotherServerIsRefused() = runTest {
         val servers = FakeServers { Triple(500, "", emptyMap()) }
         val flow = OAuthFlow(OAuthClient.published(), http = servers.http)
-        assertTrue("another sign-in" in failure { flow.finish(pending(), "https://parfait.social/oauth/android-callback?state=s2&iss=https://auth.test&code=c") })
-        assertTrue("another server" in failure { flow.finish(pending(), "https://parfait.social/oauth/android-callback?state=s1&iss=https://evil.test&code=c") })
-        assertTrue("another server" in failure { flow.finish(pending(), "https://parfait.social/oauth/android-callback?state=s1&code=c") })
-        assertTrue("approved" in failure { flow.finish(pending(), "https://parfait.social/oauth/android-callback?state=s1&error=access_denied") })
+        assertTrue("another sign-in" in failure { flow.finish(pending(), "social.parfait:/callback?state=s2&iss=https://auth.test&code=c") })
+        assertTrue("another server" in failure { flow.finish(pending(), "social.parfait:/callback?state=s1&iss=https://evil.test&code=c") })
+        assertTrue("another server" in failure { flow.finish(pending(), "social.parfait:/callback?state=s1&code=c") })
+        assertTrue("approved" in failure { flow.finish(pending(), "social.parfait:/callback?state=s1&error=access_denied") })
         // In the app's words, not the server's.
         assertEquals(
             "Sign-in wasn't approved.",
-            failure { flow.finish(pending(), "https://parfait.social/oauth/android-callback?state=s1&error=access_denied&error_description=The+user+rejected+the+request") },
+            failure { flow.finish(pending(), "social.parfait:/callback?state=s1&error=access_denied&error_description=The+user+rejected+the+request") },
         )
         assertTrue(servers.asked.isEmpty())
     }

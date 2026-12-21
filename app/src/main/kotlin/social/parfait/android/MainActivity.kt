@@ -33,9 +33,9 @@ class MainActivity : ComponentActivity() {
     private val model: AppModel get() = (application as ParfaitApplication).model
 
     /**
-     * Where a sign-in's page is opened: Auth Tab, which hands back the address the server sends the person to
-     * (parfait.social's, verified as the app's own by its assetlinks.json). A browser without it opens a Custom
-     * Tab instead, and the address comes back as an App Link (see [onNewIntent]).
+     * Where a sign-in's page is opened: Auth Tab, which hands back the address the server sends the person to (the
+     * app's own scheme). A browser without it opens a Custom Tab instead, and the address comes back as a link (see
+     * [onNewIntent]).
      */
     private lateinit var authTab: ActivityResultLauncher<Intent>
 
@@ -48,15 +48,13 @@ class MainActivity : ComponentActivity() {
         authTab = AuthTabIntent.registerActivityResultLauncher(this) { result ->
             when (result.resultCode) {
                 AuthTabIntent.RESULT_OK -> result.resultUri?.let { model.finishSignIn(it.toString()) }
-                AuthTabIntent.RESULT_VERIFICATION_FAILED, AuthTabIntent.RESULT_VERIFICATION_TIMED_OUT ->
-                    model.signInError = "parfait.social couldn't be confirmed as this app's. Try again in a moment."
                 else -> model.signInCancelled()
             }
         }
         lifecycleScope.launch {
             model.signInPages.collect { page ->
                 awaitingReturn = true
-                AuthTabIntent.Builder().build().launch(authTab, Uri.parse(page.url), CALLBACK_HOST, CALLBACK_PATH)
+                AuthTabIntent.Builder().build().launch(authTab, Uri.parse(page.url), CALLBACK_SCHEME)
             }
         }
         // Made again (turned, say), it's the same intent it was opened with: acted on already.
@@ -110,8 +108,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * What the app was opened with: a sign-in's answer, opened as an App Link where Auth Tab wasn't there to take it;
-     * a link to something on Bluesky or parfait.social; or words shared with it, a link among them perhaps.
+     * What the app was opened with: a sign-in's answer, opened as a link where Auth Tab wasn't there to take it; a
+     * link to something on Bluesky or parfait.social; or words shared with it, a link among them perhaps.
      */
     private fun handle(intent: Intent?) {
         intent ?: return
@@ -120,10 +118,10 @@ class MainActivity : ComponentActivity() {
         when (intent.action) {
             Intent.ACTION_VIEW -> {
                 val data = intent.data ?: return
+                if (data.scheme == CALLBACK_SCHEME) return model.finishSignIn(data.toString())
                 // Only the web's: anything else another app sends here isn't a link of Bluesky's or parfait's.
                 if (data.scheme != "https" && data.scheme != "http") return
-                if (data.scheme == "https" && data.host == CALLBACK_HOST && data.path == CALLBACK_PATH) model.finishSignIn(data.toString())
-                else model.arriving = Arrival.Link(data.toString())
+                model.arriving = Arrival.Link(data.toString())
             }
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: return
@@ -135,7 +133,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val CALLBACK_HOST = "parfait.social"
-        const val CALLBACK_PATH = "/oauth/android-callback"
+        const val CALLBACK_SCHEME = "social.parfait"
     }
 }
