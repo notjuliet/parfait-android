@@ -153,7 +153,7 @@ object Compose {
     const val LIMIT = 300
 
     /** Which app a post says it was posted from, in the field Witchsky and other forks write and show. */
-    const val VIA = "parfait Android"
+    const val VIA = "parfait android"
 
     /** A post's words as they'd be sent: nothing but space at either end taken off. */
     fun trimmed(text: String): String = text.trim()

@@ -276,7 +276,7 @@ class RecordTest {
         val text = record.need("text")
         assertEquals("hi @juliet.paris and @nobody.example, see example.com #swift", text)
         assertEquals(listOf("en"), record.strings("langs"))
-        assertEquals("parfait Android", record.str("via"))
+        assertEquals("parfait android", record.str("via"))
         val reply = record.needObject("reply")
         assertEquals("at://did:plc:r/app.bsky.feed.post/1", reply.needObject("root").str("uri"))
         assertEquals(json("uri" to parent.uri, "cid" to "c2"), reply.obj("parent"))
