@@ -1,5 +1,6 @@
 package social.parfait.android.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,16 +25,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +42,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +50,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
@@ -117,8 +117,10 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
     val remaining = Compose.remaining(text)
     // Not again once Bluesky may have refused it (see Interactions.canEdit).
     val can = changed && !empty && remaining >= 0 && !left.isZero && !saving && tooNew == null && interactions.canEdit(post, account, now)
-    val held by rememberUpdatedState(saving || changed)
-    val sheet = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)) { it != SheetValue.Hidden || !held }
+    // Changed, it's left only once that's been asked about; saving, not at all.
+    val held = saving || changed
+    var leaving by remember { mutableStateOf(false) }
+    if (leaving) AskToDiscard({ leaving = false }, close)
 
     fun save() {
         if (!can) return
@@ -142,13 +144,17 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
         }
     }
 
-    ModalBottomSheet(onDismissRequest = close, sheetState = sheet, containerColor = colors.paper, dragHandle = null) {
+    ModalBottomSheet(
+        onDismissRequest = close, sheetState = wholeSheet(held), containerColor = colors.paper, dragHandle = null, sheetGesturesEnabled = !held,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !held, shouldDismissOnClickOutside = !held),
+    ) {
+        BackHandler(held) { if (!saving) leaving = true }
         Column(Modifier.fillMaxWidth().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(close, enabled = !saving) { Text("Cancel") }
+                TextButton({ if (changed) leaving = true else close() }, enabled = !saving) { Text("Cancel") }
                 // Bluesky takes one edit, in its first five minutes: how long is left, counting down beside the title, quietly.
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Edit post", style = type.titleMedium, color = colors.ink)
+                    Text("Edit post", Modifier.semantics { heading() }, style = type.titleMedium, color = colors.ink)
                     Spacer(Modifier.width(8.dp))
                     Text(if (left.isZero) "Too late" else PostEditing.clock(left), style = type.bodyMedium, color = colors.faint)
                 }
@@ -185,7 +191,7 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
                 if (remaining < 40) {
                     Text(
                         "$remaining", Modifier.fillMaxWidth().padding(top = 0.dp), style = type.bodySmall,
-                        color = if (remaining < 0) colors.live else colors.faint, textAlign = TextAlign.End,
+                        color = if (remaining < 0) colors.liveInk else colors.faint, textAlign = TextAlign.End,
                     )
                 }
                 pictures.forEachIndexed { index, picture ->
@@ -198,7 +204,7 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
                         )
                     }
                 }
-                failure?.let { Text(it, style = type.bodyMedium, color = colors.live) }
+                failure?.let { Text(it, style = type.bodyMedium, color = colors.liveInk) }
             }
             // Over the keyboard, as the composer's: people to mention as an @handle's typed; then what it's written in and
             // the formatting, or the formatting's buttons once asked for.
@@ -282,7 +288,7 @@ fun EditHistoryScreen(uri: String, page: String, actions: PostActions, bottom: I
             items(shown.size) { index ->
                 PostVersion(shown[index], shown.getOrNull(index + 1), actions)
                 // The last, how it was posted, with no line under it: the page ends there.
-                if (index < shown.lastIndex) HorizontalDivider(color = colors.line)
+                if (index < shown.lastIndex) Hairline()
             }
         }
     }

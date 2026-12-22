@@ -83,20 +83,19 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import coil3.compose.AsyncImage
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -124,7 +123,6 @@ internal fun BoxScope.TabsPanel(
 ) {
     val colors = Parfait.colors
     val type = MaterialTheme.typography
-    val context = LocalContext.current
     val leftHanded = LocalLeftHanded.current
     val density = LocalDensity.current
     // How far it's been drawn down by a finger, or back by Android's back gesture (0 to 1): it follows, then goes or
@@ -231,7 +229,10 @@ internal fun BoxScope.TabsPanel(
         Box(
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = PAGE_DIM))
                 .pointerInput(Unit) { detectTapGestures { close() } }
-                .semantics { contentDescription = "Close tabs" },
+                .semantics {
+                    contentDescription = "Close tabs"
+                    onClick { close(); true }
+                },
         )
     }
     BoxWithConstraints(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -276,24 +277,6 @@ internal fun BoxScope.TabsPanel(
                                 lifted = lifted,
                                 move = if (canMove && tab.pinned) moves else null,
                             )
-                        }
-                        // Bluesky's links opened here: Android asks the person, in its settings, as they aren't this
-                        // app's to claim. Said here to a guest; to an account, in Settings.
-                        if (account.isGuest && !context.opensBlueskyLinks()) {
-                            item("links") {
-                                Row(
-                                    Modifier.fillMaxWidth().clickable(onClickLabel = "Open Android's settings") { context.openLinkSettings() }
-                                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(Icons.Link, null, Modifier.size(20.dp), tint = colors.faint)
-                                    Spacer(Modifier.width(14.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Open Bluesky links here", style = type.bodyLarge, color = colors.ink)
-                                        Text("In Android's settings, tap Add link and tick bsky.app", style = type.bodyMedium, color = colors.faint)
-                                    }
-                                }
-                            }
                         }
                     }
                     // In their own place, as the iOS app has them, as chats and notifications are: never pushed onto the tab
@@ -434,6 +417,7 @@ private fun TabRow(
             .background(colors.lifted, shape)
             .clip(shape)
             .background(if (active) colors.ink.copy(alpha = 0.07f) else if (beside) colors.ink.copy(alpha = 0.04f) else Color.Transparent)
+            .semantics { selected = active }
             .then(
                 if (move == null) Modifier
                 else Modifier.semantics {
@@ -491,7 +475,7 @@ private fun TabRow(
         Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) { PageSign(tab.current) }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(tab.current.title, style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (tab.path.isNotEmpty()) Text(tab.root.title, style = type.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (tab.path.isNotEmpty()) Text(tab.root.title, style = type.bodyMedium, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (!tab.pinned && !model.leftHanded) {
             IconButton({ model.changeTabs { close(tab.id) } }) { Icon(Icons.Close, "Close tab", Modifier.size(20.dp), tint = colors.faint) }
@@ -607,6 +591,7 @@ private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> 
                             )
                             .semantics {
                                 contentDescription = each.name + if (news) ", something new" else ""
+                                selected = front
                                 if (ids.size > 1) {
                                     val at = ids.indexOf(each.did)
                                     customActions = listOfNotNull(
@@ -662,7 +647,7 @@ private fun PageSign(page: Page, size: Int = 26) {
         val person = route is Route.Thread || route is Route.Reader || route is Route.EditHistory || route is Route.Profile ||
             route is Route.People || route is Route.Conversation
         if (person) Avatar(image, size)
-        else AsyncImage(image, null, Modifier.size(size.dp).clip(RoundedCornerShape((size * 0.27f).dp)), contentScale = ContentScale.Crop)
+        else SmallPicture(image, Modifier.size(size.dp).clip(RoundedCornerShape((size * 0.27f).dp)))
         return
     }
     val sign = when (route) {

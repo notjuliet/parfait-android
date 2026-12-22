@@ -6,6 +6,7 @@ import java.net.NoRouteToHostException
 import java.net.UnknownHostException
 import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -69,7 +70,7 @@ class OAuthSession(
     private var left = false
 
     override suspend fun send(request: XrpcRequest): HttpAnswer {
-        if (unkept && runCatching { store.save(data) }.isSuccess) unkept = false
+        if (unkept && withContext(Dispatchers.IO) { runCatching { store.save(data) }.isSuccess }) unkept = false
         val expiresAt = data.expiresAt
         if (expiresAt != null && Duration.between(Instant.now(), expiresAt) < MARGIN) {
             // If it can't be renewed now, the old token is still tried: the server decides.
@@ -110,7 +111,7 @@ class OAuthSession(
             }
             data = renewed
             // Used from here on even if it can't be kept: the old ones are spent. Kept at the next request.
-            if (!left) unkept = runCatching { store.save(renewed) }.isFailure
+            if (!left) unkept = withContext(Dispatchers.IO) { runCatching { store.save(renewed) }.isFailure }
             // Signed out while this was on its way: not kept after all.
             if (left) {
                 unkept = false

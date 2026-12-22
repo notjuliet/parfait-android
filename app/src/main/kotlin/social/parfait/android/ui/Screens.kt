@@ -78,7 +78,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -86,11 +85,11 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 
 /**
@@ -423,7 +422,7 @@ private fun LeadPicture(lead: SectionLead) {
         lead.picture == null -> Box(Modifier.size(26.dp).background(colors.raised, corner), contentAlignment = Alignment.Center) {
             lead.sign?.let { Icon(it, null, Modifier.size(15.dp), tint = colors.muted) }
         }
-        else -> AsyncImage(lead.picture, null, Modifier.size(26.dp).clip(corner), contentScale = ContentScale.Crop)
+        else -> SmallPicture(lead.picture, Modifier.size(26.dp).clip(corner))
     }
 }
 
@@ -451,7 +450,11 @@ fun BoxScope.RisingCard(up: Boolean, bottom: Int, close: () -> Unit, content: @C
     AnimatedVisibility(up, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
         Box(
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = PAGE_DIM))
-                .pointerInput(Unit) { detectTapGestures { closing() } },
+                .pointerInput(Unit) { detectTapGestures { closing() } }
+                .semantics {
+                    contentDescription = "Close"
+                    onClick { closing(); true }
+                },
         )
     }
     BoxWithConstraints(Modifier.matchParentSize()) {

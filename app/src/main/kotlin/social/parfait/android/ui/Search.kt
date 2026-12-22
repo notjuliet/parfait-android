@@ -61,7 +61,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.ImeAction
@@ -69,7 +68,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import java.time.LocalDate
 import kotlinx.coroutines.delay
 import social.parfait.android.AccountContext
@@ -286,6 +284,7 @@ fun SearchCard(
                     selected = on,
                     onClick = { state.box.setTextAndPlaceCursorAtEnd(SearchAssist.toggling(toggle, state.text)) },
                     label = { Text(toggle.label) },
+                    border = FilterChipDefaults.filterChipBorder(true, on, borderColor = colors.rim),
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = Color.Transparent,
                         selectedContainerColor = colors.ink.copy(alpha = 0.08f), selectedLabelColor = colors.ink, labelColor = colors.muted,
@@ -439,7 +438,7 @@ private fun FillRow(icon: ImageVector?, label: String, detail: String?, who: Pro
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(label, style = type.bodyLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            detail?.let { Text(it, style = type.bodySmall, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            detail?.let { Text(it, style = type.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
@@ -563,7 +562,7 @@ fun FollowButton(who: ProfileBasic, actions: PostActions, interactions: Interact
     val followsYou = stands.followedBy != null
     var menu by remember { mutableStateOf(false) }
     fun toggle() {
-        haptics.performHapticFeedback(HapticFeedbackType.ToggleOn)
+        haptics.performHapticFeedback(if (following) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
         actions.model.act { interactions.toggleFollow(who, account, actions.say) }
     }
     Box(modifier) {
@@ -579,8 +578,8 @@ fun FollowButton(who: ProfileBasic, actions: PostActions, interactions: Interact
         }
         Menu(menu, { menu = false }) {
             DropdownMenuItem(
-                { MenuText("Unfollow", color = colors.live) }, { menu = false; toggle() },
-                leadingIcon = { Icon(Icons.RemovePerson, null, Modifier.size(20.dp), tint = colors.live) },
+                { MenuText("Unfollow", color = colors.liveInk) }, { menu = false; toggle() },
+                leadingIcon = { Icon(Icons.RemovePerson, null, Modifier.size(20.dp), tint = colors.liveInk) },
             )
         }
     }
@@ -596,7 +595,7 @@ fun FeedRow(feed: FeedInfo, actions: PostActions) {
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Box(Modifier.size(PostSize.AVATAR.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised), contentAlignment = Alignment.Center) {
-            if (feed.avatar != null) AsyncImage(feed.avatar, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            if (feed.avatar != null) SmallPicture(feed.avatar, Modifier.matchParentSize())
             else Icon(Icons.Feed, null, Modifier.size(20.dp), tint = colors.faint)
         }
         Spacer(Modifier.width(PostSize.GAP.dp))

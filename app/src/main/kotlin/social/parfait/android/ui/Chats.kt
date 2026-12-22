@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -43,16 +42,13 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -74,6 +70,9 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -158,7 +157,7 @@ fun ChatsScreen(actions: PostActions, bottom: Int) {
                                 }
                             }
                         }
-                        HorizontalDivider(color = colors.line)
+                        Hairline()
                     }
                 }
                 if (list.convos.isEmpty()) {
@@ -204,19 +203,7 @@ fun ChatsScreen(actions: PostActions, bottom: Int) {
     // Leaving one, or declining a request, from its row: asked first, as from its own page.
     leaving?.let { convo ->
         val request = convo.isRequest
-        AlertDialog(
-            onDismissRequest = { leaving = null },
-            title = { Text(if (request) "Decline this request?" else "Leave this conversation?") },
-            text = { Text(if (request) "They aren't told." else "It goes from your chats, its messages with it. The others keep theirs.", color = colors.muted) },
-            confirmButton = {
-                TextButton({
-                    leaving = null
-                    actions.model.act { if (!state.leave(convo.id)) actions.say("Couldn't leave it") }
-                }) { Text(if (request) "Decline" else "Leave", color = colors.live) }
-            },
-            dismissButton = { TextButton({ leaving = null }) { Text("Cancel") } },
-            containerColor = colors.paper,
-        )
+        AskToLeave(request, { leaving = null }) { actions.model.act { if (!state.leave(convo.id)) actions.say("Couldn't leave it") } }
     }
 }
 
@@ -308,7 +295,7 @@ private fun ConvoRow(convo: ChatConvo, me: String, hold: () -> Unit, open: () ->
                 )
                 if (unread) {
                     Spacer(Modifier.width(8.dp))
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(colors.gold))
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(colors.gold).semantics { contentDescription = "New" })
                 }
             }
         }
@@ -326,41 +313,34 @@ private fun NewChat(actions: PostActions, close: () -> Unit) {
     val colors = Parfait.colors
     val field = rememberTextFieldState()
     val typed = field.text.toString()
-    var found by remember { mutableStateOf<List<ProfileBasic>>(emptyList()) }
+    // Those found for what's typed: none yet, till they've been looked for; and whether they couldn't be.
+    var found by remember { mutableStateOf<List<ProfileBasic>?>(null) }
+    var failed by remember { mutableStateOf(false) }
     // Opened to look someone up: the keyboard comes up with it.
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { quietly { focus.requestFocus() } }
     LaunchedEffect(typed) {
+        failed = false
         if (typed.isBlank()) {
-            found = emptyList()
+            found = null
             return@LaunchedEffect
         }
         delay(250)
-        found = quietly { account.client.suggestPeople(typed.trim().removePrefix("@"), limit = 12) }.orEmpty()
+        val people = quietly { account.client.suggestPeople(typed.trim().removePrefix("@"), limit = 12) }
+        found = people?.filter { it.did != account.did }
+        failed = people == null
     }
     ModalBottomSheet(close, sheetState = wholeSheet(), containerColor = colors.paper) {
         Column(Modifier.fillMaxHeight().imePadding()) {
-            // Who to write to, looked up in a plain capsule, as the iOS app has it.
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 44.dp).clip(CircleShape)
-                    .background(colors.raised).padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Search, null, Modifier.size(20.dp), tint = colors.faint)
-                Spacer(Modifier.width(8.dp))
-                BasicTextField(
-                    field, Modifier.weight(1f).focusRequester(focus), lineLimits = TextFieldLineLimits.SingleLine,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.ink), cursorBrush = SolidColor(colors.gold),
-                    decorator = { inner ->
-                        Box {
-                            if (typed.isEmpty()) Text("Who to write to", style = MaterialTheme.typography.bodyLarge, color = colors.faint)
-                            inner()
-                        }
-                    },
-                )
-            }
+            FindField(field, "Who to write to", Modifier.padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(focus))
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                items(found.filter { it.did != account.did }, key = { it.did }) { who ->
+                if (failed || found?.isEmpty() == true) item("none") {
+                    Text(
+                        if (failed) "Couldn't look for them." else "No one found.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        style = MaterialTheme.typography.bodyLarge, color = colors.faint,
+                    )
+                }
+                items(found.orEmpty(), key = { it.did }) { who ->
                     val allowed = who.takesMessages(account.did)
                     Row(
                         Modifier.fillMaxWidth().clickable(enabled = allowed) {
@@ -435,7 +415,7 @@ fun ConversationScreen(state: ConversationState, actions: PostActions, interacti
     ReadsOn(remember(state) { Scrolled(state.list) }, 6, { state.messages.size.takeIf { it > 0 } }) { state.older() }
     Column(Modifier.fillMaxSize()) {
         ConvoHeader(state, actions, interactions)
-        HorizontalDivider(color = colors.line)
+        Hairline()
         // The page's whole width, so what's in its middle (waiting, a failure) is in the page's.
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
@@ -572,18 +552,15 @@ private fun ConvoHeader(state: ConversationState, actions: PostActions, interact
         }
     }
     if (state.askingToLeave) {
-        AlertDialog(
-            onDismissRequest = { state.askingToLeave = false },
-            title = { Text(if (request) "Decline this request?" else "Leave this conversation?") },
-            text = { Text(if (request) "They aren't told." else "It goes from your chats, its messages with it. The others keep theirs.", color = colors.muted) },
-            confirmButton = {
-                TextButton({ state.askingToLeave = false; actions.model.act { state.leave(actions.say) } }) { Text(if (request) "Decline" else "Leave", color = colors.live) }
-            },
-            dismissButton = { TextButton({ state.askingToLeave = false }) { Text("Cancel") } },
-            containerColor = colors.paper,
-        )
+        AskToLeave(request, { state.askingToLeave = false }) { actions.model.act { state.leave(actions.say) } }
     }
 }
+
+/** Leaving a conversation, or declining a request: asked first, from its row or its own page. */
+@Composable
+private fun AskToLeave(request: Boolean, dismiss: () -> Unit, leave: () -> Unit) =
+    if (request) Confirm("Decline this request?", "They aren't told.", "Decline", dismiss, confirm = leave)
+    else Confirm("Leave this conversation?", "It goes from your chats, its messages with it. The others keep theirs.", "Leave", dismiss, confirm = leave)
 
 /** A group's members, as Bluesky's app lists them, whoever runs it first: each a way to their profile, with following them. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -594,7 +571,7 @@ private fun GroupMembers(convo: String, count: Int?, limit: Int?, chat: XrpcClie
     ModalBottomSheet(close, sheetState = wholeSheet(), containerColor = colors.paper) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
-                Text("Members", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = colors.ink)
+                Text("Members", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = colors.ink)
                 // How many there are of the most there can be, as the iOS app shows it.
                 val held = count ?: members.value?.size
                 if (limit != null && held != null) Text("$held/$limit", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
@@ -737,7 +714,7 @@ private fun MessageRow(
                     // Yours ringed in gold, as the iOS app has it.
                     val yours = me in who
                     Box(
-                        Modifier.height(24.dp).clip(CircleShape).background(colors.raised)
+                        Modifier.heightIn(min = 24.dp).clip(CircleShape).background(colors.raised)
                             .then(if (yours) Modifier.border(1.dp, colors.gold, CircleShape) else Modifier)
                             .clickable { react(emoji) }.padding(horizontal = 7.dp),
                         contentAlignment = Alignment.Center,
@@ -775,14 +752,14 @@ fun ChatBar(state: ConversationState, actions: PostActions, back: () -> Unit) {
         delay(300)
         state.lookUpLinked()
     }
-    Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
         // What went wrong, over the field, where the messages already shown would otherwise hide it, as the iOS app has it.
         state.failure?.takeIf { state.messages.isNotEmpty() }?.let {
-            Text(it, Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.live)
+            Text(it, Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk)
         }
         Row(verticalAlignment = Alignment.Bottom) {
             Box(Modifier.size(52.dp).liftedButton().clickable(onClickLabel = "Back", onClick = back), contentAlignment = Alignment.Center) {
-                Icon(Icons.Back, "Back", Modifier.size(22.dp), tint = colors.ink)
+                Icon(Icons.Back, "Back", Modifier.size(20.dp), tint = colors.ink)
             }
             Spacer(Modifier.width(8.dp))
             val reacting = state.reactingTo

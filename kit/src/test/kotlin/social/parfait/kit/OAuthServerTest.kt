@@ -1,12 +1,16 @@
 package social.parfait.kit
 
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -15,7 +19,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.buffer
 
 /** A sign-in server and an account's server, answering as each test sets them to, without the network. */
 private class FakeServers(var answer: (Request) -> Triple<Int, String, Map<String, String>>) {
@@ -84,6 +90,24 @@ class OAuthServerTest {
         assertEquals(listOf("r", "a"), revoked)
         servers.answer = { Triple(200, token(scope = "transition:generic"), emptyMap()) }
         assertTrue("without atproto" in failure { flow.finish(pending(), callback) })
+    }
+
+    @Test
+    fun anAnswerCutShortFailsRatherThanNeverComing() = runTest {
+        // Its headers here, then the connection gone as its body's read.
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val cut = object : okio.Source {
+                override fun read(sink: okio.Buffer, byteCount: Long): Long = throw IOException("connection reset")
+                override fun timeout() = okio.Timeout.NONE
+                override fun close() = Unit
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                .body(cut.buffer().asResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val failed = withContext(Dispatchers.Default) {
+            withTimeout(5_000) { runCatching { http.send(Request.Builder().url("https://pds.test/").build()) } }
+        }
+        assertTrue(failed.exceptionOrNull() is IOException)
     }
 
     @Test

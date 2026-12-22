@@ -1,5 +1,7 @@
 package social.parfait.kit
 
+import kotlinx.serialization.json.JsonObject
+
 /**
  * Searching posts with filters typed into the query, as on the web: `from:alice.bsky.social`, `has:video`,
  * `since:2026-11-01`, and `-` before one to leave out what it names. They're read here into Bluesky's search options
@@ -168,18 +170,18 @@ suspend fun XrpcClient.searchPosts(text: String, sort: SearchSort, me: String? =
     items += "allTime" to "true"
     items += "limit" to limit.toString()
     if (cursor != null) items += "cursor" to cursor
-    val found = try {
-        query("app.bsky.feed.searchPostsV2", items)
+    fun read(found: JsonObject) = found.arr("posts").lenient(PostView::read) to found.str("cursor")
+    val (posts, next) = try {
+        query("app.bsky.feed.searchPostsV2", items, read = ::read)
     } catch (error: XrpcError) {
         if (!lacksMethod(error)) throw error
         // The older search, for a server without the newer: the query as typed, which it reads its own filters from.
-        query("app.bsky.feed.searchPosts", "q" to text, "sort" to if (sort == SearchSort.LATEST) "latest" else "top", "limit" to limit, "cursor" to cursor)
+        query("app.bsky.feed.searchPosts", "q" to text, "sort" to if (sort == SearchSort.LATEST) "latest" else "top", "limit" to limit, "cursor" to cursor, read = ::read)
     }
-    val posts = found.arr("posts").lenient(PostView::read)
     // Who the replies answer, which a search doesn't bring: asked for together, once for the page, as the web does.
     val answered = posts.map { post -> post.record.reply?.let { RecordAddress.parse(it.parent.uri)?.repo } }
     val byDid = profilesByDid(answered.filterNotNull())
-    return FeedPage(posts.mapIndexed { index, post -> FeedViewPost(post, answers = answered[index]?.let(byDid::get)) }, found.str("cursor"))
+    return FeedPage(posts.mapIndexed { index, post -> FeedViewPost(post, answers = answered[index]?.let(byDid::get)) }, next)
 }
 
 /**

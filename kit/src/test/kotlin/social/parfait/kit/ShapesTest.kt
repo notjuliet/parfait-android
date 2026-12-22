@@ -345,6 +345,13 @@ class FeedSliceTest {
     private val PostView.n: String get() = uri.last().toString()
 
     @Test
+    fun anEntryAFeedBringsAgainOnALaterPageIsShownOnce() {
+        val (a, b, c) = listOf(1, 2, 3).map { entry(post(it, minutes = it)) }
+        val first = FeedSlices.group(listOf(a, b))
+        assertEquals(listOf(a.id, b.id, c.id), FeedSlices.group(listOf(a, b, a, c, b), first).map { it.id })
+    }
+
+    @Test
     fun aReplyIsShownUnderWhatItAnswersAndNothingTwice() {
         val start = post(1)
         val answer = post(2, answering = 1)

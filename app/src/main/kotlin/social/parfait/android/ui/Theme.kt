@@ -7,19 +7,35 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -28,8 +44,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -38,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
@@ -56,13 +76,18 @@ import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.invalidateLayer
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import social.parfait.kit.Accent
 
@@ -92,6 +117,8 @@ data class Palette(
     /** Your own chat messages' ground: the gold, a breath of it on the paper. */
     val bubble: Color,
     val live: Color,
+    /** The same in words and signs, which hold their contrast on what floats too: an error, something that can't be undone. */
+    val liveInk: Color,
     val code: Code,
 ) {
     /** Whether it's the dark palette, the accent's hue whatever it is. */
@@ -127,7 +154,7 @@ data class Palette(
         val Light = Palette(
             paper = Color(0xFFFDFCFA), raised = Color(0xFFF5F4F1), ink = Color(0xFF151411),
             muted = Color(0xFF5D5A56), faint = Color(0xFF77746F), line = Color(0xFFE4E3DF), edge = Color(0x12000000),
-            lifted = Color.White, rim = Color(0x24000000), gold = Color(0xFFE79D00), goldInk = Color(0xFF8D6B33), bubble = Color(0xFFFBF3E3), live = Color(0xFFCC272E),
+            lifted = Color.White, rim = Color(0x24000000), gold = Color(0xFFE79D00), goldInk = Color(0xFF8D6B33), bubble = Color(0xFFFBF3E3), live = Color(0xFFCC272E), liveInk = Color(0xFFCC272E),
             code = Code(
                 ground = Color(0xFFF1EFEC), keyword = Color(0xFFA6344F), string = Color(0xFF2F751D), number = Color(0xFFAA4D00),
                 function = Color(0xFF4158BD), type = Color(0xFF00767E), property = Color(0xFF076798), comment = Color(0xFF6E6B67),
@@ -136,7 +163,7 @@ data class Palette(
         val Dark = Palette(
             paper = Color(0xFF131311), raised = Color(0xFF1F1E1C), ink = Color(0xFFE6E4E0),
             muted = Color(0xFFA5A39D), faint = Color(0xFF8A8883), line = Color(0xFF2E2C2A), edge = Color(0x1AFFFFFF),
-            lifted = Color(0xFF2C2B28), rim = Color(0x1FFFFFFF), gold = Color(0xFFDFB956), goldInk = Color(0xFFE5C370), bubble = Color(0xFF302B22), live = Color(0xFFDE3B3D),
+            lifted = Color(0xFF2C2B28), rim = Color(0x1FFFFFFF), gold = Color(0xFFDFB956), goldInk = Color(0xFFE5C370), bubble = Color(0xFF302B22), live = Color(0xFFDE3B3D), liveInk = Color(0xFFF0716F),
             code = Code(
                 ground = Color(0xFF0B0A09), keyword = Color(0xFFEF8D9D), string = Color(0xFF9FC988), number = Color(0xFFEFAF6F),
                 function = Color(0xFF9BB1F5), type = Color(0xFF79CBCA), property = Color(0xFFA2C7DD), comment = Color(0xFF918F8A),
@@ -166,7 +193,7 @@ private fun scheme(p: Palette, dark: Boolean): ColorScheme = if (dark) darkColor
     surfaceContainerLowest = Color(0xFF0E0E0C), surfaceContainerLow = Color(0xFF1A1917), surfaceContainer = p.raised,
     surfaceContainerHigh = Color(0xFF262523), surfaceContainerHighest = Color(0xFF2E2C2A),
     inverseSurface = Color(0xFFE6E4E0), inverseOnSurface = Color(0xFF151411), inversePrimary = Color(0xFF8D6B33),
-    outline = p.faint, outlineVariant = p.line, error = p.live, onError = Color.White,
+    outline = p.faint, outlineVariant = p.line, error = p.liveInk, onError = p.paper,
     scrim = Color.Black,
 ) else lightColorScheme(
     primary = p.goldInk, onPrimary = Color.White,
@@ -180,7 +207,7 @@ private fun scheme(p: Palette, dark: Boolean): ColorScheme = if (dark) darkColor
     surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF9F8F5), surfaceContainer = p.raised,
     surfaceContainerHigh = Color(0xFFEFEEEA), surfaceContainerHighest = Color(0xFFE9E8E4),
     inverseSurface = Color(0xFF2A2927), inverseOnSurface = Color(0xFFF5F4F1), inversePrimary = Color(0xFFE5C370),
-    outline = p.faint, outlineVariant = p.line, error = p.live, onError = Color.White,
+    outline = p.faint, outlineVariant = p.line, error = p.liveInk, onError = Color.White,
     scrim = Color.Black,
 )
 
@@ -217,9 +244,12 @@ val Typography.openPost: TextStyle get() = bodyLarge.copy(fontSize = 19.sp, line
 fun ParfaitTheme(dark: Boolean = isSystemInDarkTheme(), accent: Double = Accent.GOLD, greys: Double = accent, content: @Composable () -> Unit) {
     val palette = remember(dark, accent, greys) { (if (dark) Palette.Dark else Palette.Light).accented(accent, greys) }
     CompositionLocalProvider(LocalPalette provides palette, LocalHues provides (accent to greys)) {
-        MaterialExpressiveTheme(colorScheme = scheme(palette, dark), motionScheme = MotionScheme.expressive(), typography = type, content = content)
+        MaterialExpressiveTheme(colorScheme = scheme(palette, dark), motionScheme = MotionScheme.expressive(), shapes = shapes, typography = type, content = content)
     }
 }
+
+/** Material's shapes, its fields as round as parfait's buttons and cards rather than nearly square. */
+private val shapes = Shapes(extraSmall = RoundedCornerShape(14.dp))
 
 /** The accent's hue and the greys', as the theme was given them: for a part of the screen in the other palette. */
 private val LocalHues = staticCompositionLocalOf { Accent.GOLD to Accent.GOLD }
@@ -408,10 +438,70 @@ fun Modifier.bleed(horizontal: Dp): Modifier = layout { measurable, constraints 
 fun Menu(open: Boolean, close: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
     DropdownMenu(open, close, modifier, shape = RoundedCornerShape(18.dp), containerColor = Parfait.colors.lifted, content = content)
 
+/** What a menu's choices are of, small over them, in line with their words. */
+@Composable
+fun MenuHeading(words: String) = Text(
+    words, Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics { heading() }, style = MaterialTheme.typography.labelMedium,
+    color = Parfait.colors.muted,
+)
+
 /** A sheet that's up whole or not at all, with no stop halfway. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun wholeSheet(): SheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
+fun wholeSheet(
+    /** Whether it's to stay, whatever's swiped or tapped: something in it is on its way. */
+    held: Boolean = false,
+): SheetState {
+    val stays by rememberUpdatedState(held)
+    return rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)) { it != SheetValue.Hidden || !stays }
+}
+
+/**
+ * Something asked, or a few words written, over the page: one look wherever it is, floating as what else floats does, its
+ * buttons in words.
+ */
+@Composable
+fun AskDialog(
+    title: String, dismiss: () -> Unit, confirm: @Composable () -> Unit, cancel: (@Composable () -> Unit)? = null,
+    properties: DialogProperties = DialogProperties(), text: (@Composable () -> Unit)? = null,
+) {
+    val colors = Parfait.colors
+    AlertDialog(
+        onDismissRequest = dismiss, confirmButton = confirm, dismissButton = cancel, properties = properties, containerColor = colors.lifted,
+        textContentColor = colors.muted, text = text, title = { Text(title, style = MaterialTheme.typography.titleLarge, color = colors.ink) },
+    )
+}
+
+/** The line between one thing and the next down a list: as thin as the screen draws. */
+@Composable
+fun Hairline(modifier: Modifier = Modifier) = HorizontalDivider(modifier, Dp.Hairline, Parfait.colors.line)
+
+/** The tick beside what's chosen. */
+@Composable
+fun Tick(said: String? = null, size: Dp = 18.dp) = Icon(Icons.Done, said, Modifier.size(size), tint = Parfait.colors.goldInk)
+
+/** A plain capsule to look something up in, as the iOS app has it: in a sheet, over what's found. */
+@Composable
+fun FindField(state: TextFieldState, placeholder: String, modifier: Modifier = Modifier) {
+    val colors = Parfait.colors
+    val type = MaterialTheme.typography
+    BasicTextField(
+        state, modifier.fillMaxWidth(), lineLimits = TextFieldLineLimits.SingleLine, textStyle = type.bodyLarge.copy(color = colors.ink),
+        cursorBrush = SolidColor(colors.gold), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        decorator = { field ->
+            Row(
+                Modifier.heightIn(min = 44.dp).background(colors.ink.copy(alpha = 0.06f), CircleShape).padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Search, null, Modifier.size(20.dp), tint = colors.faint)
+                Box(Modifier.weight(1f)) {
+                    if (state.text.isEmpty()) Text(placeholder, style = type.bodyLarge, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    field()
+                }
+            }
+        },
+    )
+}
 
 /**
  * Something on its way, as Android's own apps show it now: a shape turning, morphing from one to the next, in gold. Kept

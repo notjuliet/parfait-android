@@ -186,13 +186,35 @@ class DraftSyncTest {
         val list = DraftList()
         list.start("d", me)
         list.write("just saved", "d")
-        list.settle("d", "r1", Instant.now(), device)
+        list.settle("d", "r1", Instant.now() - DraftSync.LAG, device)
         // Asked before it was there, the list comes back without it.
         list.merge(emptyList(), me, emptySet(), device, before = emptySet())
         assertEquals("just saved", list["d"]?.text)
         // There when asked, and no longer listed: sent or thrown away elsewhere.
         list.merge(emptyList(), me, emptySet(), device, before = setOf("r1"))
         assertNull(list["d"])
+    }
+
+    @Test
+    fun aDraftOnlyJustKeptThereIsntTakenForThrownAwayWhileTheListCatchesUp() {
+        val list = DraftList()
+        list.start("d", me)
+        list.write("words", "d")
+        list.settle("d", "r1", Instant.now(), device)
+        assertTrue(list.merge(emptyList(), me, emptySet(), device, before = setOf("r1")).dropped.isEmpty())
+        assertEquals("words", list["d"]?.text)
+        list.settle("d", "r1", Instant.now() - DraftSync.LAG, device)
+        assertEquals(listOf("d"), list.merge(emptyList(), me, emptySet(), device, before = setOf("r1")).dropped.map { it.id })
+    }
+
+    @Test
+    fun aDraftWhosePicturesAreElsewhereGoesByItsWordsAlone() {
+        val list = DraftList()
+        list.merge(listOf(view("r1", listOf("", "second"), 1_000, media = true)), me, emptySet(), device, newId = { "d" })
+        // Kept, but nothing in its first post to send from here.
+        assertTrue(list.worthKeeping("d") && list["d"]!!.leavesPictures && !list.canSend("d"))
+        list.write("words", "d")
+        assertTrue(list.canSend("d"))
     }
 
     @Test
@@ -255,6 +277,13 @@ class DraftSyncTest {
             200 to """{ "cursor": "c$asked", "drafts": [ { "id": "d1", "createdAt": "2026-11-28T10:00:00Z", "updatedAt": "2026-11-28T10:00:00Z", "draft": { "posts": [ { "text": "hi" } ] } } ] }"""
         }
         assertEquals(listOf("d1"), XrpcClient(server).remoteDrafts().map { it.id })
+        assertEquals(2, asked)
+        // A page that isn't full, with all those known in it: the last. One of them missing, it's asked on.
+        asked = 0
+        XrpcClient(server).remoteDrafts(known = setOf("d1"))
+        assertEquals(1, asked)
+        asked = 0
+        XrpcClient(server).remoteDrafts(known = setOf("d1", "d2"))
         assertEquals(2, asked)
     }
 }

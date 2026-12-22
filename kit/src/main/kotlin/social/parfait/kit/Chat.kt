@@ -244,11 +244,11 @@ suspend fun XrpcClient.conversationWith(did: String): ChatConvo =
     ChatConvo.read(query("chat.bsky.convo.getConvoForMembers", "members" to listOf(did)).needObject("convo"))
 
 /** A page of a conversation's messages, oldest first: the newest, or those before `cursor`. */
-suspend fun XrpcClient.messages(convo: String, cursor: String? = null, limit: Int = 50): Pair<List<ChatMessage>, String?> {
-    val page = query("chat.bsky.convo.getMessages", "convoId" to convo, "limit" to limit, "cursor" to cursor)
-    // They come newest first; system notices, which aren't messages, are left out.
-    return page.arr("messages").lenient(ChatMessage::read).reversed() to page.str("cursor")
-}
+suspend fun XrpcClient.messages(convo: String, cursor: String? = null, limit: Int = 50): Pair<List<ChatMessage>, String?> =
+    query("chat.bsky.convo.getMessages", "convoId" to convo, "limit" to limit, "cursor" to cursor) { page ->
+        // They come newest first; system notices, which aren't messages, are left out.
+        page.arr("messages").lenient(ChatMessage::read).reversed() to page.str("cursor")
+    }
 
 /**
  * Sends words to a conversation, their links, mentions and tags marked as in a post, and markdown links as their words,

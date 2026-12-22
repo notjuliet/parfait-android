@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -80,6 +79,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -226,7 +226,7 @@ fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: P
             return@EditorSheet
         }
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-            error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = colors.live, style = MaterialTheme.typography.bodyMedium) }
+            error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = colors.liveInk, style = MaterialTheme.typography.bodyMedium) }
             // The banner, three wide to one high, and the picture, round, over its foot: each tapped to change, ✕ to take away.
             Box(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().aspectRatio(3f).background(colors.raised).clickable { choose(ProfilePicture.Kind.BANNER) }) {
@@ -291,7 +291,7 @@ private fun Field(label: String, value: String, limit: Int, lines: Int = 1, chan
         value, change, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
         label = { Text(label) }, singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 10,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-        supportingText = if (left <= limit / 5) ({ Text("$left", color = if (left < 0) colors.live else colors.faint) }) else null,
+        supportingText = if (left <= limit / 5) ({ Text("$left", color = if (left < 0) colors.liveInk else colors.faint) }) else null,
         isError = left < 0,
     )
 }
@@ -320,7 +320,7 @@ private fun LinksEditor(rows: List<LinkRow>, did: String, change: (List<LinkRow>
             else change(rowsNow.map { if (it.id == id) it.copy(icon = LinkRow.LinkIcon.Own(icon)) else it })
         }
     }
-    Text("Links", Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, color = colors.goldInk)
+    Text("Links", Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = colors.faint)
     // Dragged by its handle into a new place, as the iOS app has it: the row held follows the finger, over the rest, and
     // swaps with the one it passes halfway. Move up and Move down stay in its menu, for TalkBack.
     var dragging by remember { mutableStateOf<String?>(null) }
@@ -397,7 +397,7 @@ private fun LinksEditor(rows: List<LinkRow>, did: String, change: (List<LinkRow>
                     isError = ProfileLimits.left(row.title, ProfileLinks.TITLE_LIMIT) < 0,
                 )
                 failed?.takeIf { it.first == row.id }?.let {
-                    Text(it.second, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.live)
+                    Text(it.second, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = colors.liveInk)
                 }
             }
             Box {
@@ -407,8 +407,8 @@ private fun LinksEditor(rows: List<LinkRow>, did: String, change: (List<LinkRow>
                     if (index > 0) DropdownMenuItem({ MenuText("Move up") }, { menu = false; moved(-1) }, leadingIcon = { Icon(Icons.Expand, null, Modifier.size(20.dp).rotate(180f), tint = Parfait.colors.muted) })
                     if (index < rows.lastIndex) DropdownMenuItem({ MenuText("Move down") }, { menu = false; moved(1) }, leadingIcon = { Icon(Icons.Expand, null, Modifier.size(20.dp), tint = Parfait.colors.muted) })
                     DropdownMenuItem(
-                        { MenuText("Remove", color = colors.live) }, { menu = false; change(rows.filter { it.id != row.id }) },
-                        leadingIcon = { Icon(Icons.Close, null, Modifier.size(20.dp), tint = colors.live) },
+                        { MenuText("Remove", color = colors.liveInk) }, { menu = false; change(rows.filter { it.id != row.id }) },
+                        leadingIcon = { Icon(Icons.Close, null, Modifier.size(20.dp), tint = colors.liveInk) },
                     )
                 }
             }
@@ -524,25 +524,27 @@ internal fun PictureCropper(bitmap: Bitmap, kind: ProfilePicture.Kind, cancel: (
             val density = LocalDensity.current
             val screenW = constraints.maxWidth.toFloat()
             val screenH = constraints.maxHeight.toFloat()
-            // The frame: as wide as the screen allows, 16 in from its sides, in the middle.
+            // The frame: as large as the screen allows, 16 in from its sides and clear of the buttons at its foot, in the middle.
             val inset = with(density) { 16.dp.toPx() }
-            val frameW = screenW - inset * 2
+            val foot = with(density) { 88.dp.toPx() }
+            val frameW = minOf(screenW - inset * 2, (screenH - foot * 2) * kind.shape.toFloat())
             val frameH = (frameW / kind.shape).toFloat()
-            val frame = Rect(Offset(inset, (screenH - frameH) / 2), Size(frameW, frameH))
+            val frame = remember(screenW, screenH) { Rect(Offset((screenW - frameW) / 2, (screenH - frameH) / 2), Size(frameW, frameH)) }
             val picW = bitmap.width.toFloat()
             val picH = bitmap.height.toFloat()
             // Never smaller than the frame: the least scale that fills it.
             val least = max(frameW / picW, frameH / picH)
-            var scale by remember { mutableFloatStateOf(least) }
+            var scale by remember(frame) { mutableFloatStateOf(least) }
             // Where the picture's top left sits, on the screen.
-            var offset by remember { mutableStateOf(Offset(frame.center.x - picW * least / 2, frame.center.y - picH * least / 2)) }
+            var offset by remember(frame) { mutableStateOf(Offset(frame.center.x - picW * least / 2, frame.center.y - picH * least / 2)) }
             fun kept(at: Offset, size: Float): Offset {
                 val w = picW * size
                 val h = picH * size
-                return Offset(at.x.coerceIn(frame.right - w, frame.left), at.y.coerceIn(frame.bottom - h, frame.top))
+                // At its least, a rounding can leave it a hair short of the frame: the frame's own edge then.
+                return Offset(at.x.coerceIn(minOf(frame.right - w, frame.left), frame.left), at.y.coerceIn(minOf(frame.bottom - h, frame.top), frame.top))
             }
             Box(
-                Modifier.fillMaxSize().pointerInput(Unit) {
+                Modifier.fillMaxSize().pointerInput(frame) {
                     detectTransformGestures { centroid, pan, zoom, _ ->
                         val next = (scale * zoom).coerceIn(least, least * 8)
                         val change = next / scale
@@ -596,7 +598,6 @@ internal fun PictureCropper(bitmap: Bitmap, kind: ProfilePicture.Kind, cancel: (
                     else Text("Choose", color = Color.White)
                 }
             }
-            Box(Modifier.statusBarsPadding())
         }
     }
 }

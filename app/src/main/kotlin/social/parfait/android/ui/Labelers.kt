@@ -9,12 +9,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,7 +102,9 @@ fun LabelerLabels(labeler: String, actions: PostActions, header: @Composable () 
     var details by remember(labeler) { mutableStateOf<LabelerDetails?>(null) }
     var failed by remember(labeler) { mutableStateOf(false) }
     val chosen = remember(labeler) { mutableStateMapOf<String, LabelPreference>() }
-    LaunchedEffect(labeler, account.did) {
+    var tries by remember(labeler) { mutableIntStateOf(0) }
+    LaunchedEffect(labeler, account.did, tries) {
+        failed = false
         try {
             details = account.client.labeler(labeler)
             failed = details == null
@@ -140,9 +142,7 @@ fun LabelerLabels(labeler: String, actions: PostActions, header: @Composable () 
         val shown = details
         when {
             shown == null && failed -> item("failed") {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    Text("Couldn't load its labels.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
-                }
+                TryAgain("Couldn't load its labels.", Modifier.fillMaxWidth().padding(24.dp)) { tries++ }
             }
             shown == null -> item("loading") {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -180,7 +180,7 @@ fun LabelerLabels(labeler: String, actions: PostActions, header: @Composable () 
                         }
                     }
                     // Parted as a settings group's rows are: from the words' start.
-                    HorizontalDivider(Modifier.padding(start = SETTINGS_INSET.dp), color = colors.line)
+                    Hairline(Modifier.padding(start = SETTINGS_INSET.dp))
                 }
             }
         }

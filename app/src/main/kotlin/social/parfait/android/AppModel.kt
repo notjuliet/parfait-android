@@ -1,5 +1,6 @@
 package social.parfait.android
 
+import android.app.UiModeManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
@@ -12,12 +13,14 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -29,11 +32,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonObject
 import social.parfait.android.ui.ChatsState
+import social.parfait.android.ui.ConversationState
 import social.parfait.android.ui.GeneratedAlt
 import social.parfait.android.ui.Interactions
 import social.parfait.android.ui.TopAsk
@@ -67,9 +73,11 @@ import social.parfait.kit.XrpcClient
 import social.parfait.kit.chat
 import social.parfait.kit.markNotificationsSeen
 import social.parfait.kit.moderation
+import social.parfait.kit.moderationAsKept
 import social.parfait.kit.notifications
 import social.parfait.kit.pinnedFeeds
 import social.parfait.kit.preferences
+import social.parfait.kit.preferencesAsKept
 import social.parfait.kit.profile
 import social.parfait.kit.quietly
 import social.parfait.kit.saveReplySort
@@ -112,8 +120,23 @@ class AccountContext(
     var settingsNextTry = 0L
     var readingSettings = false
 
+    /** Asked for again while they were being read: what's coming may be from before what asked. */
+    var readSettingsAgain = false
+
+    /** Whether they've been read since the app started: until then, they're as they last were (see [AppModel]'s known). */
+    var settingsRead = false
+
     /** Whether they're still to be read: at all, or what its labelers mean by their labels, last time's standing in meanwhile. */
-    val settingsMissing: Boolean get() = !isGuest && (preferences == null || moderation.definitionsStale)
+    val settingsMissing: Boolean get() = !isGuest && (!settingsRead || moderation.definitionsStale)
+
+    /**
+     * Waits for its settings where it has none from last time, for its first posts to be shown as they say (a muted word, what
+     * its Following leaves out): not for long, and not once they couldn't be read.
+     */
+    suspend fun settled() {
+        if (isGuest || preferences != null) return
+        withTimeoutOrNull(10_000) { snapshotFlow { preferences != null || settingsFailures > 0 }.first { it } }
+    }
 
     /** Its conversations loaded lately and on their way: one opened again shown at once from there. */
     val threadPages = ThreadPages()
@@ -232,6 +255,17 @@ class AppModel(private val context: Context) {
     fun chooseTheme(chosen: Theme) {
         theme = chosen
         keeping.set(THEME_KEY, chosen.name)
+        tellTheme()
+    }
+
+    /** Android told it too, for what it draws of the app itself: its splash, as it opens. */
+    private fun tellTheme() {
+        val mode = when (theme) {
+            Theme.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
+            Theme.LIGHT -> UiModeManager.MODE_NIGHT_NO
+            Theme.DARK -> UiModeManager.MODE_NIGHT_YES
+        }
+        context.getSystemService(UiModeManager::class.java)?.setApplicationNightMode(mode)
     }
 
     /** The accent's hue, as chosen on this phone (see [Accent]): parfait's gold to start with. */
@@ -364,6 +398,14 @@ class AppModel(private val context: Context) {
     private val recentPeopleFile = JsonFile(context, "recent-people.json", MapSerializer(String.serializer(), ListSerializer(RecentPerson.serializer())))
     private val seenFile = JsonFile(context, "seen-pages.json", MapSerializer(String.serializer(), ListSerializer(String.serializer())))
 
+    private val knownFile = JsonFile(context, "known.json", MapSerializer(String.serializer(), LastKnown.serializer()))
+
+    /**
+     * Each account as it was last known, by DID: shown at once as the app starts, and with no connection, while what's so now
+     * is asked for.
+     */
+    private var known: Map<String, LastKnown> = emptyMap()
+
     /** The profiles, feeds, lists and starter packs each account has opened, the latest last: as the iOS app's SeenPages. */
     private var seenPages: Map<String, List<String>> = emptyMap()
 
@@ -484,13 +526,19 @@ class AppModel(private val context: Context) {
             recentSearches = withContext(Dispatchers.IO) { recentFile.read() } ?: emptyMap()
             recentPeople = withContext(Dispatchers.IO) { recentPeopleFile.read() } ?: emptyMap()
             seenPages = withContext(Dispatchers.IO) { seenFile.read() } ?: emptyMap()
+            known = withContext(Dispatchers.IO) { knownFile.read() } ?: emptyMap()
             val kept = withContext(Dispatchers.IO) { store.accounts().mapNotNull { runCatching { store.load(it) }.getOrNull() } }
             // In the order they were put in, those not yet in it after.
             val order = keeping.get(ACCOUNT_ORDER_KEY).orEmpty().split(",")
             accounts = kept.sortedBy { order.indexOf(it.did).takeIf { at -> at >= 0 } ?: Int.MAX_VALUE }.map(::contextFor)
-            if (accounts.isEmpty()) {
-                changeTabs { if (tabs.isEmpty()) setPinned(listOf(PinnedFeed.DISCOVER), TabList.GUEST) }
+            changeTabs {
+                if (accounts.isEmpty() && ordered(TabList.GUEST).isEmpty()) setPinned(listOf(PinnedFeed.DISCOVER), TabList.GUEST)
+                // The one in front was of an account whose sign-in ran out, which isn't here any more: its tabs wait for it to be
+                // signed in again, behind another's.
+                val front = activeTab?.account
+                if (front != TabList.GUEST && accounts.none { it.did == front }) activateLast(accounts.firstOrNull()?.did ?: TabList.GUEST)
             }
+            if (theme != Theme.SYSTEM) tellTheme()
             ready = true
             accounts.forEach(::refresh)
             watchSettings()
@@ -500,7 +548,27 @@ class AppModel(private val context: Context) {
     private fun contextFor(data: OAuthSessionData): AccountContext {
         val did = data.did
         val session = OAuthSession(data, flow, store, expired = { scope.launch(Dispatchers.Main) { expired(did) } })
-        return AccountContext(did, XrpcClient.bluesky(session), XrpcClient.pds(session), session)
+        return AccountContext(did, XrpcClient.bluesky(session), XrpcClient.pds(session), session).apply {
+            val last = known[did] ?: return@apply
+            profile = last.who?.basic
+            last.preferences?.let { body -> quietly { settle(this, AccountPreferences.read(body)) } }
+        }
+    }
+
+    /** An account's settings taken up: what's asked for as it, and how what comes is shown, by what its labelers last said. */
+    private fun settle(account: AccountContext, preferences: AccountPreferences) {
+        account.client.acceptedLabelers?.dids = Bluesky.labelers(preferences.labelers)
+        account.preferences = preferences
+        account.moderation = preferences.moderationAsKept(account.did, keeping)
+    }
+
+    /** Something learned of an account kept for next time. */
+    private fun note(account: AccountContext, change: LastKnown.() -> LastKnown) {
+        if (accounts.none { it === account }) return
+        val next = known + (account.did to (known[account.did] ?: LastKnown()).change())
+        if (next == known) return
+        known = next
+        knownFile.keep(next, scope)
     }
 
     /**
@@ -532,10 +600,14 @@ class AppModel(private val context: Context) {
     /** An account's picture and name, its settings, and its pinned feeds as tabs; its drafts brought together with Bluesky's. */
     fun refresh(account: AccountContext) {
         scope.launch { draftSyncing.refresh(account) }
-        scope.launch {
-            quietly { account.profile = account.client.profile(account.did) }
-            readSettings(account)
-        }
+        scope.launch { readProfile(account) }
+        scope.launch { readSettings(account) }
+    }
+
+    private suspend fun readProfile(account: AccountContext) {
+        val who = quietly { account.client.profile(account.did) } ?: return
+        account.profile = who
+        note(account) { copy(who = RecentPerson(who.did, who.handle, who.displayName, who.avatar)) }
     }
 
     /**
@@ -544,16 +616,22 @@ class AppModel(private val context: Context) {
      * twice as long after each since, up to half an hour, so a server that keeps refusing isn't asked every minute.
      */
     private suspend fun readSettings(account: AccountContext) {
-        if (account.readingSettings) return
+        if (account.readingSettings) {
+            account.readSettingsAgain = true
+            return
+        }
         account.readingSettings = true
         try {
-            val preferences = quietly { account.pds?.preferences() }
-            if (preferences != null) {
-                account.client.acceptedLabelers?.dids = Bluesky.labelers(preferences.labelers)
-                account.preferences = preferences
+            do {
+                account.readSettingsAgain = false
+                val body = quietly { account.pds?.preferencesAsKept() }
+                val preferences = body?.let { quietly { AccountPreferences.read(it) } } ?: continue
+                settle(account, preferences)
+                note(account) { copy(preferences = body) }
                 scope.launch { quietly { showPinned(preferences, account) } }
                 account.moderation = account.client.moderation(preferences, account.did, keeping)
-            }
+                account.settingsRead = true
+            } while (account.readSettingsAgain)
             if (account.settingsMissing) {
                 account.settingsFailures++
                 val wait = (45_000L shl (account.settingsFailures - 1).coerceAtMost(6)).coerceAtMost(30 * 60_000L)
@@ -610,6 +688,7 @@ class AppModel(private val context: Context) {
             if (!account.settingsMissing || account.readingSettings || account.expired || account.session == null) continue
             if (!now && (!online || SystemClock.elapsedRealtime() < account.settingsNextTry)) continue
             scope.launch { readSettings(account) }
+            if (account.profile == null) scope.launch { readProfile(account) }
         }
     }
 
@@ -676,7 +755,27 @@ class AppModel(private val context: Context) {
         if (next == tabs) return
         tabs = next
         tabsFile.keep(next, scope)
+        letGoOfPages()
     }
+
+    /**
+     * What pages closed or gone back from had read, let go of: a moment later, as one's still drawn while it leaves. But a
+     * conversation with something of yours in it, typed or on its way, there when it's opened again.
+     */
+    private fun letGoOfPages() {
+        leaving?.cancel()
+        leaving = scope.launch {
+            delay(3_000)
+            val open = tabs.tabs.flatMapTo(mutableSetOf()) { tab -> (tab.path + tab.root).map { stateKey(it, tab.account) } }
+            pageStates.filter { (key, state) -> key !in open && (state as? ConversationState)?.hasYours != true }.keys.forEach(pageStates::remove)
+        }
+    }
+
+    private var leaving: Job? = null
+
+    /** What a page's state is kept by: the page, or for a conversation, which conversation, however it was opened. */
+    fun stateKey(page: Page, account: String): String =
+        "$account " + ((page.route as? Route.Conversation)?.let { "chat ${it.id}" } ?: page.id)
 
     fun changeDrafts(change: DraftList.() -> Unit) {
         val old = drafts
@@ -837,10 +936,10 @@ class AppModel(private val context: Context) {
                     store.load(data.did)?.let { old -> if (old.key.stored != data.key.stored) KeystoreKeys.delete(old.key) }
                     store.save(data)
                 }
-                // One already here whose sign-in ran out: it carries on as it was, its tabs and settings as they are.
+                // One already here, its sign-in run out most likely: it carries on as it was, its tabs and settings as they are.
                 val here = accounts.firstOrNull { it.did == data.did }
                 val session = here?.session
-                if (here != null && session != null && here.expired) {
+                if (here != null && session != null) {
                     session.resume(data)
                     here.expired = false
                     if (signInAgain === here) signInAgain = null
@@ -888,6 +987,12 @@ class AppModel(private val context: Context) {
         signingIn = false
     }
 
+    /** There's nothing on the phone to open a sign-in's page in. */
+    fun noBrowser() {
+        signInError = "You need a browser to sign in."
+        signingIn = false
+    }
+
     /** Your accounts put in another order, held and slid along their row, as the iOS app has it: kept between launches. */
     fun reorderAccounts(dids: List<String>) {
         accounts = dids.mapNotNull { did -> accounts.firstOrNull { it.did == did } } + accounts.filter { it.did !in dids }
@@ -902,6 +1007,8 @@ class AppModel(private val context: Context) {
         accounts = accounts.filter { it.did != account.did }
         keepAccountOrder()
         pageStates.keys.filter { it.startsWith("${account.did} ") }.forEach(pageStates::remove)
+        known = known - account.did
+        knownFile.keep(known, scope)
         changeTabs {
             removeAccount(account.did)
             if (accounts.isEmpty()) setPinned(listOf(PinnedFeed.DISCOVER), TabList.GUEST)
@@ -929,6 +1036,10 @@ class AppModel(private val context: Context) {
 }
 
 private fun TabList.isEmpty(): Boolean = tabs.isEmpty()
+
+/** An account as it was last known: who it is, and its settings, as Bluesky keeps them. */
+@Serializable
+private data class LastKnown(val who: RecentPerson? = null, val preferences: JsonObject? = null)
 
 /** Someone opened from search, as recent searches keep them: enough to show them again, and open them. */
 @Serializable

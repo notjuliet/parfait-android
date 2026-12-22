@@ -55,7 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -266,7 +265,7 @@ fun PeopleList(
                 if (remove == null) PersonRow(who, actions, interactions, followable = followable)
                 else Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { PersonRow(who, actions, interactions, followable = false) }
-                    TextButton({ remove(who) }, Modifier.padding(end = 8.dp)) { Text("Remove", color = Parfait.colors.live) }
+                    TextButton({ remove(who) }, Modifier.padding(end = 8.dp)) { Text("Remove", color = Parfait.colors.liveInk) }
                 }
             }
             if (state.people.isEmpty()) {
@@ -305,7 +304,7 @@ fun MadeHeader(
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(PostSize.AVATAR.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised), contentAlignment = Alignment.Center) {
-                if (picture != null) AsyncImage(picture, null, Modifier.fillMaxSize())
+                if (picture != null) SmallPicture(picture, Modifier.fillMaxSize())
                 else Icon(
                     when {
                         kind.contains("Moderation") -> Icons.Block

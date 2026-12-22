@@ -4,7 +4,9 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Call
@@ -44,7 +46,13 @@ suspend fun OkHttpClient.send(request: Request): HttpAnswer = suspendCancellable
         }
 
         override fun onResponse(call: Call, response: Response) {
-            val answer = response.use { HttpAnswer(it.code, it.headers, it.body.bytes()) }
+            // The connection can go as the body's read too, and nothing else says so: OkHttp takes a call that's been
+            // answered as done with.
+            val answer = try {
+                response.use { HttpAnswer(it.code, it.headers, it.body.bytes()) }
+            } catch (e: IOException) {
+                return continuation.resumeWithException(e)
+            }
             continuation.resume(answer) { _, _, _ -> }
         }
     })
@@ -164,11 +172,16 @@ class XrpcClient(
 
     /** A query asked with its parameters already spelled out, and any headers of its own beside every request's. */
     suspend fun query(nsid: String, items: List<Pair<String, String>>, extra: Map<String, String> = emptyMap()): JsonObject =
-        decode(transport.send(XrpcRequest(XrpcRequest.Method.GET, nsid, items, headers = headers + extra)))
+        query(nsid, items, extra) { it }
 
-    /** A query, its answer read by `read`. */
+    /** A query, its answer read by `read`: off the thread it's asked from, as a page of posts is a lot to read. */
     suspend fun <T> query(nsid: String, vararg parameters: Pair<String, Any?>, read: (JsonObject) -> T): T =
-        read(query(nsid, *parameters))
+        query(nsid, parameters.flatMap { (name, value) -> queryValues(value).map { name to it } }, read = read)
+
+    suspend fun <T> query(nsid: String, items: List<Pair<String, String>>, extra: Map<String, String> = emptyMap(), read: (JsonObject) -> T): T {
+        val answer = transport.send(XrpcRequest(XrpcRequest.Method.GET, nsid, items, headers = headers + extra))
+        return withContext(Dispatchers.Default) { read(decode(answer)) }
+    }
 
     suspend fun procedure(nsid: String, input: JsonElement): JsonObject {
         val request = XrpcRequest(
@@ -178,7 +191,7 @@ class XrpcClient(
         val answer = transport.send(request)
         // A procedure that answers with nothing but that it's done: muting someone, say.
         if (answer.isSuccess && answer.body.isEmpty()) return JsonObject(emptyMap())
-        return decode(answer)
+        return withContext(Dispatchers.Default) { decode(answer) }
     }
 
     /** Sends bytes as they are: a picture, a video, a file of captions. */

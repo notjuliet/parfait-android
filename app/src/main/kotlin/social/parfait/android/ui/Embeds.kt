@@ -522,7 +522,7 @@ private fun Shared(frame: Modifier, image: String?, sign: ImageVector, title: St
     val colors = Parfait.colors
     Row(frame.clickable(onClick = open).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)).background(colors.raised), contentAlignment = Alignment.Center) {
-            if (image != null) AsyncImage(image, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            if (image != null) SmallPicture(image, Modifier.matchParentSize())
             else Icon(sign, null, Modifier.size(18.dp), tint = colors.muted)
         }
         Spacer(Modifier.width(10.dp))

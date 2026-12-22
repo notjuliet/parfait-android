@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,8 +59,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -68,6 +70,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -97,11 +100,15 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -114,7 +121,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -123,7 +129,10 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -137,7 +146,6 @@ import androidx.compose.ui.unit.round
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import coil3.compose.AsyncImage
 import java.time.Instant
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
@@ -181,7 +189,10 @@ fun ParfaitRoot(model: AppModel) {
     var signInOpen by remember { mutableStateOf(false) }
     // Signed in: the sheet asking for a handle goes too. (Turned down or gone wrong, it stays, to try again.)
     LaunchedEffect(model) { model.signedIn.collect { signInOpen = false } }
-    var writing by remember { mutableStateOf<Writing?>(null) }
+    // Known by its draft, so it's still open if Android let the app go meanwhile, for a picture being picked, say.
+    var writing by rememberSaveable(
+        stateSaver = Saver<Writing?, String>({ it?.draft }, { id -> Writing(draft = id).takeIf { model.drafts.worthKeeping(id) } }),
+    ) { mutableStateOf(null) }
     // A search being typed over the page in front, before it's a page of its own: looked for, the results open as one.
     var typingSearch by remember { mutableStateOf<SearchState?>(null) }
     var menuFor by remember { mutableStateOf<Pair<PostView, FeedTell?>?>(null) }
@@ -471,7 +482,7 @@ fun ParfaitRoot(model: AppModel) {
         val here = if (shown != null) model.context(shown.account) else account
         val hereActions = actionsFor(here)
         val page = shown?.current
-        val pageKey = page?.let { "${here.did} ${it.id}" }
+        val pageKey = page?.let { model.stateKey(it, here.did) }
         val search = (page?.route as? Route.Search)?.let { route -> model.pageStates.getOrPut(pageKey!!) { SearchState(route.query) } as SearchState }
         val up = accountsUp && front
 
@@ -658,7 +669,10 @@ fun ParfaitRoot(model: AppModel) {
                                             putAwaySearch()
                                         }
                                     }
-                                    .semantics { contentDescription = "Close search" },
+                                    .semantics {
+                                        contentDescription = "Close search"
+                                        onClick { putAwaySearch(); true }
+                                    },
                             )
                         }
                         if (hinting != null) {
@@ -744,50 +758,52 @@ fun ParfaitRoot(model: AppModel) {
                     VerticalDivider(color = Parfait.colors.line)
                     Pane(TabList.Side.TRAILING, true, Modifier.weight(1f).fillMaxHeight())
                 }
-            } else if (aside) {
-                // Its own column at the screen's leading edge, as Android's navigation rail is, the page in the middle of
-                // what's left.
+            } else {
+                // The bar in a column of its own at the screen's leading edge where it's down the side, as Android's navigation
+                // rail is, the page in the middle of what's left. One row either way: turned, the page is the same one, with
+                // whatever's open over it.
                 Row(Modifier.fillMaxSize()) {
                     val side = model.tabs.frontSide ?: TabList.Side.LEADING
-                    val shown = model.tabs.shown(side, alone = true)
-                    val here = if (shown != null) model.context(shown.account) else account
-                    val page = shown?.current
-                    val thread = (page?.route as? Route.Thread)?.let { (model.pageStates["${here.did} ${page.id}"] as? ThreadState)?.shape?.focus?.post }
-                    val writingHere = replying != null || writing != null
-                    SideBar(
-                        model, here, shown,
-                        openTabs = { tabsOpen = true },
-                        openAccounts = { accountsUp = true },
-                        openProfile = { if (here.isGuest) accountsUp = true else openProfile(model, here) },
-                        openChats = { openChats(model, here) },
-                        openNotifications = { openNotifications(model, here) },
-                        openSearch = ::openSearch,
-                        signIn = { signInOpen = true },
-                        compose = if (here.isGuest || page == null || writingHere) null else ({
-                            // On a thread, a reply to the post it's open on, and held, a new post, as over the bar's end.
-                            NewPostButton(
-                                reply = thread != null, modifier = Modifier,
-                                write = { writeFrom(thread) },
-                                newPost = { write(Writing()) },
-                            )
-                        }),
-                    )
+                    if (aside) {
+                        val shown = model.tabs.shown(side, alone = true)
+                        val here = if (shown != null) model.context(shown.account) else account
+                        val page = shown?.current
+                        val thread = (page?.route as? Route.Thread)?.let { (model.pageStates[model.stateKey(page, here.did)] as? ThreadState)?.shape?.focus?.post }
+                        val writingHere = replying != null || writing != null
+                        SideBar(
+                            model, here, shown,
+                            openTabs = { tabsOpen = true },
+                            openAccounts = { accountsUp = true },
+                            openProfile = { if (here.isGuest) accountsUp = true else openProfile(model, here) },
+                            openChats = { openChats(model, here) },
+                            openNotifications = { openNotifications(model, here) },
+                            openSearch = ::openSearch,
+                            signIn = { signInOpen = true },
+                            compose = if (here.isGuest || page == null || writingHere) null else ({
+                                // On a thread, a reply to the post it's open on, and held, a new post, as over the bar's end.
+                                NewPostButton(
+                                    reply = thread != null, modifier = Modifier,
+                                    write = { writeFrom(thread) },
+                                    newPost = { write(Writing()) },
+                                )
+                            }),
+                        )
+                    }
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         Pane(side, false, Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).fillMaxSize())
                     }
                 }
-            } else {
-                Pane(model.tabs.frontSide ?: TabList.Side.LEADING, false, Modifier.align(Alignment.TopCenter).widthIn(max = 640.dp).fillMaxSize())
             }
             // Over the pages, and under what's opened from it: a post's menu from the conversation under a picture, what's
             // said meanwhile.
             StageView(stage)
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -noticeFoot.dp.roundToPx()) })
             TabsPanel(
                 tabsOpen, model, account, roomy, close = { tabsOpen = false }, say = { tell(it) },
                 signIn = { tabsOpen = false; signInOpen = true },
                 search = { tabsOpen = false; openSearch() },
             )
+            // Over the tabs too: what couldn't be done from there is said while they're up.
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -noticeFoot.dp.roundToPx()) })
             menuFor?.let { (post, tell) ->
                 Box(Modifier.offset { menuAt.round() }.size(1.dp)) { PostMenu(post, actions, account.interactions, tell, close = { menuFor = null }) }
             }
@@ -905,12 +921,15 @@ private fun PageStack(tab: Tab, page: Page, back: Boolean, pop: () -> Unit, cont
     // Moving by itself, till a finger takes hold of it; and whether one has, or had till it's there.
     val moving = remember(tab.id) { arrayOfNulls<Job>(1) }
     var drawn by remember(tab.id) { mutableStateOf(false) }
+    // How far each was scrolled and what was opened in it, kept while it's under another, till it's gone back from.
+    val kept = rememberSaveableStateHolder()
     // Opened, gone back from, or put back to its first page: there, from wherever back had drawn it.
     LaunchedEffect(page.id) {
         moving[0]?.cancel()
         moving[0] = launch {
             if (state.currentState != page.id || state.targetState != page.id) state.moveTo(page.id)
             drawn = false
+            for (gone in known.keys - order.toSet()) kept.removeState(gone)
         }
     }
     PredictiveBackHandler(back && tab.path.isNotEmpty()) { progress ->
@@ -954,7 +973,7 @@ private fun PageStack(tab: Tab, page: Page, back: Boolean, pop: () -> Unit, cont
                 .then(if (card) Modifier.clip(shape).border(1.dp, Parfait.colors.edge, shape) else Modifier)
                 .background(Parfait.colors.paper),
         ) {
-            known[id]?.let { CompositionLocalProvider(LocalPageId provides id) { content(it) } }
+            known[id]?.let { kept.SaveableStateProvider(id) { CompositionLocalProvider(LocalPageId provides id) { content(it) } } }
         }
     }
 }
@@ -963,7 +982,7 @@ private fun PageStack(tab: Tab, page: Page, back: Boolean, pop: () -> Unit, cont
 @Composable
 private fun PageView(model: AppModel, page: Page, actions: PostActions, bottom: Int) {
     val interactions = actions.account.interactions
-    val key = "${actions.account.did} ${page.id}"
+    val key = model.stateKey(page, actions.account.did)
     when (val route = page.route) {
         Route.Following -> FeedList(model.pageStates.getOrPut(key) { FeedState.following() } as FeedState, actions, interactions, bottom = bottom)
         is Route.Feed -> FeedScreen(
@@ -1081,8 +1100,9 @@ private fun SideBar(
     val alone = account.isGuest && model.accounts.isEmpty()
     val canGoBack = tab != null && (tab.path.isNotEmpty() || tab.place != null)
     Column(
-        Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
-            .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+        // Not clear of the keyboard, which it's left under rather than squeezed by; taller than the screen is, it scrolls.
+        Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
+            .verticalScroll(rememberScrollState(Int.MAX_VALUE)).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -1162,7 +1182,7 @@ private fun TabSign(tab: Tab?) {
     if (image != null) {
         // A feed's or a list's squared off, as their pictures are elsewhere; someone's round.
         if (root.route is Route.Feed || root.route is Route.FeedList) {
-            AsyncImage(image, null, Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)), contentScale = ContentScale.Crop)
+            SmallPicture(image, Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)))
         } else {
             Avatar(image, 28)
         }
@@ -1483,22 +1503,26 @@ private fun cantReply(post: PostView, from: AccountContext, page: AccountContext
 @Composable
 private fun SignInSheet(model: AppModel, again: AccountContext?, close: () -> Unit) {
     var handle by remember(again) { mutableStateOf(again?.let { it.profile?.handle ?: it.did } ?: "") }
-    ModalBottomSheet(onDismissRequest = { if (!model.signingIn) close() }) {
+    val colors = Parfait.colors
+    ModalBottomSheet(close, sheetState = wholeSheet(held = model.signingIn), containerColor = colors.paper) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(if (again != null) "Sign in again" else "Sign in", style = MaterialTheme.typography.headlineSmall)
+            Text(if (again != null) "Sign in again" else "Sign in", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = colors.ink)
             Text(
                 if (again != null) "Your sign-in to ${again.name} has run out."
                 else "You'll approve it on your account's server.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.muted,
             )
             OutlinedTextField(
-                handle, { handle = it }, Modifier.fillMaxWidth(), label = { Text("Handle") }, placeholder = { Text("you.bsky.social") },
+                handle, { handle = it }, Modifier.fillMaxWidth().semantics { contentType = ContentType.Username }, label = { Text("Handle") }, placeholder = { Text("you.bsky.social") },
                 singleLine = true, enabled = !model.signingIn,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onGo = { if (handle.isNotBlank()) model.signIn(handle) }),
             )
-            model.signInError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Button({ model.signIn(handle) }, modifier = Modifier.fillMaxWidth(), enabled = handle.isNotBlank() && !model.signingIn, shapes = ButtonDefaults.shapes()) {
+            model.signInError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.liveInk) }
+            Button(
+                { model.signIn(handle) }, modifier = Modifier.fillMaxWidth(), enabled = handle.isNotBlank() && !model.signingIn,
+                colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper), shapes = ButtonDefaults.shapes(),
+            ) {
                 Text(if (model.signingIn) "Waiting for your approval…" else "Sign in")
             }
             // Where to make an account, for someone with none yet, as the iOS app offers: Bluesky's own site, in the browser,

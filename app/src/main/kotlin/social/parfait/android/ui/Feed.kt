@@ -2,7 +2,8 @@ package social.parfait.android.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -11,14 +12,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,7 +51,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -75,6 +77,7 @@ import social.parfait.kit.FeedSlice
 import social.parfait.kit.FeedSlices
 import social.parfait.kit.FeedTuning
 import social.parfait.kit.FeedViewPost
+import social.parfait.kit.ModerationOptions
 import social.parfait.kit.PostModeration
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
@@ -151,13 +154,28 @@ class FeedState(
             val by = (item.reason as? FeedViewPost.Reason.Repost)?.by
             if (by?.viewer?.mutedOnlyReposts == true) return false
         }
-        return asked || !PostModeration.of(item.post, account.moderation).isFiltered
+        // A reply to someone left out (muted, say) goes with them: it would show what they said, or that it's them.
+        return asked || listOfNotNull(item.post, item.reply?.parent?.post, item.reply?.root?.post).none { leavesOut(it, account) }
     }
 
-    private fun group(account: AccountContext, keeping: List<FeedSlice>): List<FeedSlice> =
-        FeedSlices.group(FeedViewPost.countedAlike(items).filter { kept(it, account) }, keeping) {
-            !PostModeration.of(it, account.moderation).isFiltered
+    /**
+     * Whether the account's settings leave a post out of feeds, found out once for each version of one: with each page added
+     * every post so far is gone through again, and looking for muted words in all of those holds the scrolling up.
+     */
+    private fun leavesOut(post: PostView, account: AccountContext): Boolean {
+        val by = account.moderation
+        if (by !== judgedBy) {
+            judgedBy = by
+            verdicts.clear()
         }
+        return verdicts.getOrPut(post.uri + post.cid) { PostModeration.of(post, by).isFiltered }
+    }
+
+    private val verdicts = HashMap<String, Boolean>()
+    private var judgedBy: ModerationOptions? = null
+
+    private fun group(account: AccountContext, keeping: List<FeedSlice>): List<FeedSlice> =
+        FeedSlices.group(FeedViewPost.countedAlike(items).filter { kept(it, account) }, keeping) { !leavesOut(it, account) }
 
     /** Read ahead, before it's shown, as the section beside the one shown: only if it never has been, and isn't being. */
     suspend fun prepare(account: AccountContext) {
@@ -171,6 +189,7 @@ class FeedState(
         loading = true
         error = null
         try {
+            account.settled()
             val page = load(account, null)
             if (mine != reading) return
             startOver(page, account)
@@ -190,6 +209,7 @@ class FeedState(
 
     /** Its first page, in place of all that's been read. */
     private fun startOver(page: FeedPage, account: AccountContext) {
+        verdicts.clear()
         items = page.feed
         cursor = page.cursor
         ended = page.cursor == null
@@ -262,7 +282,11 @@ class FeedState(
     suspend fun showNew(account: AccountContext) {
         val page = waiting?.first
         if (page == null || !newsReady) return refresh(account)
+        // More being read meanwhile is of what's gone: left, and not waited for.
         reading++
+        loading = false
+        refreshing = false
+        error = null
         startOver(page, account)
     }
 
@@ -506,34 +530,43 @@ private fun ReadThread(post: PostView, check: Boolean, actions: PostActions) {
 }
 
 /**
- * Posts on their way: the shapes of a few rows, faint and breathing, laid out as real posts are, so the posts take their
- * place without the page jumping. Held back a moment, so a quick answer never flashes them, as on the web and the iOS app.
+ * Posts on their way: the shapes of a few rows, faint and breathing in a slow wave down them, laid out as real posts are, so
+ * the posts take their place without the page jumping. Only a picture, a name and its words, as a page of them is to be
+ * calm. Held back a moment, so a quick answer never flashes them, as on the web and the iOS app.
+ * @param count How many. A few are as many as are coming; more, and the last of them fade away down the page, as there's
+ *   more than can be told.
  */
 @Composable
-fun PostsLoading(modifier: Modifier = Modifier, count: Int = 4) {
-    val colors = Parfait.colors
+fun PostsLoading(modifier: Modifier = Modifier, count: Int = MOST_SHAPES) {
+    val tint = Parfait.colors.ink.copy(alpha = 0.09f)
     val shown = remember { Animatable(0f) }
     LaunchedEffect(Unit) { shown.animateTo(1f, tween(240, delayMillis = 300)) }
-    val breathing = rememberInfiniteTransition(label = "loading")
-    val alpha by breathing.animateFloat(1f, 0.45f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "breath")
-    Column(modifier.fillMaxWidth().graphicsLayer { this.alpha = shown.value * alpha }.semantics { contentDescription = "Loading" }) {
+    val breath by rememberInfiniteTransition(label = "loading").animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "breath")
+    Canvas(modifier.fillMaxWidth().height((count * SHAPE_HEIGHT).dp).semantics { contentDescription = "Loading" }) {
+        val words = PostSize.TEXT.dp.toPx()
+        val room = size.width - words - 16.dp.toPx()
+        val picture = PostSize.AVATAR.dp.toPx() / 2
+        val corner = CornerRadius(4.dp.toPx())
         repeat(count) { index ->
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp)) {
-                Box(Modifier.size(PostSize.AVATAR.dp).background(colors.raised, CircleShape))
-                Spacer(Modifier.width(PostSize.GAP.dp))
-                Column(Modifier.weight(1f).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (share in listOf(1 / 3f, 1f, listOf(0.7f, 0.45f, 0.85f, 0.6f)[index % 4])) {
-                        Box(Modifier.fillMaxWidth(share).height(12.dp).background(colors.raised, RoundedCornerShape(4.dp)))
-                    }
-                    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(72.dp)) {
-                        repeat(3) { Box(Modifier.size(16.dp).background(colors.raised, RoundedCornerShape(4.dp))) }
-                    }
-                }
+            // Never so far it can't be made out, each a little after the one above it.
+            val at = (breath - index * 0.1f).mod(1f)
+            val breathed = 1f - 0.4f * FastOutSlowInEasing.transform(if (at < 0.5f) at * 2 else 2 - at * 2)
+            val fade = if (count > 3) 1f - maxOf(index - 1, 0) / (count - 1f) else 1f
+            val alpha = shown.value * breathed * fade
+            val top = (index * SHAPE_HEIGHT).dp.toPx()
+            drawCircle(tint, picture, Offset(16.dp.toPx() + picture, top + 14.dp.toPx() + picture), alpha)
+            // Names and rows end at different lengths, as they do.
+            val ends = listOf(listOf(0.34f, 0.25f, 0.42f, 0.3f), listOf(1f, 0.94f, 0.98f, 0.9f), listOf(0.7f, 0.45f, 0.85f, 0.6f))
+            ends.forEachIndexed { row, lengths ->
+                drawRoundRect(tint, Offset(words, top + (18 + row * 22).dp.toPx()), Size(room * lengths[index % 4], 12.dp.toPx()), corner, alpha = alpha)
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.line))
         }
     }
 }
+
+/** How many posts' shapes fill a page, for as many as may come; and how tall each is, with the room under it. */
+const val MOST_SHAPES = 8
+private const val SHAPE_HEIGHT = 106
 
 /**
  * A post made here has arrived at Bluesky: at the top of its account's Following wherever that's open, as the iOS

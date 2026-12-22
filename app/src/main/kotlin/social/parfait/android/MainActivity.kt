@@ -1,6 +1,7 @@
 package social.parfait.android
 
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -54,7 +55,12 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             model.signInPages.collect { page ->
                 awaitingReturn = true
-                AuthTabIntent.Builder().build().launch(authTab, Uri.parse(page.url), CALLBACK_SCHEME)
+                try {
+                    AuthTabIntent.Builder().build().launch(authTab, Uri.parse(page.url), CALLBACK_SCHEME)
+                } catch (_: ActivityNotFoundException) {
+                    awaitingReturn = false
+                    model.noBrowser()
+                }
             }
         }
         // Made again (turned, say), it's the same intent it was opened with: acted on already.
@@ -124,7 +130,7 @@ class MainActivity : ComponentActivity() {
                 model.arriving = Arrival.Link(data.toString())
             }
             Intent.ACTION_SEND -> {
-                val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: return
+                val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() } ?: return
                 // A link to something here, shared from a browser: opened. Anything else: a post to write with it.
                 val link = Regex("""https?://\S+""").findAll(text).map { it.value }.firstOrNull { Links.target(it) != null }
                 model.arriving = if (link != null) Arrival.Link(link) else Arrival.Words(text)

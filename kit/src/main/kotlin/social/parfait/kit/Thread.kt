@@ -234,12 +234,10 @@ enum class ReplySort {
  * conversation under each, one branch at each level, as the web app asks. As a tree, more of it.
  */
 suspend fun XrpcClient.thread(uri: String, sort: ReplySort = ReplySort.TOP, tree: Boolean = false): ThreadPage =
-    ThreadPage.read(
-        query(
-            "app.bsky.unspecced.getPostThreadV2",
-            "anchor" to uri, "above" to true, "below" to if (tree) ThreadShape.TREE_DEPTH else 3,
-            "branchingFactor" to if (tree) 6 else 1, "sort" to sort.rawValue,
-        )
+    query(
+        "app.bsky.unspecced.getPostThreadV2",
+        "anchor" to uri, "above" to true, "below" to if (tree) ThreadShape.TREE_DEPTH else 3,
+        "branchingFactor" to if (tree) 6 else 1, "sort" to sort.rawValue, read = ThreadPage::read,
     )
 
 /** A post of someone's and the rest of their thread after it, as the web finds it (its lib/thread-load.ts threadFrom). */
@@ -247,11 +245,9 @@ suspend fun XrpcClient.threadFrom(post: PostView): List<PostView> {
     val thread = mutableListOf(post)
     val steps = 20
     while (true) {
-        val page = ThreadPage.read(
-            query(
-                "app.bsky.unspecced.getPostThreadV2", "anchor" to thread.last().uri, "above" to false, "below" to steps,
-                "branchingFactor" to 1,
-            )
+        val page = query(
+            "app.bsky.unspecced.getPostThreadV2", "anchor" to thread.last().uri, "above" to false, "below" to steps,
+            "branchingFactor" to 1, read = ThreadPage::read,
         )
         var deepest = 0
         for (item in page.thread) {
@@ -271,8 +267,9 @@ suspend fun XrpcClient.ownThread(uri: String): List<PostView> {
     var anchor = uri
     var alone: PostView? = null
     for (round in 0 until 10) {
-        val page = ThreadPage.read(
-            query("app.bsky.unspecced.getPostThreadV2", "anchor" to anchor, "above" to (round == 0), "below" to 20, "branchingFactor" to 1)
+        val page = query(
+            "app.bsky.unspecced.getPostThreadV2", "anchor" to anchor, "above" to (round == 0), "below" to 20, "branchingFactor" to 1,
+            read = ThreadPage::read,
         )
         if (round == 0) alone = page.thread.firstOrNull { it.depth == 0 }?.post
         val before = found.size

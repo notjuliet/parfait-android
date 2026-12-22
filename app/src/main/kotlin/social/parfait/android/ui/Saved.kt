@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,7 +39,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import java.text.NumberFormat
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
@@ -214,7 +212,7 @@ private fun NotYet(failed: Boolean, actions: PostActions, load: suspend (Account
 @Composable
 private fun Picture(url: String?, sign: ImageVector) {
     Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Parfait.colors.raised), contentAlignment = Alignment.Center) {
-        if (url != null) AsyncImage(url, null, Modifier.fillMaxSize())
+        if (url != null) SmallPicture(url, Modifier.fillMaxSize())
         else Icon(sign, null, Modifier.size(20.dp), tint = Parfait.colors.muted)
     }
 }
@@ -251,7 +249,7 @@ private fun SavedRow(
             }
         }
         Menu(holding, { holding = false }) {
-            DropdownMenuItem({ MenuText("Remove from saved", color = colors.live) }, { holding = false; remove?.invoke() })
+            DropdownMenuItem({ MenuText("Remove from saved", color = colors.liveInk) }, { holding = false; remove?.invoke() })
         }
     }
 }
@@ -541,11 +539,10 @@ private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostA
         }
     }
     asking?.let { left ->
-        AlertDialog(
-            onDismissRequest = { asking = null },
-            title = { Text(if (left.isEmpty()) "You follow everyone in it" else "Follow ${left.size} ${if (left.size == 1) "person" else "people"}?") },
-            text = { if (left.isNotEmpty()) Text("Everyone in “${pack.info.name}” you don't follow yet.", color = colors.muted) },
-            confirmButton = {
+        AskDialog(
+            if (left.isEmpty()) "You follow everyone in it" else "Follow ${left.size} ${if (left.size == 1) "person" else "people"}?", { asking = null },
+            text = if (left.isEmpty()) null else ({ Text("Everyone in “${pack.info.name}” you don't follow yet.") }),
+            confirm = {
                 TextButton({
                     asking = null
                     if (left.isEmpty()) return@TextButton
@@ -562,8 +559,7 @@ private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostA
                     }
                 }) { Text(if (left.isEmpty()) "OK" else "Follow all") }
             },
-            dismissButton = { if (left.isNotEmpty()) TextButton({ asking = null }) { Text("Cancel") } },
-            containerColor = colors.paper,
+            cancel = if (left.isEmpty()) null else ({ TextButton({ asking = null }) { Text("Cancel", color = colors.ink) } }),
         )
     }
 }

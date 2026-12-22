@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,17 +22,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,7 +50,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.coroutines.cancellation.CancellationException
@@ -110,8 +114,8 @@ fun PostMenu(post: PostView, actions: PostActions, interactions: Interactions, t
             // Whose it is, and how it starts: what the menu's about.
             Text(
                 "${post.author.name}: ${post.record.text.replace(Regex("\\s+"), " ").ifBlank { "a post" }}",
-                Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
-                style = MaterialTheme.typography.bodySmall, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 6.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             // Behind the one in front, as a browser opens one, as the web and the iOS app do; beside it, where two are shown.
             MenuRow(Icons.Outward, "Open in new tab") {
@@ -328,8 +332,8 @@ fun MenuText(text: String, color: Color = Color.Unspecified, maxLines: Int = Int
 fun MenuRow(icon: ImageVector, label: String, danger: Boolean = false, action: () -> Unit) {
     val colors = Parfait.colors
     DropdownMenuItem(
-        { Text(label, style = MaterialTheme.typography.bodyLarge, color = if (danger) colors.live else colors.ink) }, action,
-        leadingIcon = { Icon(icon, null, Modifier.size(20.dp), tint = if (danger) colors.live else colors.muted) },
+        { Text(label, style = MaterialTheme.typography.bodyLarge, color = if (danger) colors.liveInk else colors.ink) }, action,
+        leadingIcon = { Icon(icon, null, Modifier.size(20.dp), tint = if (danger) colors.liveInk else colors.muted) },
     )
 }
 
@@ -362,28 +366,17 @@ private fun OpenAsRows(others: List<AccountContext>, open: (AccountContext) -> U
 
 @Composable
 private fun Rule() {
-    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Parfait.colors.line)
+    Hairline(Modifier.padding(vertical = 4.dp))
 }
 
 /** Asking before something that can't be taken back, the doing of it in red. */
 @Composable
-fun Confirm(title: String, text: String, act: String, dismiss: () -> Unit, confirm: () -> Unit) {
-    val colors = Parfait.colors
-    AlertDialog(
-        onDismissRequest = dismiss,
-        containerColor = colors.paper,
-        title = { Text(title, style = MaterialTheme.typography.titleLarge, color = colors.ink) },
-        text = { Text(text, style = MaterialTheme.typography.bodyLarge, color = colors.muted) },
-        confirmButton = {
-            Button(
-                { dismiss(); confirm() },
-                colors = ButtonDefaults.buttonColors(containerColor = colors.live, contentColor = Color.White),
-                shapes = ButtonDefaults.shapes(),
-            ) { Text(act) }
-        },
-        dismissButton = { TextButton(dismiss) { Text("Cancel", color = colors.ink) } },
-    )
-}
+fun Confirm(title: String, text: String?, act: String, dismiss: () -> Unit, cancel: String = "Cancel", confirm: () -> Unit) = AskDialog(
+    title, dismiss,
+    confirm = { TextButton({ dismiss(); confirm() }) { Text(act, color = Parfait.colors.liveInk) } },
+    cancel = { TextButton(dismiss) { Text(cancel, color = Parfait.colors.ink) } },
+    text = text?.let { words -> { Text(words) } },
+)
 
 /**
  * A report to Bluesky's moderators, as the web makes one: what kind of thing it is, then which exactly, then anything
@@ -403,11 +396,16 @@ fun ReportSheet(subject: Reporting.Subject, actions: PostActions, close: () -> U
     var to by remember { mutableStateOf<String?>(null) }
     val session = actions.account.session ?: return
 
-    ModalBottomSheet(onDismissRequest = { if (!sending) close() }, sheetState = wholeSheet(), containerColor = colors.paper) {
+    ModalBottomSheet(
+        onDismissRequest = close, sheetState = wholeSheet(held = sending), containerColor = colors.paper,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = group == null),
+    ) {
+        // Back a step at a time, as its own arrow goes.
+        BackHandler(group != null) { if (!sending) { if (reason != null) reason = null else group = null } }
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
             Row(Modifier.padding(start = 8.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (group != null) {
-                    IconButton({ if (reason != null) reason = null else group = null }) {
+                    IconButton({ if (reason != null) reason = null else group = null }, enabled = !sending) {
                         Icon(Icons.Back, "Back", tint = colors.ink)
                     }
                 } else {
@@ -420,7 +418,7 @@ fun ReportSheet(subject: Reporting.Subject, actions: PostActions, close: () -> U
                         subject is Reporting.Subject.Post -> "Report post"
                         else -> "Report account"
                     },
-                    style = type.titleLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Modifier.semantics { heading() }, style = type.titleLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
             val chosenGroup = group
@@ -454,12 +452,13 @@ fun ReportSheet(subject: Reporting.Subject, actions: PostActions, close: () -> U
                             Text("Send to", Modifier.padding(bottom = 4.dp), style = type.titleSmall, color = colors.faint)
                             for (each in targets) {
                                 Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(enabled = !sending) { to = each.did }
-                                        .heightIn(min = 44.dp).padding(horizontal = 4.dp),
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                        .selectable(chosen?.did == each.did, enabled = !sending, role = Role.RadioButton) { to = each.did }
+                                        .heightIn(min = 48.dp).padding(horizontal = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(each.name, Modifier.weight(1f), style = type.bodyLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (chosen?.did == each.did) Icon(Icons.Done, "Chosen", Modifier.size(20.dp), tint = colors.gold)
+                                    if (chosen?.did == each.did) Tick(size = 20.dp)
                                 }
                             }
                         }
@@ -471,8 +470,9 @@ fun ReportSheet(subject: Reporting.Subject, actions: PostActions, close: () -> U
                     OutlinedTextField(
                         note, { if (it.length <= Reporting.MAX_NOTE) note = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
                         placeholder = { Text("Anything they should know (optional)") }, enabled = !sending,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     )
-                    error?.let { Text(it, style = type.bodyMedium, color = colors.live) }
+                    error?.let { Text(it, style = type.bodyMedium, color = colors.liveInk) }
                     Button(
                         {
                             sending = true

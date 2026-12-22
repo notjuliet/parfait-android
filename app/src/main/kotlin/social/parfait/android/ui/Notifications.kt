@@ -46,6 +46,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
@@ -291,7 +293,7 @@ fun NotificationsScreen(state: NotificationsState, actions: PostActions, interac
                     Box(Modifier.drawWithContent {
                         drawContent()
                         if (!row.isRead) drawRect(colors.gold, size = Size(3.dp.toPx(), size.height))
-                    }) {
+                    }.semantics { if (!row.isRead) stateDescription = "New" }) {
                         val post = row.post
                         if (row.reason.isConversation && post != null) {
                             PostRow(post, actions, interactions, said = row.reason.symbol to saidOver(row, post))

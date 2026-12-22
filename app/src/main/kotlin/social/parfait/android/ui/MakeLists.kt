@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,16 +26,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -59,6 +61,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,20 +118,20 @@ internal fun EditorSheet(
     val held = changed || busy
     if (leaving) AskToDiscard({ leaving = false }, close)
     ModalBottomSheet(
-        { if (!busy) leave() }, sheetState = wholeSheet(),
+        close, sheetState = wholeSheet(held),
         containerColor = colors.paper, dragHandle = null, sheetGesturesEnabled = !held,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false, shouldDismissOnClickOutside = !held),
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !held, shouldDismissOnClickOutside = !held),
     ) {
-        BackHandler { if (!busy) leave() }
+        BackHandler(held) { if (!busy) leave() }
         Column(Modifier.fillMaxHeight().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (cancellable) TextButton(leave, enabled = !busy) { Text("Cancel") } else Spacer(Modifier.width(72.dp))
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.ink, textAlign = TextAlign.Center)
+                Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, color = colors.ink, textAlign = TextAlign.Center)
                 Button(act, enabled = enabled && !busy, colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper), shapes = ButtonDefaults.shapes()) {
                     if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = colors.paper, strokeWidth = 2.dp) else Text(action)
                 }
             }
-            HorizontalDivider(color = colors.line)
+            Hairline()
             content()
         }
     }
@@ -155,29 +160,12 @@ fun reread(scope: CoroutineScope, load: suspend () -> Unit) {
 
 /** What's been changed and not saved, asked about before it's let go of. */
 @Composable
-private fun AskToDiscard(dismiss: () -> Unit, discard: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = dismiss,
-        title = { Text("Discard your changes?") },
-        confirmButton = { TextButton({ dismiss(); discard() }) { Text("Discard", color = Parfait.colors.live) } },
-        dismissButton = { TextButton(dismiss) { Text("Keep editing") } },
-        containerColor = Parfait.colors.paper,
-    )
-}
+internal fun AskToDiscard(dismiss: () -> Unit, discard: () -> Unit) =
+    Confirm("Discard your changes?", null, "Discard", dismiss, cancel = "Keep editing", confirm = discard)
 
 /** Throwing away, asked first: it can't be undone. */
 @Composable
-private fun AskToDelete(what: String, said: String, dismiss: () -> Unit, delete: () -> Unit) {
-    val colors = Parfait.colors
-    AlertDialog(
-        onDismissRequest = dismiss,
-        title = { Text("Delete $what?") },
-        text = { Text(said, color = colors.muted) },
-        confirmButton = { TextButton(delete) { Text("Delete", color = colors.live) } },
-        dismissButton = { TextButton(dismiss) { Text("Cancel") } },
-        containerColor = colors.paper,
-    )
-}
+private fun AskToDelete(what: String, said: String, dismiss: () -> Unit, delete: () -> Unit) = Confirm("Delete $what?", said, "Delete", dismiss, confirm = delete)
 
 /**
  * Making a list, or changing one of yours, as on the web and the iOS app: its picture, name and words, and for a new one,
@@ -250,7 +238,7 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
         if (list == null) "New list" else "Edit list", if (list == null) "Make" else "Save", draft.fits && changed, busy, { close(false) }, ::save, changed = changed,
     ) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            error?.let { Text(it, color = colors.live, style = MaterialTheme.typography.bodyMedium) }
+            error?.let { Text(it, color = colors.liveInk, style = MaterialTheme.typography.bodyMedium) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)).background(colors.raised)
@@ -287,12 +275,15 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
             }
             // Its kind, for a new one: a list's kind is kept once it's made.
             if (list == null) {
-                Text("Kind", style = MaterialTheme.typography.titleSmall, color = colors.goldInk)
+                Text("Kind", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = colors.faint)
                 for ((value, word, about) in listOf(
                     Triple(false, "To read", "Its posts can be read as a feed."),
                     Triple(true, "To mute or block", "Everyone on it can be muted or blocked at once."),
                 )) {
-                    Row(Modifier.fillMaxWidth().clickable { moderation = value }, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(moderation == value, role = Role.RadioButton) { moderation = value },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         RadioButton(moderation == value, null)
                         Column(Modifier.padding(start = 8.dp)) {
                             Text(word, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
@@ -302,7 +293,7 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
                 }
             } else {
                 Spacer(Modifier.size(12.dp))
-                TextButton({ deleting = true }, enabled = !busy) { Text("Delete list", color = colors.live) }
+                TextButton({ deleting = true }, enabled = !busy) { Text("Delete list", color = colors.liveInk) }
             }
         }
     }
@@ -345,9 +336,13 @@ fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActi
     val did = account.viewer ?: return
     val client = account.repo
     val colors = Parfait.colors
-    var words by remember { mutableStateOf("") }
-    var found by remember { mutableStateOf<List<ProfileBasic>>(emptyList()) }
+    val field = rememberTextFieldState()
+    val words = field.text.toString()
+    // Those found for what's typed: none yet, till they've been looked for; and whether they couldn't be.
+    var found by remember { mutableStateOf<List<ProfileBasic>?>(null) }
     var failed by remember { mutableStateOf(false) }
+    // What couldn't be done, said here: under the sheet, it wouldn't be seen.
+    var refused by remember { mutableStateOf<String?>(null) }
     // Everyone on it up front, so whoever is already shows ticked, and none is put on it twice.
     val known = rememberFetched(people) { true.takeIf { people.all(account) } }
     val pending = remember { mutableStateMapOf<String, Boolean>() }
@@ -357,36 +352,35 @@ fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActi
         val typed = words.trim()
         failed = false
         if (typed.isEmpty()) {
-            found = emptyList()
+            found = null
             return@LaunchedEffect
         }
         // Once typing stops.
         delay(250)
         val matching = quietly { account.client.searchPeople(typed, limit = 25) }
-        found = matching.orEmpty()
+        found = matching
         failed = matching == null
     }
     EditorSheet("Add people to $name", "Done", true, false, close, close, cancellable = false) {
-        OutlinedTextField(
-            words, { words = it }, Modifier.fillMaxWidth().padding(16.dp).focusRequester(focus), singleLine = true,
-            leadingIcon = { Icon(Icons.Search, null) }, placeholder = { Text("Search people") },
-        )
+        FindField(field, "Search people", Modifier.padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(focus))
+        refused?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk) }
         if (known.value == null) return@EditorSheet known.Shown("Couldn't load who's on it") {}
-        most?.let { Text("${people.places.size} of $it", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint) }
+        most?.let { Text("${people.places.size} of $it", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint) }
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
-            if (found.isEmpty()) item("none") {
+            if (failed || found?.isEmpty() == true) item("none") {
                 Text(
-                    if (words.isBlank()) "Search for someone to add." else if (failed) "Couldn't look for them." else "No one found.",
-                    Modifier.padding(20.dp), color = colors.faint,
+                    if (failed) "Couldn't look for them." else "No one found.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.bodyLarge, color = colors.faint,
                 )
             }
-            items(found, key = { it.did }) { who ->
+            items(found.orEmpty(), key = { it.did }) { who ->
                 val item = people.places[who.did]
                 val on = item != null
                 val full = most != null && people.places.size >= most
                 Row(
-                    Modifier.fillMaxWidth().clickable(enabled = pending[who.did] != true && (on || !full)) {
+                    Modifier.fillMaxWidth().toggleable(on, enabled = pending[who.did] != true && (on || !full), role = Role.Checkbox) {
                         pending[who.did] = true
+                        refused = null
                         actions.model.act {
                             try {
                                 if (item != null) {
@@ -398,7 +392,7 @@ fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActi
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
-                                actions.say(if (on) "Couldn't take them off" else "Couldn't add them")
+                                refused = if (on) "Couldn't take ${who.name} off" else "Couldn't add ${who.name}"
                             } finally {
                                 pending.remove(who.did)
                             }
@@ -476,7 +470,7 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
         changed = changed,
     ) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            error?.let { Text(it, color = colors.live, style = MaterialTheme.typography.bodyMedium) }
+            error?.let { Text(it, color = colors.liveInk, style = MaterialTheme.typography.bodyMedium) }
             OutlinedTextField(
                 name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true,
                 placeholder = { Text("Artists to follow, My friends…") },
@@ -490,14 +484,14 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
                 Text("Too long: a name takes ${PackLimits.NAME} characters, its words ${PackLimits.DESCRIPTION}.", style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
             }
             Row {
-                Text("Feeds", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = colors.goldInk)
+                Text("Feeds", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = colors.faint)
                 Text("${feeds.size} of ${PackLimits.FEEDS}", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
             }
             if (choices.isEmpty()) Text("Feeds you save can be added here.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
             for (feed in choices) {
                 val on = feed.uri in feeds
                 Row(
-                    Modifier.fillMaxWidth().clickable(enabled = on || feeds.size < PackLimits.FEEDS) {
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, enabled = on || feeds.size < PackLimits.FEEDS, role = Role.Checkbox) {
                         feeds = if (on) feeds - feed.uri else feeds + feed.uri
                     },
                     verticalAlignment = Alignment.CenterVertically,
@@ -508,7 +502,7 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
             }
             if (pack != null) {
                 Spacer(Modifier.size(12.dp))
-                TextButton({ deleting = true }, enabled = !busy) { Text("Delete starter pack", color = colors.live) }
+                TextButton({ deleting = true }, enabled = !busy) { Text("Delete starter pack", color = colors.liveInk) }
             }
         }
     }

@@ -24,10 +24,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -37,7 +39,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +72,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -196,12 +199,12 @@ fun FollowPill(profile: ProfileDetailed, actions: PostActions, interactions: Int
                         leadingIcon = { RadioButton(told == choice, null) },
                     )
                 }
-                HorizontalDivider(color = colors.line)
+                Hairline()
             }
             DropdownMenuItem(
-                { MenuText("Unfollow", color = colors.live) },
+                { MenuText("Unfollow", color = colors.liveInk) },
                 { open = false; actions.model.act { interactions.toggleFollow(who, account, actions.say) } },
-                leadingIcon = { Icon(Icons.RemovePerson, null, Modifier.size(20.dp), tint = colors.live) },
+                leadingIcon = { Icon(Icons.RemovePerson, null, Modifier.size(20.dp), tint = colors.liveInk) },
             )
         }
     }
@@ -241,7 +244,7 @@ fun ProfileMore(profile: ProfileDetailed, actions: PostActions, interactions: In
             // Your other accounts, to see them as one of those instead, as the web and the iOS app offer.
             val others = actions.openAs
             if (others.isNotEmpty()) {
-                HorizontalDivider(color = colors.line)
+                Hairline()
                 Text("Open as", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
                 for (each in others) {
                     DropdownMenuItem(
@@ -252,7 +255,7 @@ fun ProfileMore(profile: ProfileDetailed, actions: PostActions, interactions: In
                 }
             }
             if (other) {
-                HorizontalDivider(color = colors.line)
+                Hairline()
                 DropdownMenuItem(
                     { MenuText(if (stands.muted) "Unmute account" else "Mute account") },
                     { open = false; actions.model.act { interactions.toggleMute(who, account, actions.say) } },
@@ -284,9 +287,9 @@ fun ProfileMore(profile: ProfileDetailed, actions: PostActions, interactions: In
                     )
                 } else {
                     DropdownMenuItem(
-                        { MenuText("Block account", color = colors.live) },
+                        { MenuText("Block account", color = colors.liveInk) },
                         { open = false; asking = ProfileAsking.Block },
-                        leadingIcon = { Icon(Icons.Block, null, Modifier.size(20.dp), tint = colors.live) },
+                        leadingIcon = { Icon(Icons.Block, null, Modifier.size(20.dp), tint = colors.liveInk) },
                     )
                 }
             }
@@ -320,6 +323,8 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
     // Their place on each list, as changed here since it was read: by the list, the item's address, or none.
     val places = remember { mutableStateMapOf<String, String?>() }
     var making by remember { mutableStateOf(false) }
+    // What couldn't be done, said here: under the sheet, it wouldn't be seen.
+    var refused by remember { mutableStateOf<String?>(null) }
     if (making) {
         ListEditor(null, actions, adding = who) { made ->
             making = false
@@ -328,11 +333,12 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
     }
     ModalBottomSheet(close, sheetState = wholeSheet(), containerColor = colors.paper) {
         Column(Modifier.fillMaxHeight().navigationBarsPadding()) {
-            Text("Add to lists", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge, color = colors.ink)
+            Text("Add to lists", Modifier.padding(horizontal = 20.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = colors.ink)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("@${who.handle}", Modifier.padding(horizontal = 20.dp, vertical = 2.dp).weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                 if (lists.value != null) TextButton({ making = true }, Modifier.padding(end = 8.dp)) { Text("New list") }
             }
+            refused?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk) }
             lists.Shown("Couldn't load your lists.") { shown ->
                 if (shown.isEmpty()) Text(
                     "You haven't made any lists yet.", Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium, color = colors.muted,
@@ -342,8 +348,9 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
                         val item = if (list.uri in places) places[list.uri] else membership.item
                         val on = item != null
                         Row(
-                            Modifier.fillMaxWidth().clickable(enabled = item != "pending") {
-                                val did = account.viewer ?: return@clickable
+                            Modifier.fillMaxWidth().toggleable(on, enabled = item != "pending", role = Role.Checkbox) {
+                                val did = account.viewer ?: return@toggleable
+                                refused = null
                                 if (on) {
                                     places[list.uri] = null
                                     actions.model.act {
@@ -353,7 +360,7 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
                                             throw cancelled
                                         } catch (_: Exception) {
                                             places[list.uri] = item
-                                            actions.say("Couldn't take them off ${list.name}")
+                                            refused = "Couldn't take them off ${list.name}"
                                         }
                                     }
                                 } else {
@@ -365,7 +372,7 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
                                             throw cancelled
                                         } catch (_: Exception) {
                                             places[list.uri] = null
-                                            actions.say("Couldn't put them on ${list.name}")
+                                            refused = "Couldn't put them on ${list.name}"
                                         }
                                     }
                                 }
@@ -373,7 +380,7 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised), contentAlignment = Alignment.Center) {
-                                if (list.avatar != null) AsyncImage(list.avatar, null, Modifier.fillMaxSize())
+                                if (list.avatar != null) SmallPicture(list.avatar, Modifier.fillMaxSize())
                                 else Icon(Icons.List, null, Modifier.size(20.dp), tint = colors.muted)
                             }
                             Spacer(Modifier.width(PostSize.GAP.dp))
@@ -396,7 +403,7 @@ fun MadeRow(picture: String?, sign: ImageVector, name: String, about: String, op
     val colors = Parfait.colors
     Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(PostSize.AVATAR.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised), contentAlignment = Alignment.Center) {
-            if (picture != null) AsyncImage(picture, null, Modifier.fillMaxSize())
+            if (picture != null) SmallPicture(picture, Modifier.fillMaxSize())
             else Icon(sign, null, Modifier.size(20.dp), tint = colors.muted)
         }
         Spacer(Modifier.width(PostSize.GAP.dp))
@@ -436,7 +443,10 @@ fun <T> MadeList(made: Fetched<List<T>>, empty: String, header: @Composable () -
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MediaWall(state: FeedState, actions: PostActions, interactions: Interactions, header: @Composable () -> Unit, bottom: Int) {
+fun MediaWall(
+    state: FeedState, actions: PostActions, interactions: Interactions, header: @Composable () -> Unit, bottom: Int,
+    grid: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
+) {
     val account = actions.account
     val colors = Parfait.colors
     val scope = rememberCoroutineScope()
@@ -446,7 +456,6 @@ fun MediaWall(state: FeedState, actions: PostActions, interactions: Interactions
         if (state.slices.isEmpty()) state.refresh(account)
     }
     val tiles = remember(state.slices) { state.slices.mapNotNull { MediaTile.of(it.item.post) }.distinctBy { it.id } }
-    val grid = rememberLazyStaggeredGridState()
     val scrolled = remember(grid) { Scrolled(grid) }
     ReadsOn(scrolled, 9, { state.slices.size.takeIf { !state.loading && state.error == null } }) { state.more(account) }
     Refreshing(state.refreshing, { state.refresh(account) }, scrolled = scrolled) {
@@ -616,6 +625,9 @@ class ProfileState(val actor: String) {
     /** Each kind of their posts, as it was left: switching back finds it where it was. */
     val feeds = Section.entries.mapNotNull { section -> section.filter?.let { section to FeedState.author(actor, it) } }.toMap()
 
+    /** Where the wall of their media is read to. */
+    val wall = LazyStaggeredGridState()
+
     /** What the account's liked: Bluesky shows an account its own likes alone. */
     val likes = FeedState(FeedTuning.NONE, asked = true) { account, cursor -> account.client.ownLikes(account.did, cursor) }
 
@@ -774,7 +786,7 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
                 if (change == null) slices else FeedSlice.pinning(slices, change.post)
             }
             ProfileState.Section.REPLIES -> FeedList(state.feeds.getValue(section), actions, interactions, bottom = bottom)
-            ProfileState.Section.MEDIA -> MediaWall(state.feeds.getValue(section), actions, interactions, none, bottom)
+            ProfileState.Section.MEDIA -> MediaWall(state.feeds.getValue(section), actions, interactions, none, bottom, state.wall)
             ProfileState.Section.LIKES -> KeptPosts(state.likes, interactions.likedHere, interactions::isUnliked, actions, interactions, bottom)
             ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "No feeds.", none, bottom, readMade) { feed -> FeedRow(feed, actions) }
             ProfileState.Section.LISTS -> MadeList(state.madeLists, "No lists.", none, bottom, readMade) { list ->
@@ -787,7 +799,7 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
                 state.madePacks, "No starter packs.",
                 if ((state.profile?.basic?.did ?: state.actor) != account.did || account.isGuest) none else ({
                     NewRow("New starter pack") { makingPack = true }
-                    HorizontalDivider(color = Parfait.colors.line)
+                    Hairline()
                 }),
                 bottom, readMade,
             ) { pack ->

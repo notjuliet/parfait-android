@@ -154,9 +154,15 @@ data class Draft(
 
     val isReply: Boolean get() = reply != null
 
-    /** Whether there's anything in it to keep: words, pictures or a video, or a post quoted. */
-    val worthKeeping: Boolean
-        get() = Compose.trimmed(text).isNotEmpty() || quote != null || images.isNotEmpty() || video != null || gif != null || elsewhere != null
+    /** Whether there's anything in it to post: words, pictures or a video, or a post quoted. */
+    val hasSomethingToPost: Boolean
+        get() = Compose.trimmed(text).isNotEmpty() || quote != null || images.isNotEmpty() || video != null || gif != null
+
+    /** Whether there's anything in it to keep: that, or pictures still on the device it was written on. */
+    val worthKeeping: Boolean get() = hasSomethingToPost || elsewhere != null
+
+    /** Whether the pictures it was written with are on another device, and none have been added here: it'd go without them. */
+    val leavesPictures: Boolean get() = elsewhere != null && images.isEmpty() && video == null && gif == null
 
     /** Whether it can take a GIF: nothing else of its kind in it yet. */
     val canAddGif: Boolean get() = images.isEmpty() && video == null && gif == null
@@ -165,7 +171,7 @@ data class Draft(
     val roomForImages: Int get() = if (video == null && gif == null) maxOf(0, ImageLimits.MAX_COUNT - images.size) else 0
 
     /** Whether it could be sent as it is, alone: something in it, and not too long. */
-    val canSend: Boolean get() = worthKeeping && Compose.remaining(text) >= 0
+    val canSend: Boolean get() = hasSomethingToPost && Compose.remaining(text) >= 0
 
     companion object {
         /** Where a reply to a post is kept: one per post, found again from the post. */
@@ -255,7 +261,7 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
     }
 
     /** What goes out: the first post, and those after it with anything in them. */
-    fun outgoing(id: String): List<Draft> = parts(id).filterIndexed { index, draft -> index == 0 || draft.worthKeeping }
+    fun outgoing(id: String): List<Draft> = parts(id).filterIndexed { index, draft -> index == 0 || draft.hasSomethingToPost }
 
     /** Whether there's anything in a draft to keep, in any of its posts. */
     fun worthKeeping(id: String): Boolean = parts(id).any { it.worthKeeping }
@@ -264,7 +270,7 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
     fun canSend(id: String): Boolean {
         val going = outgoing(id)
         val first = going.firstOrNull() ?: return false
-        if (!first.worthKeeping) return false
+        if (!first.hasSomethingToPost) return false
         return going.all { it.sent != null || Compose.remaining(it.text) >= 0 }
     }
 
@@ -391,6 +397,8 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
             if (remoteId != null && remoteId !in seen) {
                 // Sent or thrown away elsewhere, and unchanged here since: gone here too.
                 if (before != null && remoteId !in before || changedHere(draft.id, device)) continue
+                // Only just kept there: Bluesky's list takes a while to have it.
+                if (draft.syncedAt?.let { Duration.between(it, Instant.now()) < DraftSync.LAG } == true) continue
                 dropped += parts(draft.id)
                 discard(draft.id)
             } else if (remoteId == null && worthKeeping(draft.id)) {
@@ -456,6 +464,9 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
 object DraftSync {
     /** How much later than its last sending here a draft on Bluesky must be to count as changed there. */
     const val SKEW_MILLIS = 5_000L
+
+    /** How long after a draft's last kept on Bluesky its list may still not have it. */
+    val LAG: Duration = Duration.ofMinutes(5)
 
     /** A draft as Bluesky lists it. */
     data class View(val id: String, val draft: Body, val updatedAt: Instant) {
@@ -578,16 +589,22 @@ object DraftSync {
     }
 }
 
-/** Every draft the account has on Bluesky, a page at a time. */
-suspend fun XrpcClient.remoteDrafts(): List<DraftSync.View> {
+/**
+ * Every draft the account has on Bluesky, a page at a time.
+ * @param known Those thought to be there, for a first page that isn't full, with all of them in it, to be taken as the
+ *   last. One missing would be taken as thrown away, so Bluesky's asked on then, as it always is without them.
+ */
+suspend fun XrpcClient.remoteDrafts(known: Set<String>? = null): List<DraftSync.View> {
+    val most = 100
     val found = mutableListOf<DraftSync.View>()
     val seen = mutableSetOf<String>()
     var cursor: String? = null
     repeat(5) {
-        val page = query("app.bsky.draft.getDrafts", "limit" to 100, "cursor" to cursor)
+        val page = query("app.bsky.draft.getDrafts", "limit" to most, "cursor" to cursor)
         // A cursor can come back with the same page again: each draft once, and done once a page brings nothing new.
         val fresh = page.arr("drafts").lenient(DraftSync.View::read).filter { seen.add(it.id) }
         found += fresh
+        if (known != null && (page.arr("drafts")?.size ?: 0) < most && seen.containsAll(known)) return found
         val next = page.str("cursor")
         if (next == null || next == cursor || fresh.isEmpty()) return found
         cursor = next

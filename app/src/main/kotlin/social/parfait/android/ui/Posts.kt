@@ -71,7 +71,9 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.FirstBaseline
@@ -296,6 +298,13 @@ private val compactFormat = ThreadLocal.withInitial { CompactDecimalFormat.getIn
 /** A count as it fits under a post: 12, 1.2K, 34K. */
 fun compact(count: Int): String = if (count < 1000) count.toString() else compactFormat.get()!!.format(count)
 
+/** A person's, a feed's or a list's picture at the size it's kept at for rows and signs: whole, it's ten times as much to load. */
+private fun small(url: String) = url.replace("/img/avatar/plain/", "/img/avatar_thumbnail/plain/")
+
+/** A feed's, a list's or a page's picture drawn small, filling the room it's given. */
+@Composable
+fun SmallPicture(url: String?, modifier: Modifier = Modifier) = AsyncImage(url?.let(::small), null, modifier, contentScale = ContentScale.Crop)
+
 /**
  * Someone's picture, round; a grey disc until it's there, or if they have none, the name's initial on it where there's
  * room and a name's given. Streaming now (`live`): ringed in red, and with room for it, tagged LIVE, as Bluesky marks
@@ -314,7 +323,7 @@ fun Avatar(url: String?, size: Int, hidden: Boolean = false, modifier: Modifier 
             when {
                 // The small one Bluesky's CDN already keeps, below the large sizes, as the web shows it.
                 url != null && !hidden -> AsyncImage(
-                    if (size < 64) url.replace("/img/avatar/plain/", "/img/avatar_thumbnail/plain/") else url, null,
+                    if (size < 64) small(url) else url, null,
                     Modifier.matchParentSize(), contentScale = ContentScale.Crop,
                 )
                 initial != null && size >= 26 -> Text(initial, fontSize = (size * 0.4f).sp, fontWeight = FontWeight.Medium, color = colors.faint)
@@ -515,6 +524,16 @@ val LocalShownHere = compositionLocalOf<Set<String>> { emptySet() }
 /** Whether the open post leaves out its pictures, link or quote: shown over its pictures, which are right above it. */
 val LocalOpenPostHidesEmbed = staticCompositionLocalOf { false }
 
+/** Whether a finger just put down goes on to scroll, rather than rest or tap: told as soon as it's one or the other. */
+private suspend fun AwaitPointerEventScope.scrolls(down: PointerInputChange): Boolean {
+    fun far(finger: PointerInputChange) = (finger.position - down.position).getDistance() > viewConfiguration.touchSlop
+    return withTimeoutOrNull(80) {
+        var finger = down
+        while (finger.pressed && !far(finger)) finger = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+        far(finger)
+    } ?: false
+}
+
 /** A post's own row, without the replies sent to it from here. */
 @Composable
 private fun PostItself(
@@ -558,11 +577,12 @@ private fun PostItself(
         Modifier
             .fillMaxWidth()
             .keptInSight(post.uri)
-            // Its conversation asked for as a finger comes down on it, before it's lifted: opened, it's that much nearer.
+            // Its conversation asked for as a finger rests on it or taps it, before it's opened: it's that much nearer. Not as
+            // one comes down to scroll.
             .pointerInput(post.uri) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    actions.lookAhead(post)
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (!scrolls(down)) actions.lookAhead(post)
                 }
             }
             .combinedClickable(onLongClickLabel = "More", onLongClick = { actions.onMenu(post, tell) }) { actions.openThread(post, answers) }
@@ -571,7 +591,10 @@ private fun PostItself(
                 val top = 12.dp.toPx() + if (note != null) noteHeight + 6.dp.toPx() else 0f
                 val width = 2.dp.toPx()
                 if (above) drawLine(colors.line, Offset(x, 0f), Offset(x, top - 4.dp.toPx()), width)
-                if (below) drawLine(colors.line, Offset(x, top + picture.dp.toPx() + 4.dp.toPx()), Offset(x, size.height), width)
+                // The picture made smaller for the strip coming under it, from as far down as that can start: no bit of the
+                // line between the two.
+                val gap = (if (shrunk) 8.dp else 4.dp).toPx()
+                if (below) drawLine(colors.line, Offset(x, top + picture.dp.toPx() + gap), Offset(x, size.height), width)
                 else if (!small) drawLine(colors.line, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
             }
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),

@@ -378,6 +378,8 @@ class LabelerDescriptionsTest {
         val later = client.moderation(preferences, "did:plc:me", kept)
         assertNotNull(later.definitions["did:plc:lab"]?.get("spam-ring"))
         assertTrue(later.definitionsStale)
+        // The same with nothing asked, as the app starts.
+        assertEquals(first, preferences.moderationAsKept("did:plc:me", kept))
     }
 
     @Test

@@ -204,9 +204,9 @@ class DraftSyncing(private val model: AppModel, private val keeping: Keeping, pr
         if (account.isGuest) return
         val client = account.client
         // Those there already: one that gets there while it's asked won't be in the answer.
-        val before = model.drafts.drafts.values.mapNotNull { it.remoteId }.toSet()
+        val before = model.drafts.drafts.values.filter { it.account == account.did }.mapNotNull { it.remoteId }.toSet()
         val views = try {
-            client.remoteDrafts()
+            client.remoteDrafts(known = before)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {

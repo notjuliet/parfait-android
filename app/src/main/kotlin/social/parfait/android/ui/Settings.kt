@@ -10,37 +10,41 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,9 +52,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +64,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -73,7 +76,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
@@ -166,7 +171,7 @@ fun SettingsScreen(actions: PostActions, bottom: Int) {
             if (!opensLinks) SettingsRow("Open Bluesky links here") { context.openLinkSettings() }
         }
         // Apart from the rest, as the iOS app has it: asked about first.
-        Box(Modifier.padding(top = 36.dp)) { WideButton("Sign out", color = colors.live) { leaving = true } }
+        Box(Modifier.padding(top = 36.dp)) { WideButton("Sign out", color = colors.liveInk) { leaving = true } }
         // What parfait does with what's yours: small, under the rest.
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.Center) {
             Text(
@@ -176,21 +181,16 @@ fun SettingsScreen(actions: PostActions, bottom: Int) {
         }
     }
     if (leaving) {
-        AlertDialog(
-            onDismissRequest = { leaving = false },
-            title = { Text("Sign out of ${account.name}?") },
-            text = { Text("Its drafts stay on this phone. Any other accounts stay signed in.", color = colors.muted) },
-            confirmButton = { TextButton({ leaving = false; actions.model.signOut(account) }) { Text("Sign out", color = colors.live) } },
-            dismissButton = { TextButton({ leaving = false }) { Text("Cancel") } },
-            containerColor = colors.paper,
-        )
+        Confirm("Sign out of ${account.name}?", "Its drafts stay on this phone. Any other accounts stay signed in.", "Sign out", { leaving = false }) {
+            actions.model.signOut(account)
+        }
     }
 }
 
 /** One part of the settings, under its name. */
 @Composable
 fun SettingsPartScreen(section: SettingsSection, actions: PostActions, bottom: Int) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = LocalPageTop.current + 8.dp, bottom = (bottom + 24).dp)) {
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(top = LocalPageTop.current + 8.dp, bottom = (bottom + 24).dp)) {
         SettingsTitle(section.title)
         when (section) {
             SettingsSection.APPEARANCE -> Appearance(actions.model)
@@ -212,7 +212,7 @@ fun SettingsPartScreen(section: SettingsSection, actions: PostActions, bottom: I
 // Rows
 
 @Composable
-private fun Line() = Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(Parfait.colors.line))
+private fun Line() = Hairline(Modifier.padding(vertical = 4.dp))
 
 /** How far in a settings page's words, rows, fields and buttons start, all of them: as the iOS app and the web have it. */
 const val SETTINGS_INSET = 16
@@ -221,7 +221,7 @@ const val SETTINGS_INSET = 16
 @Composable
 fun SettingsTitle(text: String) {
     Text(
-        text, Modifier.padding(start = SETTINGS_INSET.dp, end = SETTINGS_INSET.dp, top = 12.dp, bottom = 8.dp),
+        text, Modifier.padding(start = SETTINGS_INSET.dp, end = SETTINGS_INSET.dp, top = 12.dp, bottom = 8.dp).semantics { heading() },
         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold), color = Parfait.colors.ink,
     )
 }
@@ -230,7 +230,7 @@ fun SettingsTitle(text: String) {
 @Composable
 fun Heading(text: String) {
     Text(
-        text, Modifier.padding(start = SETTINGS_INSET.dp, end = SETTINGS_INSET.dp, top = 24.dp, bottom = 6.dp),
+        text, Modifier.padding(start = SETTINGS_INSET.dp, end = SETTINGS_INSET.dp, top = 24.dp, bottom = 6.dp).semantics { heading() },
         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Parfait.colors.faint,
     )
 }
@@ -284,10 +284,7 @@ fun Note(text: String) {
     )
 }
 
-/**
- * One of a few, side by side in a row of their own under what's chosen, as the iOS app's segmented choices: Material's
- * segmented buttons, the one chosen lit, no tick, so the words have the room.
- */
+/** One of a few, side by side in a row of their own under what's chosen, as the iOS app's segmented choices. */
 @Composable
 fun <T> SegmentedChoice(title: String, about: String?, choices: List<Pair<T, String>>, picked: T?, enabled: Boolean = true, pick: (T) -> Unit) {
     val colors = Parfait.colors
@@ -298,21 +295,32 @@ fun <T> SegmentedChoice(title: String, about: String?, choices: List<Pair<T, Str
     }
 }
 
-/** The choices themselves, across: one look wherever one of a few is picked this way, a label's as a setting's. */
+/**
+ * The choices themselves, across: one look wherever one of a few is picked this way, a label's as a setting's. Material's
+ * connected buttons, the one chosen lit and round, each giving a little as it's pressed.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun <T> SegmentedRow(choices: List<Pair<T, String>>, picked: T?, enabled: Boolean = true, pick: (T) -> Unit) {
     val colors = Parfait.colors
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+    fun lit(by: Float) = colors.ink.copy(alpha = by).compositeOver(colors.paper)
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         choices.forEachIndexed { index, (value, word) ->
-            SegmentedButton(
-                selected = value == picked, onClick = { if (value != picked) pick(value) },
-                shape = SegmentedButtonDefaults.itemShape(index, choices.size), enabled = enabled, icon = {},
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = colors.ink.copy(alpha = 0.1f), activeContentColor = colors.ink, activeBorderColor = colors.line,
-                    inactiveContainerColor = Color.Transparent, inactiveContentColor = colors.muted, inactiveBorderColor = colors.line,
-                    disabledActiveContainerColor = colors.ink.copy(alpha = 0.05f), disabledActiveContentColor = colors.faint,
-                    disabledActiveBorderColor = colors.line, disabledInactiveContentColor = colors.faint, disabledInactiveBorderColor = colors.line,
+            ToggleButton(
+                checked = value == picked, onCheckedChange = { if (value != picked) pick(value) }, enabled = enabled,
+                modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
+                shapes = when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    choices.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = colors.raised, contentColor = colors.muted,
+                    checkedContainerColor = lit(0.16f), checkedContentColor = colors.ink,
+                    // Not to be changed, which it is still shows.
+                    disabledContainerColor = if (value == picked) lit(0.1f) else colors.raised, disabledContentColor = colors.faint,
                 ),
+                contentPadding = PaddingValues(horizontal = 8.dp),
             ) { Text(word, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge) }
         }
     }
@@ -327,21 +335,16 @@ fun TickRow(title: String, on: Boolean, enabled: Boolean = true, toggle: () -> U
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = if (enabled || on) colors.ink else colors.faint)
-        if (on) Icon(Icons.Done, null, Modifier.size(20.dp), tint = colors.gold)
+        if (on) Tick(size = 20.dp)
     }
 }
 
 /** A field to find or write something in, as the iOS app has them in settings: plain, its line under it lit while typing. */
 @Composable
-fun SettingsField(value: String, change: (String) -> Unit, placeholder: String, done: () -> Unit = {}) {
+fun SettingsField(state: TextFieldState, placeholder: String, done: () -> Unit = {}) {
     val colors = Parfait.colors
     val type = MaterialTheme.typography
     var typing by remember { mutableStateOf(false) }
-    // What's typed, told as it changes; and set again from outside, cleared once something's been picked.
-    val state = rememberTextFieldState(value)
-    val changing by rememberUpdatedState(change)
-    LaunchedEffect(state) { snapshotFlow { state.text.toString() }.collect { changing(it) } }
-    LaunchedEffect(value) { if (state.text.toString() != value) state.setTextAndPlaceCursorAtEnd(value) }
     BasicTextField(
         state,
         Modifier.fillMaxWidth().padding(horizontal = SETTINGS_INSET.dp).heightIn(min = 48.dp).onFocusChanged { typing = it.isFocused }
@@ -374,16 +377,13 @@ fun WideButton(label: String, enabled: Boolean = true, color: Color = Parfait.co
 
 /** A part of the settings, or a page within one, a tap away: by name, a chevron saying it opens. */
 @Composable
-fun SettingsRow(title: String, about: String? = null, dot: Boolean = false, open: () -> Unit) {
+fun SettingsRow(title: String, dot: Boolean = false, open: () -> Unit) {
     val colors = Parfait.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = open).padding(horizontal = SETTINGS_INSET.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
-            about?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.faint) }
-        }
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = colors.ink)
         if (dot) Box(Modifier.padding(end = 10.dp).size(8.dp).background(colors.gold, CircleShape).semantics { contentDescription = "New" })
         Icon(Icons.Forward, null, Modifier.size(16.dp), tint = colors.faint)
     }
@@ -414,7 +414,7 @@ fun <T> MenuRow(title: String, choices: List<Pair<T, String>>, picked: T, enable
                 for ((value, word) in choices) {
                     DropdownMenuItem(
                         { MenuText(word) }, { open = false; if (value != picked) pick(value) },
-                        trailingIcon = { if (value == picked) Icon(Icons.Done, null, Modifier.size(18.dp), tint = colors.gold) },
+                        trailingIcon = { if (value == picked) Tick() },
                     )
                 }
             }
@@ -422,19 +422,16 @@ fun <T> MenuRow(title: String, choices: List<Pair<T, String>>, picked: T, enable
     }
 }
 
-/** Something switched on or off, with what it means under it where that needs saying. */
+/** Something switched on or off. */
 @Composable
-fun Toggle(title: String, about: String?, on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
+fun Toggle(title: String, on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
     val colors = Parfait.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(on, enabled, Role.Switch) { change(it) }
             .padding(horizontal = SETTINGS_INSET.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) colors.ink else colors.faint)
-            about?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.faint) }
-        }
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = if (enabled) colors.ink else colors.faint)
         Spacer(Modifier.width(12.dp))
         // The row's to tap, as one: the switch shows it.
         Switch(
@@ -468,15 +465,10 @@ private fun Appearance(model: AppModel) {
     SettingsGroup {
         SegmentedChoice("Theme", null, listOf(Theme.SYSTEM to "System", Theme.LIGHT to "Light", Theme.DARK to "Dark"), model.theme) { model.chooseTheme(it) }
         // Android's own: the hue of the phone's colours, the rest parfait's paper and ink.
-        Toggle("Android's colour", null, model.systemAccent) { model.chooseSystemAccent(it) }
+        Toggle("Android's colour", model.systemAccent) { model.chooseSystemAccent(it) }
         if (!model.systemAccent) AccentHue(model)
-        // Said only while the phone's own setting holds them still, as the iOS app does, when this being on would
-        // otherwise seem not to work.
-        val context = LocalContext.current
-        val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-        val phoneAutoplays = remember(lifecycle) { autoplays(context) }
-        Toggle("Autoplay videos and GIFs", if (phoneAutoplays) null else "Off while Android's Remove animations is on.", model.autoplay) { model.chooseAutoplay(it) }
-        Toggle("Left-handed", null, model.leftHanded) { model.chooseLeftHanded(it) }
+        Toggle("Autoplay videos and GIFs", model.autoplay) { model.chooseAutoplay(it) }
+        Toggle("Left-handed", model.leftHanded) { model.chooseLeftHanded(it) }
     }
 }
 
@@ -595,44 +587,33 @@ private fun Languages(model: AppModel) {
     val colors = Parfait.colors
     val translations = model.translations
     var reading by remember { mutableStateOf(translations.readLangs) }
-    var readQuery by remember { mutableStateOf("") }
+    val query = rememberTextFieldState()
     Heading("Your languages")
-    val readFound = found(readQuery, reading + Translations.phoneLangs + "en")
-    SettingsField(readQuery, { readQuery = it }, "Find a language") { readFound.firstOrNull()?.let { if (it !in reading) { reading = reading + it; translations.chooseReads(reading) }; readQuery = "" } }
+    val readFound = found(query.text.toString(), reading + Translations.phoneLangs + "en")
+    SettingsField(query, "Find a language") {
+        val first = readFound.firstOrNull() ?: return@SettingsField
+        if (first !in reading) {
+            reading = reading + first
+            translations.chooseReads(reading)
+        }
+        query.clearText()
+    }
     for (code in readFound) {
         val on = code in reading
         // The last one stays: there's always a language to translate into.
         TickRow(PostLanguages.name(code), on, enabled = !(on && reading.size == 1)) {
             reading = if (on) reading - code else reading + code
             translations.chooseReads(reading)
-            readQuery = ""
+            query.clearText()
         }
     }
     if (readFound.isEmpty()) Note("No language by that name.")
-    // Which they're translated into, among yours: in a line under them, changed from its menu, as the iOS app has it.
+    // Which they're translated into, among yours.
     val target = Translations.base(translations.target)
-    var choosing by remember { mutableStateOf(false) }
-    Row(Modifier.padding(start = SETTINGS_INSET.dp, end = SETTINGS_INSET.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Posts in other languages are translated into ", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
-        Box {
-            Text(
-                PostLanguages.name(target), Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Change") { choosing = true },
-                style = MaterialTheme.typography.bodyMedium, color = colors.goldInk,
-            )
-            Menu(choosing, { choosing = false }) {
-                for (code in reading) {
-                    DropdownMenuItem(
-                        { MenuText(PostLanguages.name(code)) },
-                        {
-                            choosing = false
-                            // The phone's own needs no choosing: none chosen is it.
-                            translations.chooseInto(if (Translations.base(code) == Translations.base(Locale.getDefault().language)) null else code)
-                        },
-                        trailingIcon = { if (Translations.base(code) == target) Icon(Icons.Done, null, Modifier.size(18.dp), tint = colors.gold) },
-                    )
-                }
-            }
-        }
+    Hairline(Modifier.padding(start = SETTINGS_INSET.dp))
+    MenuRow("Translate posts into", reading.map { it to PostLanguages.name(it) }, reading.firstOrNull { Translations.base(it) == target } ?: target) { code ->
+        // The phone's own needs no choosing: none chosen is it.
+        translations.chooseInto(code.takeIf { Translations.base(it) != Translations.base(Locale.getDefault().language) })
     }
 }
 
@@ -655,9 +636,9 @@ private fun FollowingSettings(actions: PostActions) = OnceRead(actions) {
     }
     // What it shows, each named for what's kept, as on the web.
     SettingsGroup {
-        Toggle("Replies", null, !view.hideReplies) { change(view.copy(hideReplies = !it)) }
-        Toggle("Reposts", null, !view.hideReposts) { change(view.copy(hideReposts = !it)) }
-        Toggle("Quote posts", null, !view.hideQuotePosts) { change(view.copy(hideQuotePosts = !it)) }
+        Toggle("Replies", !view.hideReplies) { change(view.copy(hideReplies = !it)) }
+        Toggle("Reposts", !view.hideReposts) { change(view.copy(hideReposts = !it)) }
+        Toggle("Quote posts", !view.hideQuotePosts) { change(view.copy(hideQuotePosts = !it)) }
     }
 }
 
@@ -733,7 +714,7 @@ private fun ContentFilters(actions: PostActions) = OnceRead(actions) {
     var adult by remember { mutableStateOf(moderation?.adultContentEnabled ?: false) }
     val chosen = remember { mutableStateOf(moderation?.globalLabelPreferences ?: emptyMap()) }
     SettingsGroup {
-        Toggle("Allow adult content", null, adult) { on ->
+        Toggle("Allow adult content", adult) { on ->
             val was = adult
             adult = on
             saving(actions, { adult = was }) { account.repo.setAdultContent(on) }
@@ -770,7 +751,8 @@ private fun MutedWords(actions: PostActions) {
     val colors = Parfait.colors
     val client = account.repo
     val muted = rememberFetched(account.did) { client.mutedWords() }
-    var typed by remember { mutableStateOf("") }
+    val field = rememberTextFieldState()
+    val typed = field.text.toString()
     var tagsOnly by remember { mutableStateOf(false) }
     var notFollowing by remember { mutableStateOf(false) }
     var lasting by remember { mutableStateOf(durations.first()) }
@@ -791,15 +773,15 @@ private fun MutedWords(actions: PostActions) {
             val word = MutedWord(value = value, inText = !tagsOnly, excludesFollowing = notFollowing, expiresAt = lasting.second?.let { Instant.now() + it })
             change(listOf(word) + now) { client.mute(word) }
         }
-        typed = ""
+        field.clearText()
     }
     // What to mute, as the iOS app asks it: the word, where it's looked for, for how long, and whether from people you
     // follow too; then muting it.
-    SettingsField(typed, { typed = it }, "Word, phrase or #tag") { mute() }
+    SettingsField(field, "Word, phrase or #tag") { mute() }
     SettingsGroup {
         SegmentedChoice("Look in", null, listOf(false to "Text and tags", true to "Tags only"), tagsOnly) { tagsOnly = it }
         SegmentedChoice("For", null, durations.map { it to it.first }, lasting) { lasting = it }
-        Toggle("From people you follow too", null, !notFollowing) { notFollowing = !it }
+        Toggle("From people you follow too", !notFollowing) { notFollowing = !it }
     }
     Box(Modifier.padding(top = 4.dp)) { WideButton("Mute", enabled = typed.isNotBlank() && muted.value != null) { mute() } }
     Heading("Muted")
@@ -866,7 +848,7 @@ private fun Labelers(actions: PostActions) = OnceRead(actions) {
                         TextButton({
                             gone = gone + who.did
                             saving(actions, { gone = gone - who.did }) { account.repo.setLabeler(who.did, false) }
-                        }) { Text("Unsubscribe", color = colors.live) }
+                        }) { Text("Unsubscribe", color = colors.liveInk) }
                     } else {
                         Text("Always on", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                     }
@@ -899,7 +881,7 @@ private fun ModerationListRow(list: ListInfo, actions: PostActions) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised), contentAlignment = Alignment.Center) {
-            if (list.avatar != null) coil3.compose.AsyncImage(list.avatar, null, Modifier.fillMaxSize())
+            if (list.avatar != null) SmallPicture(list.avatar, Modifier.fillMaxSize())
             else Icon(Icons.List, null, Modifier.size(20.dp), tint = colors.muted)
         }
         Spacer(Modifier.width(PostSize.GAP.dp))

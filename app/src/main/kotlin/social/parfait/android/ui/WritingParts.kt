@@ -3,6 +3,7 @@ package social.parfait.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,26 +25,29 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -53,8 +57,11 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,15 +94,20 @@ import social.parfait.kit.quietly
 @Composable
 internal fun GifPicker(close: () -> Unit, pick: (Draft.Gif) -> Unit) {
     val colors = Parfait.colors
-    var query by remember { mutableStateOf("") }
+    val field = rememberTextFieldState()
+    val query = field.text.toString()
     val found = remember { mutableStateListOf<Draft.Gif>() }
     var next by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
+    // Being looked for: from the start, and as what's typed changes; and asked again, after a failure.
+    var looking by remember { mutableStateOf(true) }
+    var tries by remember { mutableIntStateOf(0) }
     val grid = rememberLazyStaggeredGridState()
     val region = LocalConfiguration.current.locales[0].country.takeIf { it.isNotEmpty() }
-    LaunchedEffect(query) {
+    LaunchedEffect(query, tries) {
         delay(if (query.isEmpty()) 0 else 350)
         failure = null
+        looking = true
         try {
             val page = Gifs.find(query, region = region)
             found.clear()
@@ -106,7 +118,9 @@ internal fun GifPicker(close: () -> Unit, pick: (Draft.Gif) -> Unit) {
             throw cancelled
         } catch (error: Exception) {
             failure = trouble(error, "Couldn't load GIFs.")
+            found.clear()
         }
+        looking = false
     }
     LaunchedEffect(grid, query) {
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.distinctUntilChanged().collect { last ->
@@ -122,13 +136,18 @@ internal fun GifPicker(close: () -> Unit, pick: (Draft.Gif) -> Unit) {
     }
     ModalBottomSheet(onDismissRequest = close, sheetState = wholeSheet(), containerColor = colors.paper) {
         Column(Modifier.fillMaxHeight().imePadding()) {
-            OutlinedTextField(
-                query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
-                leadingIcon = { Icon(Icons.Search, null, Modifier.size(20.dp), tint = Parfait.colors.muted) }, placeholder = { Text("Search GIFs") },
-            )
-            failure?.let { Text(it, Modifier.padding(16.dp), color = colors.muted) }
-            LazyVerticalStaggeredGrid(
-                StaggeredGridCells.Fixed(2), Modifier.weight(1f).padding(horizontal = 12.dp), state = grid,
+            FindField(field, "Search GIFs", Modifier.padding(horizontal = 16.dp))
+            if (found.isEmpty()) {
+                val failed = failure
+                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        failed != null -> TryAgain(failed) { tries++ }
+                        looking -> Waiting()
+                        else -> Text("No GIFs found.", style = MaterialTheme.typography.bodyLarge, color = colors.faint)
+                    }
+                }
+            } else LazyVerticalStaggeredGrid(
+                StaggeredGridCells.Fixed(2), Modifier.weight(1f).padding(horizontal = 16.dp), state = grid,
                 verticalItemSpacing = 6.dp, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(vertical = 12.dp),
             ) {
@@ -155,34 +174,33 @@ internal fun LanguageMenu(
     default: List<String>? = null, setDefault: ((List<String>?) -> Unit)? = null,
 ) {
     val colors = Parfait.colors
-    var query by remember(open) { mutableStateOf("") }
+    val field = remember(open) { TextFieldState() }
+    val query = field.text.toString()
     val likely = remember(open) { (chosen + recent + Locale.getDefault().language + "en").distinct() }
     val shown = if (query.isBlank()) likely
     else PostLanguages.all.filter { (code, name) -> name.contains(query, true) || PostLanguages.name(code).contains(query, true) || code.equals(query, true) }.map { it.first }.take(30)
     Menu(open, close, Modifier.width(260.dp)) {
-        Text("Written in", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
-        OutlinedTextField(
-            query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), singleLine = true,
-            placeholder = { Text("Find a language") },
-        )
+        MenuHeading("Written in")
+        FindField(field, "Find a language", Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         for (code in shown) {
             val on = code in chosen
             DropdownMenuItem(
                 { MenuText(PostLanguages.name(code), color = colors.ink) },
                 { choose(if (on) chosen - code else chosen + code) },
                 enabled = !(on && chosen.size == 1) && (on || chosen.size < PostLanguages.MOST),
-                trailingIcon = { if (on) Icon(Icons.Done, "Chosen", Modifier.size(18.dp), tint = colors.gold) },
+                trailingIcon = { if (on) Tick("Chosen") },
             )
         }
-        Text("Up to ${PostLanguages.MOST}.", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.faint)
+        // Why the rest can't be, once they can't.
+        if (chosen.size >= PostLanguages.MOST) MenuHeading("Up to ${PostLanguages.MOST}")
         // These, every post's from now on, rather than the last post's, as the iOS app has it.
         if (setDefault != null) {
-            HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = colors.line)
+            Hairline(Modifier.padding(horizontal = 12.dp))
             val starting = default?.toSet() == chosen.toSet()
             DropdownMenuItem(
                 { Text("Use as default", style = MaterialTheme.typography.bodyMedium, color = colors.muted) },
                 { setDefault(if (starting) null else chosen) },
-                trailingIcon = { if (starting) Icon(Icons.Done, "Default", Modifier.size(18.dp), tint = colors.gold) },
+                trailingIcon = { if (starting) Tick("Default") },
             )
         }
     }
@@ -203,14 +221,11 @@ fun GatesMenu(
     val lists by produceState<List<ListInfo>>(emptyList(), account.did, open) {
         if (open) quietly { account.client.lists(account.did).first.filter { !it.isModeration } }?.let { value = it }
     }
-    val heading: @Composable (String) -> Unit = { words ->
-        Text(words, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
-    }
     val tick: @Composable (String, Boolean, () -> Unit) -> Unit = { words, on, pick ->
         DropdownMenuItem(
             { MenuText(words, maxLines = 1, overflow = TextOverflow.Ellipsis) }, pick,
             Modifier.semantics { selected = on },
-            trailingIcon = { if (on) Icon(Icons.Done, null, Modifier.size(18.dp), tint = colors.gold) },
+            trailingIcon = { if (on) Tick() },
         )
     }
     fun allowing(allow: List<PostInteraction.ReplyRule>?) = choose(PostInteraction(allow, chosen.quotes))
@@ -221,7 +236,7 @@ fun GatesMenu(
         allowing(if (on && rest.size < PostInteraction.ReplyRule.MOST) rest + rule else rest)
     }
     Menu(open, close, Modifier.widthIn(min = 240.dp).heightIn(max = 480.dp)) {
-        heading("Who can reply")
+        MenuHeading("Who can reply")
         tick("Anyone", chosen.allow == null) { allowing(null) }
         tick("Nobody", chosen.allow?.isEmpty() == true) { allowing(emptyList()) }
         for ((rule, words) in listOf(
@@ -231,19 +246,19 @@ fun GatesMenu(
         )) tick(words, chosen.allow?.contains(rule) == true) { toggle(rule) }
         // The members of your lists, as the web offers them.
         if (lists.isNotEmpty()) {
-            HorizontalDivider(color = colors.line)
-            heading("Your lists")
+            Hairline()
+            MenuHeading("Your lists")
             for (list in lists) {
                 val rule = PostInteraction.ReplyRule.OnList(list.uri)
                 tick("In ${list.name}", chosen.allow?.contains(rule) == true) { toggle(rule) }
             }
         }
-        HorizontalDivider(color = colors.line)
+        Hairline()
         tick("Allow quotes", chosen.quotes) { choose(PostInteraction(chosen.allow, !chosen.quotes)) }
         // Changed from your default: a way to make it the default for new posts, here and in other Bluesky apps.
         val standing = account.preferences?.defaultInteraction ?: PostInteraction.ANYONE
         if (!account.isGuest && !chosen.same(standing)) {
-            HorizontalDivider(color = colors.line)
+            Hairline()
             MenuRow(Icons.MakeDefault, "Make default") {
                 close()
                 saveDefault(chosen)
@@ -264,9 +279,8 @@ fun GatesPicker(chosen: PostInteraction, account: AccountContext, close: () -> U
     val lists by produceState<List<ListInfo>>(emptyList(), account.did) {
         value = quietly { account.client.lists(account.did).first.filter { !it.isModeration } }.orEmpty()
     }
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text("Who can reply") },
+    AskDialog(
+        "Who can reply", close,
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 Choice("Anyone", allow == null) { allow = null }
@@ -279,37 +293,35 @@ fun GatesPicker(chosen: PostInteraction, account: AccountContext, close: () -> U
                 for ((rule, name) in kinds) {
                     val on = allow?.contains(rule) == true
                     Row(
-                        Modifier.fillMaxWidth().clickable {
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Checkbox) {
                             val now = allow ?: emptyList()
                             allow = if (on) now - rule else (now + rule).take(PostInteraction.ReplyRule.MOST)
-                        }.padding(vertical = 2.dp),
+                        },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(on, null)
-                        Text(name, Modifier.padding(start = 8.dp), color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(name, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = colors.line)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Allow quote posts", Modifier.weight(1f), color = colors.ink)
-                    Switch(quotes, { quotes = it })
+                Hairline(Modifier.padding(vertical = 8.dp))
+                Row(Modifier.toggleable(quotes, role = Role.Switch) { quotes = it }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Allow quotes", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = colors.ink)
+                    Switch(quotes, null, colors = SwitchDefaults.colors(checkedTrackColor = colors.gold, checkedThumbColor = Color.White))
                 }
             }
         },
-        confirmButton = { TextButton({ choose(PostInteraction(allow, quotes)); close() }) { Text("Done") } },
-        dismissButton = { TextButton(close) { Text("Cancel") } },
-        containerColor = colors.paper,
+        confirm = { TextButton({ choose(PostInteraction(allow, quotes)); close() }) { Text("Done") } },
+        cancel = { TextButton(close) { Text("Cancel", color = colors.ink) } },
     )
 }
 
 @Composable
 private fun Choice(name: String, on: Boolean, pick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = pick).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(on, role = Role.RadioButton, onClick = pick), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(on, null)
-        Text(name, Modifier.padding(start = 8.dp), color = Parfait.colors.ink)
+        Text(name, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.ink)
     }
 }
-
 /** A draft as the list of them calls it, as the web and the iOS app do: its words, on a line, or that it has none yet. */
 private fun draftTitle(draft: Draft): String = draft.text.replace(Regex("\\s+"), " ").trim().ifEmpty {
     if (draft.images.isEmpty() && draft.video == null && draft.gif == null && draft.elsewhere == null) "No words yet" else "No words yet, only media"
@@ -372,7 +384,7 @@ internal fun DraftsSheet(model: AppModel, account: AccountContext, current: Stri
     var refreshing by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     ModalBottomSheet(onDismissRequest = close, containerColor = colors.paper) {
-        Text("Drafts", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.titleLarge, color = colors.ink)
+        Text("Drafts", Modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = colors.ink)
         // Pulled down, those written elsewhere read again, as the iOS app has it.
         Refreshing(
             refreshing, {

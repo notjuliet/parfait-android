@@ -15,6 +15,8 @@ import java.security.spec.X509EncodedKeySpec
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -194,8 +196,10 @@ class DPoPSender(val key: DPoPKey, private val http: OkHttpClient = Http.client)
     suspend fun send(request: Request, accessToken: String? = null, server: Server): HttpAnswer {
         val url = request.url
         val origin = url.origin
-        fun sign(nonce: String?): Request =
+        // Off the thread it's asked from: the phone's secure chip takes its time to sign.
+        suspend fun sign(nonce: String?): Request = withContext(Dispatchers.IO) {
             request.newBuilder().header("DPoP", key.proof(request.method, url, nonce, accessToken)).build()
+        }
 
         val first = nonces[origin]
         var answer = http.send(sign(first))

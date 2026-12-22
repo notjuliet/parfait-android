@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -31,6 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -123,7 +126,7 @@ fun NotificationSettings(actions: PostActions) {
                     setting.from,
                 ) { from -> save(setting.from(from)) }
             } else {
-                Toggle(kind.title, null, setting.list != false) { on -> save(setting.copy(list = on)) }
+                Toggle(kind.title, setting.list != false) { on -> save(setting.copy(list = on)) }
             }
         } }
     }
@@ -265,18 +268,20 @@ fun ReportsAndAppeals(actions: PostActions) {
         var reason by remember(item) { mutableStateOf("") }
         var sending by remember(item) { mutableStateOf(false) }
         var failure by remember(item) { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { if (!sending) appealing = null },
+        AskDialog(
+            "Appeal", { if (!sending) appealing = null },
             properties = DialogProperties(dismissOnClickOutside = reason.isBlank()),
-            title = { Text("Appeal") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Bluesky's moderators look at it again, with what you say.", color = colors.muted)
-                    OutlinedTextField(reason, { reason = it }, Modifier.fillMaxWidth(), minLines = 3, placeholder = { Text("Why it should be looked at again") })
-                    failure?.let { Text(it, color = colors.live) }
+                    Text("Bluesky's moderators look at it again, with what you say.")
+                    OutlinedTextField(
+                        reason, { reason = it }, Modifier.fillMaxWidth(), minLines = 3, placeholder = { Text("Why it should be looked at again") },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    )
+                    failure?.let { Text(it, color = colors.liveInk) }
                 }
             },
-            confirmButton = {
+            confirm = {
                 TextButton({
                     sending = true
                     actions.model.act {
@@ -297,8 +302,7 @@ fun ReportsAndAppeals(actions: PostActions) {
                     }
                 }, enabled = !sending) { Text("Send appeal") }
             },
-            dismissButton = { TextButton({ appealing = null }, enabled = !sending) { Text("Cancel") } },
-            containerColor = colors.paper,
+            cancel = { TextButton({ appealing = null }, enabled = !sending) { Text("Cancel", color = colors.ink) } },
         )
     }
 }
@@ -328,7 +332,9 @@ private fun InboxRow(
     val colors = Parfait.colors
     val type = MaterialTheme.typography
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Box(Modifier.width(24.dp).padding(top = 7.dp)) { if (new) Box(Modifier.size(8.dp).clip(CircleShape).background(colors.gold)) }
+        Box(Modifier.width(24.dp).padding(top = 7.dp)) {
+            if (new) Box(Modifier.size(8.dp).clip(CircleShape).background(colors.gold).semantics { contentDescription = "New" })
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             // What it is, and when, at the far end, as the web and the iOS app have it.
             Row(verticalAlignment = Alignment.CenterVertically) {

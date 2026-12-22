@@ -210,10 +210,9 @@ suspend fun XrpcClient.notifications(
     viewer: String,
     moderation: ModerationOptions,
 ): NotificationPage {
-    val page = NotificationPage.read(
-        query("app.bsky.notification.getGroupedNotifications", "feed" to filter.rawValue, "limit" to 30, "cursor" to cursor),
-        viewer, moderation,
-    )
+    val page = query("app.bsky.notification.getGroupedNotifications", "feed" to filter.rawValue, "limit" to 30, "cursor" to cursor) {
+        NotificationPage.read(it, viewer, moderation)
+    }
     // Who thread replies answer, where the page didn't bring them: asked for together, once for the page.
     if (page.unanswered.isEmpty()) return page
     val byDid = profilesByDid(page.unanswered.take(25))

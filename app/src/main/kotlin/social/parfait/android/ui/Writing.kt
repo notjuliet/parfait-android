@@ -52,7 +52,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -283,7 +282,8 @@ fun WritingBar(
         val parts = writer.parts
         // On its way, it's as it goes: nothing in it changed.
         LazyColumn(
-            Modifier.fillMaxWidth().heightIn(max = maxOf(most, 132.dp)).still(writer.sending),
+            // What gives way where there's little room (a phone on its side, its keyboard up), the buttons whole under it.
+            Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = maxOf(most, 132.dp)).still(writer.sending),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -322,7 +322,7 @@ fun WritingBar(
             modifier = Modifier.still(writer.sending),
         )
         writer.error?.let {
-            Text(it, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.bodyMedium, color = colors.live)
+            Text(it, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk)
         } ?: cantReply?.let {
             Text(it, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.bodyMedium, color = colors.muted)
         }
@@ -336,11 +336,11 @@ fun WritingBar(
                 ) { Icon(Icons.Close, "Close", Modifier.size(18.dp), tint = colors.muted) }
             }
             // As whom it goes; with other accounts signed in, a way to write as one of them instead, or as the page's own
-            // again, right here, what's written going with it.
+            // again, right here, what's written going with it. In what room the buttons leave, however long the handle.
             val who: @Composable () -> Unit = {
                 var choosing by remember { mutableStateOf(false) }
                 val switchable = others.isNotEmpty() && !writer.sending
-                Box {
+                Box(Modifier.weight(1f), contentAlignment = if (leftHanded) Alignment.CenterEnd else Alignment.CenterStart) {
                     Row(
                         Modifier.clip(CircleShape)
                             .clickable(enabled = switchable, onClickLabel = "Write as another account") { choosing = true }
@@ -349,8 +349,8 @@ fun WritingBar(
                     ) {
                         Avatar(account.profile?.avatar, 22)
                         Text(
-                            "  @${account.profile?.handle ?: account.name}", style = MaterialTheme.typography.bodySmall, color = colors.faint,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            "  @${account.profile?.handle ?: account.name}", Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         if (switchable) Icon(Icons.Expand, null, Modifier.padding(start = 2.dp).size(13.dp), tint = colors.faint)
                     }
@@ -393,13 +393,11 @@ fun WritingBar(
             if (leftHanded) {
                 send()
                 drafts()
-                Spacer(Modifier.weight(1f))
                 who()
                 close()
             } else {
                 close()
                 who()
-                Spacer(Modifier.weight(1f))
                 drafts()
                 send()
             }
@@ -434,7 +432,7 @@ private fun Modifier.still(on: Boolean): Modifier = if (!on) this else alpha(0.5
 @Composable
 private fun PartEditor(
     writer: Writer, part: Draft, index: Int, count: Int, account: AccountContext, describe: (picture: String?) -> Unit,
-    /** In the reply bar: a bubble, the words its whole width, ringed in gold while it's the one typed in. */
+    /** In the reply bar: a bubble, the words its whole width; in a thread, ringed in gold while it's the one typed in. */
     bubble: Boolean = false,
 ) {
     val colors = Parfait.colors
@@ -461,7 +459,7 @@ private fun PartEditor(
     Row(
         if (bubble) {
             Modifier.fillMaxWidth().clip(bubbleShape).background(colors.ink.copy(alpha = 0.05f))
-                .border(1.5.dp, if (typedIn) colors.gold else Color.Transparent, bubbleShape)
+                .border(if (typedIn && count > 1) 1.5.dp else 1.dp, if (typedIn && count > 1) colors.gold else colors.line, bubbleShape)
                 .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 8.dp)
         } else {
             Modifier.fillMaxWidth()
@@ -530,11 +528,21 @@ private fun PartEditor(
             val remaining = Compose.remaining(text)
             if (remaining < 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${-remaining} too many for one post", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.live)
+                    Text("${-remaining} too many for one post", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk)
                     TextButton({ writer.split(part.id) }) { Text("Split into posts") }
                 }
             }
             DraftPictures(writer, part, describe)
+            // As the web and the iOS app say it: sent from here, it'd go without them.
+            if (part.leavesPictures) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.PictureMissing, null, Modifier.padding(top = 2.dp).size(16.dp), tint = colors.faint)
+                    Text(
+                        "Its pictures are on the device it was started on, and won't be posted from here.",
+                        style = MaterialTheme.typography.bodySmall, color = colors.muted,
+                    )
+                }
+            }
             part.video?.let { DraftVideo(writer, part, it) { describe(null) } }
             part.gif?.let { gif ->
                 // Described for people who can't see it, at a tap, as a picture is; left empty, the GIF service's words go.
@@ -789,7 +797,7 @@ private fun CaptionsSheet(writer: Writer, part: String, close: () -> Unit) {
                                         choosing = false
                                         writer.setCaptionLanguage(part, caption.id, code)
                                     },
-                                    trailingIcon = { if (code == caption.lang) Icon(Icons.Done, "Chosen", Modifier.size(18.dp), tint = colors.gold) },
+                                    trailingIcon = { if (code == caption.lang) Tick("Chosen") },
                                 )
                             }
                         }
@@ -812,7 +820,7 @@ private fun CaptionsSheet(writer: Writer, part: String, close: () -> Unit) {
             }
             Text(
                 writer.error ?: "A WebVTT file for each language, up to ${VideoCaptions.MAX_BYTES / 1000} KB each.",
-                Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = type.bodyMedium, color = if (writer.error != null) colors.live else colors.faint,
+                Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = type.bodyMedium, color = if (writer.error != null) colors.liveInk else colors.faint,
             )
         }
     }
@@ -1014,8 +1022,8 @@ private fun Toolbar(
         // How much room is left: a ring filling, its count once it's nearly full. Its right edge in line with sending's below.
         Box(Modifier.padding(end = 6.dp).size(28.dp), contentAlignment = Alignment.Center) {
             val used = ((Compose.LIMIT - remaining).toFloat() / Compose.LIMIT).coerceIn(0f, 1f)
-            CircularProgressIndicator({ used }, Modifier.fillMaxSize(), color = if (remaining < 0) colors.live else if (remaining <= 20) colors.gold else colors.faint, trackColor = colors.line, strokeWidth = 2.5.dp)
-            if (remaining <= 20) Text("$remaining", style = MaterialTheme.typography.labelSmall, color = if (remaining < 0) colors.live else colors.ink)
+            CircularProgressIndicator({ used }, Modifier.fillMaxSize(), color = if (remaining < 0) colors.liveInk else if (remaining <= 20) colors.gold else colors.faint, trackColor = colors.ink.copy(alpha = 0.12f), strokeWidth = 2.5.dp)
+            if (remaining <= 20) Text("$remaining", style = MaterialTheme.typography.labelSmall, color = if (remaining < 0) colors.liveInk else colors.ink)
         }
     }
 }
@@ -1049,11 +1057,10 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
     val draft = writer.draft(part) ?: return close()
     val was = if (picture != null) draft.images.firstOrNull { it.id == picture }?.alt else draft.video?.alt
     var text by remember { mutableStateOf(was ?: "") }
-    AlertDialog(
-        onDismissRequest = close,
+    AskDialog(
+        if (picture != null) "Describe this picture" else "Describe this video", close,
         // A tap beside it puts it away, but not what's been typed with it.
         properties = DialogProperties(dismissOnClickOutside = text == (was ?: "")),
-        title = { Text(if (picture != null) "Describe this picture" else "Describe this video") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val shown = picture?.let { id -> draft.images.firstOrNull { it.id == id } }
@@ -1082,7 +1089,7 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
                         }.padding(vertical = 4.dp),
                         style = MaterialTheme.typography.titleSmall, color = if (generating) colors.faint else colors.goldInk,
                     )
-                    failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.live) }
+                    failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.liveInk) }
                 }
                 OutlinedTextField(
                     text, { text = it.take(ImageLimits.MAX_ALT) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 8,
@@ -1091,15 +1098,14 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
                 )
             }
         },
-        confirmButton = {
+        confirm = {
             TextButton({
                 if (picture != null) writer.model.changeDrafts { describe(picture, part, text.trim()) }
                 else writer.model.changeDrafts { update(part) { it.copy(video = it.video?.copy(alt = text.trim().take(ImageLimits.MAX_ALT))) } }
                 close()
             }) { Text("Done") }
         },
-        dismissButton = { TextButton(close) { Text("Cancel") } },
-        containerColor = colors.paper,
+        cancel = { TextButton(close) { Text("Cancel", color = colors.ink) } },
     )
 }
 
@@ -1108,10 +1114,8 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
 private fun DescribeGif(writer: Writer, part: String, gif: Draft.Gif, close: () -> Unit) {
     val colors = Parfait.colors
     var text by remember { mutableStateOf(gif.alt) }
-    AlertDialog(
-        onDismissRequest = close,
-        properties = DialogProperties(dismissOnClickOutside = text == gif.alt),
-        title = { Text("Describe the GIF") },
+    AskDialog(
+        "Describe the GIF", close, properties = DialogProperties(dismissOnClickOutside = text == gif.alt),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 AsyncImage(gif.still, null, Modifier.fillMaxWidth().height(160.dp).clip(PostSize.corner), contentScale = ContentScale.Fit)
@@ -1123,13 +1127,12 @@ private fun DescribeGif(writer: Writer, part: String, gif: Draft.Gif, close: () 
                 Text("Left empty, it's described as “${gif.title}”.", style = MaterialTheme.typography.bodySmall, color = colors.faint)
             }
         },
-        confirmButton = {
+        confirm = {
             TextButton({
                 writer.setGif(part, gif.copy(alt = text.trim()))
                 close()
             }) { Text("Save") }
         },
-        dismissButton = { TextButton(close) { Text("Cancel") } },
-        containerColor = colors.paper,
+        cancel = { TextButton(close) { Text("Cancel", color = colors.ink) } },
     )
 }

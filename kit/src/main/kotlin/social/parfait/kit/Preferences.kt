@@ -28,6 +28,10 @@ internal data class LabelerDescriptions(val byLabeler: Map<String, Policy> = emp
 
     companion object {
         fun key(account: String) = "labelerDescriptions.$account"
+
+        /** What an account's labelers last said; nothing if they've never been asked. */
+        fun last(account: String, kept: Keeping): LabelerDescriptions =
+            kept.get(key(account))?.let { runCatching { ParfaitJson.decodeFromString(serializer(), it) }.getOrNull() } ?: LabelerDescriptions()
     }
 }
 
@@ -114,7 +118,10 @@ data class AccountPreferences(
 }
 
 /** An account's Bluesky preferences, read once: its pinned feeds and how it wants content shown both come from them. */
-suspend fun XrpcClient.preferences(): AccountPreferences = AccountPreferences.read(query("app.bsky.actor.getPreferences"))
+suspend fun XrpcClient.preferences(): AccountPreferences = AccountPreferences.read(preferencesAsKept())
+
+/** The same as Bluesky keeps them, to be kept here for the next launch. */
+suspend fun XrpcClient.preferencesAsKept(): JsonObject = query("app.bsky.actor.getPreferences")
 
 /**
  * The feeds and lists pinned in an account's preferences, in their order there, with their names and pictures.
@@ -157,11 +164,9 @@ suspend fun XrpcClient.pinnedFeeds(preferences: AccountPreferences, had: List<Pi
  * the services can't be asked, what they said last time stands in, and the options say it's stale.
  */
 suspend fun XrpcClient.moderation(preferences: AccountPreferences, viewer: String, kept: Keeping): ModerationOptions {
-    val dids = listOf(Bluesky.LABELER) + preferences.labelers.filter { it != Bluesky.LABELER }
-    val key = LabelerDescriptions.key(viewer)
     var stale = false
     val described = runCatching {
-        val services = query("app.bsky.labeler.getServices", "dids" to dids, "detailed" to true)
+        val services = query("app.bsky.labeler.getServices", "dids" to preferences.moderators, "detailed" to true)
         // Only the detailed view of a service has its policies: any other is left out.
         val read = services.arr("views").lenient { view ->
             val creator = view.needObject("creator")
@@ -179,19 +184,29 @@ suspend fun XrpcClient.moderation(preferences: AccountPreferences, viewer: Strin
                 ),
             )
         }.toMap()
-        LabelerDescriptions(read).also { kept.set(key, ParfaitJson.encodeToString(LabelerDescriptions.serializer(), it)) }
+        LabelerDescriptions(read).also { kept.set(LabelerDescriptions.key(viewer), ParfaitJson.encodeToString(LabelerDescriptions.serializer(), it)) }
     }.getOrElse {
         stale = true
-        kept.get(key)?.let { runCatching { ParfaitJson.decodeFromString(LabelerDescriptions.serializer(), it) }.getOrNull() } ?: LabelerDescriptions()
+        LabelerDescriptions.last(viewer, kept)
     }
+    return preferences.options(viewer, described, stale)
+}
+
+/** The same with nothing asked, by what each service last said: for an account's first posts not to wait on it, nor go without. */
+fun AccountPreferences.moderationAsKept(viewer: String, kept: Keeping): ModerationOptions = options(viewer, LabelerDescriptions.last(viewer, kept))
+
+/** The moderation services that count for an account: Bluesky's, and those it subscribes to. */
+private val AccountPreferences.moderators: List<String> get() = listOf(Bluesky.LABELER) + labelers.filter { it != Bluesky.LABELER }
+
+private fun AccountPreferences.options(viewer: String, described: LabelerDescriptions, stale: Boolean = false): ModerationOptions {
     val definitions = mutableMapOf<String, Map<String, LabelDefinition>>()
     val services = mutableListOf<Reporting.Service>()
-    for (did in dids) {
+    for (did in moderators) {
         val policy = described.byLabeler[did] ?: continue
         definitions[did] = LabelDefinition.definitions(policy.values, policy.described)
         policy.service?.let(services::add)
     }
-    return ModerationOptions(viewer, preferences.moderation, definitions, services, stale)
+    return ModerationOptions(viewer, moderation, definitions, services, stale)
 }
 
 /** Whose turn it is to change each account's preferences, by DID. */

@@ -34,7 +34,7 @@ suspend fun XrpcClient.authorFeed(actor: String, section: AuthorSection, cursor:
 
 /** What the account itself has liked, as Bluesky lists it to it: for Saved. */
 suspend fun XrpcClient.ownLikes(actor: String, cursor: String? = null, limit: Int = 30): FeedPage =
-    FeedPage.read(query("app.bsky.feed.getActorLikes", "actor" to actor, "limit" to limit, "cursor" to cursor))
+    query("app.bsky.feed.getActorLikes", "actor" to actor, "limit" to limit, "cursor" to cursor, read = FeedPage::read)
 
 /**
  * What someone has liked, newest first. Bluesky only lists an account's likes to itself, but likes are public
@@ -90,10 +90,10 @@ suspend fun XrpcClient.reposters(uri: String, cursor: String? = null, limit: Int
 }
 
 /** A page of the posts quoting one, as a feed of them: the newest first, Bluesky's own default, or the most liked. */
-suspend fun XrpcClient.quotes(uri: String, top: Boolean = false, cursor: String? = null, limit: Int = 30): FeedPage {
-    val page = query("app.bsky.feed.getQuotes", "uri" to uri, "limit" to limit, "cursor" to cursor, "sort" to if (top) "top" else null)
-    return FeedPage(page.arr("posts").lenient(PostView::read).map(::FeedViewPost), page.str("cursor"))
-}
+suspend fun XrpcClient.quotes(uri: String, top: Boolean = false, cursor: String? = null, limit: Int = 30): FeedPage =
+    query("app.bsky.feed.getQuotes", "uri" to uri, "limit" to limit, "cursor" to cursor, "sort" to if (top) "top" else null) { page ->
+        FeedPage(page.arr("posts").lenient(PostView::read).map(::FeedViewPost), page.str("cursor"))
+    }
 
 /** A page of the feeds someone made. */
 suspend fun XrpcClient.feeds(actor: String, cursor: String? = null, limit: Int = 50): Pair<List<FeedInfo>, String?> {

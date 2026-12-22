@@ -3,6 +3,8 @@ package social.parfait.kit
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -169,7 +171,7 @@ class OAuthFlow(
     suspend fun begin(identifier: String): PendingAuthorization {
         val identity = resolver.resolve(identifier)
         val server = authServer(identity.pds.toHttpUrl())
-        val key = makeKey()
+        val key = withContext(Dispatchers.IO) { makeKey() }
         val state = randomBytes(18).base64Url
         val verifier = randomBytes(32).base64Url
         val pushed = ask(

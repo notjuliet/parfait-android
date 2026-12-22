@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -117,6 +116,10 @@ class ThreadState(
 ) {
     /** Whether the post's been put at the page's top yet, the first time its thread came. */
     var placed = false
+
+    /** Where it's read to, kept while something's opened from it; and the room at its foot, once worked out (see ThreadScreen). */
+    val list = LazyListState()
+    var room by mutableStateOf<Int?>(null)
 
     /** What's under the post a thread is open on, as the iOS app has it: its replies, and whatever else there's any of. */
     enum class Section(val title: String) {
@@ -255,7 +258,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
         if (opened != null && page != null) actions.model.changeTabs { describe(page, opened.pageTitle, opened.author.avatar) }
     }
     val shape = state.shape
-    val list = remember(state) { LazyListState() }
+    val list = state.list
     if (shape == null) {
         val scope = rememberCoroutineScope()
         val error = state.error
@@ -270,13 +273,13 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = pagePadding(bottom)) {
                 if (answers != null) item("answers") { PostRow(answers, actions, interactions, below = true) }
                 item("focus") { OpenPost(preview, actions, interactions, above = preview.record.reply != null) }
-                // Its replies' shapes, as many as it says it has, a few at most; none said to be coming, still a sign the rest
-                // is on its way, as more of a feed is at its foot.
+                // Its replies' shapes, as many as it says it has, as far as they fill the page; none said to be coming, still a
+                // sign the rest is on its way, as more of a feed is at its foot.
                 val replies = interactions.replyCount(preview)
                 item("waiting") {
                     // The post there, as it was tapped, but not its conversation.
                     if (error != null) TryAgain("Couldn't load the replies", Modifier.fillMaxWidth().padding(24.dp)) { scope.launch { state.load(account) } }
-                    else if (replies > 0) PostsLoading(count = minOf(replies, 3))
+                    else if (replies > 0) PostsLoading(count = minOf(replies, MOST_SHAPES))
                     else Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) { Waiting(size = 28.dp) }
                 }
                 // Room to scroll, so the post can stand at the top with what it answers above it.
@@ -284,7 +287,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
             }
             return
         }
-        if (error == null) return PostsLoading(Modifier.padding(top = LocalPageTop.current), count = 3)
+        if (error == null) return PostsLoading(Modifier.padding(top = LocalPageTop.current))
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             TryAgain(error) { scope.launch { state.load(account) } }
         }
@@ -314,14 +317,13 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
     val section = state.section.takeIf { it in sections } ?: ThreadState.Section.REPLIES
     // How much room the list's foot needs for the post to stand at the top, once that's been worked out: from where the
     // post starts to the end of what's under it, against the page's height.
-    var room by remember(state) { mutableStateOf<Int?>(null) }
     LaunchedEffect(list, state) {
         snapshotFlow { list.layoutInfo }.collect { info ->
             if (!state.placed) return@collect
             val focus = info.visibleItemsInfo.firstOrNull { it.key == "focus" } ?: return@collect
             val end = info.visibleItemsInfo.firstOrNull { it.key == "room" } ?: return@collect
             val page = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
-            room = (page - (end.offset - focus.offset)).coerceAtLeast(0)
+            state.room = (page - (end.offset - focus.offset)).coerceAtLeast(0)
         }
     }
     // Its thread come, the first time: the post at the page's top, what it answers above it, a scroll up. Where it was
@@ -405,7 +407,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                         if (model.threadTree) items(shape.tree.filter { interactions.gone(it.post) == null }, key = { "tree" + it.id }) { node ->
                             Leaning {
                                 ReplyTree(node, depth = 1, steps = 1, most = most, actions = actions, interactions = interactions)
-                                HorizontalDivider(color = colors.line)
+                                Hairline()
                             }
                         } else for (branch in shape.branches) {
                             branch.posts.forEachIndexed { index, post ->
@@ -476,7 +478,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                 // Room at the foot for the post to stand at the page's top, however little is under it: the screen's
                 // height while it's put there, then only what it takes.
                 item("room") {
-                    val px = room
+                    val px = state.room
                     Spacer(if (px == null) Modifier.fillParentMaxHeight() else Modifier.height(with(LocalDensity.current) { px.toDp() }))
                 }
             }
@@ -561,7 +563,7 @@ private fun ThreadOrder(state: ThreadState, section: ThreadState.Section, action
                     open = false
                     pick()
                 },
-                trailingIcon = { if (on) Icon(Icons.Done, "Chosen", Modifier.size(18.dp), tint = colors.gold) },
+                trailingIcon = { if (on) Tick("Chosen") },
             )
             if (replies) {
                 DropdownMenuItem(
@@ -570,9 +572,9 @@ private fun ThreadOrder(state: ThreadState, section: ThreadState.Section, action
                         open = false
                         model.chooseThreadTree(!model.threadTree)
                     },
-                    trailingIcon = { if (model.threadTree) Icon(Icons.Done, "On", Modifier.size(18.dp), tint = colors.gold) },
+                    trailingIcon = { if (model.threadTree) Tick("On") },
                 )
-                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = colors.line)
+                Hairline(Modifier.padding(vertical = 4.dp))
             }
             Text(label, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
             if (replies) {

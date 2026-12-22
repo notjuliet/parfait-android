@@ -96,7 +96,8 @@ object FeedSlices {
         for (slice in shown) before.putIfAbsent(slice.id, slice)
         val seen = mutableSetOf<String>()
         val slices = mutableListOf<FeedSlice>()
-        for (item in items) {
+        // A feed can bring an entry again further down: the first stays.
+        for (item in items.distinctBy { it.id }) {
             val was = before[item.id]
             if (was != null) {
                 val above = was.above.map { known[it.uri] ?: it }.filter(shows)
@@ -181,7 +182,7 @@ enum class FeedTuning {
 
 /** Posts by address, as Bluesky has them now; one it doesn't have yet is left out. */
 suspend fun XrpcClient.posts(uris: List<String>): List<PostView> =
-    query("app.bsky.feed.getPosts", "uris" to uris).arr("posts").lenient(PostView::read)
+    query("app.bsky.feed.getPosts", "uris" to uris) { it.arr("posts").lenient(PostView::read) }
 
 /**
  * A post just made, once Bluesky has it to show: it takes a moment to get there, so it's asked for again, a
@@ -203,32 +204,29 @@ suspend fun XrpcClient.arrived(uri: String): PostView? {
 
 /** The account's Following feed. */
 suspend fun XrpcClient.timeline(cursor: String? = null, limit: Int = 30): FeedPage =
-    FeedPage.read(query("app.bsky.feed.getTimeline", "limit" to limit, "cursor" to cursor))
+    query("app.bsky.feed.getTimeline", "limit" to limit, "cursor" to cursor, read = FeedPage::read)
 
 /**
  * A custom feed, by its address, told the languages its reader reads, as Bluesky's app tells it: Discover shows only posts
  * in them. Without them, nothing's said, and a feed shows posts in any.
  */
 suspend fun XrpcClient.feed(uri: String, langs: List<String> = emptyList(), cursor: String? = null, limit: Int = 30): FeedPage =
-    FeedPage.read(
-        query(
-            "app.bsky.feed.getFeed",
-            listOfNotNull("feed" to uri, "limit" to limit.toString(), cursor?.let { "cursor" to it }),
-            if (langs.isEmpty()) emptyMap() else mapOf("accept-language" to langs.joinToString(",")),
-        )
+    query(
+        "app.bsky.feed.getFeed",
+        listOfNotNull("feed" to uri, "limit" to limit.toString(), cursor?.let { "cursor" to it }),
+        if (langs.isEmpty()) emptyMap() else mapOf("accept-language" to langs.joinToString(",")),
+        FeedPage::read,
     )
 
 /** A list's posts, by the list's address. */
 suspend fun XrpcClient.listFeed(uri: String, cursor: String? = null, limit: Int = 30): FeedPage =
-    FeedPage.read(query("app.bsky.feed.getListFeed", "list" to uri, "limit" to limit, "cursor" to cursor))
+    query("app.bsky.feed.getListFeed", "list" to uri, "limit" to limit, "cursor" to cursor, read = FeedPage::read)
 
 /** Someone's posts, as their profile shows them, their pinned post first. */
 suspend fun XrpcClient.authorFeed(actor: String, filter: String = "posts_and_author_threads", cursor: String? = null, limit: Int = 30): FeedPage =
-    FeedPage.read(
-        query(
-            "app.bsky.feed.getAuthorFeed", "actor" to actor, "filter" to filter, "includePins" to (cursor == null),
-            "limit" to limit, "cursor" to cursor,
-        )
+    query(
+        "app.bsky.feed.getAuthorFeed", "actor" to actor, "filter" to filter, "includePins" to (cursor == null),
+        "limit" to limit, "cursor" to cursor, read = FeedPage::read,
     )
 
 /** Someone, as beside a post, by handle or DID. */

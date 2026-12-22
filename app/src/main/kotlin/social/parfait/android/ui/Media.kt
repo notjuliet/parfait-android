@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
@@ -75,6 +76,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -144,9 +146,11 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.mediacodec.MediaCodecUtil
@@ -155,6 +159,7 @@ import androidx.media3.ui.compose.ContentFrame
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import coil3.compose.AsyncImage
 import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
@@ -180,8 +185,10 @@ import social.parfait.kit.quietly
  * A video's player, made as it's first needed, and kept while either its post or full screen has it: full screen can outlast
  * the post it came out of, and let go of last, whichever that is.
  */
-class HeldPlayer(make: () -> ExoPlayer) {
-    private val made = lazy(LazyThreadSafetyMode.NONE, make)
+class HeldPlayer(make: (LoadAhead) -> ExoPlayer) {
+    /** How much of what it plays is loaded ahead. */
+    val ahead = LoadAhead()
+    private val made = lazy(LazyThreadSafetyMode.NONE) { make(ahead) }
     val player: ExoPlayer by made
 
     /** Its post is still on the page. */
@@ -352,16 +359,43 @@ private object Decoders {
 private const val SHARPEST_FIRST = 50_000_000L
 
 /**
+ * How much of a video's loaded ahead, as the iOS app has it: half a minute of one that's watched, or has played a while in
+ * its post; a few seconds before that, as most in a feed are scrolled past.
+ */
+@OptIn(UnstableApi::class)
+class LoadAhead : DefaultLoadControl() {
+    /** Whether it's full screen, or heard. */
+    @Volatile
+    var watched = false
+    private var played = 0L
+
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        played = maxOf(played, parameters.playbackPositionUs)
+        val seconds = if (watched || played > 5_000_000) 30 else if (played > 1_000_000) 10 else 4
+        return parameters.bufferedDurationUs < seconds * 1_000_000L && super.shouldContinueLoading(parameters)
+    }
+}
+
+/** Plays it, or plays it on: made ready again first, if it had given up on a connection that's back. */
+private fun Player.start() {
+    if (playbackState == Player.STATE_IDLE) prepare()
+    play()
+}
+
+/** Whether what's loaded is paid for by how much it is: mobile data, or someone's hotspot. */
+private fun Context.isMetered(): Boolean = getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+
+/**
  * A player for something in a post, silent and looping: one that fails partway through is made ready again, with
  * software decoders first if it was the decoder that failed, a couple of times at most.
  */
 @OptIn(UnstableApi::class)
-private fun loopingPlayer(context: Context, item: MediaItem): ExoPlayer {
+private fun loopingPlayer(context: Context, item: MediaItem, ahead: LoadAhead): ExoPlayer {
     val renderers = DefaultRenderersFactory(context).setMediaCodecSelector(Decoders.selector).setEnableDecoderFallback(true)
     // Started on its sharpest stream, as the iOS app starts them, rather than the smallest a cautious guess at the
     // connection would pick: what's measured as it plays then steps it down, if it needs to.
     val meter = DefaultBandwidthMeter.Builder(context).setInitialBitrateEstimate(SHARPEST_FIRST).build()
-    return ExoPlayer.Builder(context, renderers).setBandwidthMeter(meter).build().apply {
+    return ExoPlayer.Builder(context, renderers).setBandwidthMeter(meter).setLoadControl(ahead).build().apply {
         setMediaItem(item)
         repeatMode = Player.REPEAT_MODE_ONE
         volume = 0f
@@ -405,7 +439,7 @@ private fun settled(what: Any): Boolean {
 }
 
 /** Whether videos and GIFs play by themselves: not where the phone's set to take animations away. */
-fun autoplays(context: Context): Boolean =
+private fun autoplays(context: Context): Boolean =
     Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
 
 /** As large as fits in `room`, in the middle of it, at `ratio` (width over height). */
@@ -600,10 +634,11 @@ private fun MediaViewer(
             onDispose { bars?.show(WindowInsetsCompat.Type.systemBars()) }
         }
 
-        val pullFraction = (abs(pulled) / (screen.height * 0.5f)).coerceIn(0f, 1f)
-        val shrink = 1f - pullFraction * 0.35f
-        val at = progress.value
-        val flying = at < 1f || closing
+        // How far it's pulled of all the way: read as it's drawn, not each time it's moved, so nothing's laid out again for it.
+        fun pull() = (abs(pulled) / (screen.height * 0.5f)).coerceIn(0f, 1f)
+        fun shrink() = 1f - pull() * 0.35f
+        val flying by remember { derivedStateOf { progress.value < 1f || closing } }
+        val still by remember(screen) { derivedStateOf { pull() < 0.05f } }
 
         BottomSheetScaffold(
             sheetContent = {
@@ -625,7 +660,7 @@ private fun MediaViewer(
             sheetShadowElevation = 0.dp,
         ) {
             Box(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = at * (1f - pullFraction * 0.85f))))
+                Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = progress.value * (1f - pull() * 0.85f)) })
                 // What's open, flying or at rest, following any pull. The pull's taken around it, so the finger's
                 // measured against the screen, not the picture.
                 Box(
@@ -656,14 +691,16 @@ private fun MediaViewer(
                         .graphicsLayer {
                             if (!flying) {
                                 translationY = pulled
-                                scaleX = shrink
-                                scaleY = shrink
+                                scaleX = shrink()
+                                scaleY = shrink()
                             }
                         },
                 ) {
                     // On its way out of its place or back into it: a frame that moves from its place to where it rests,
                     // what's open filling it, cropped to it as it goes, its corners squaring as it comes.
                     val flight = if (!flying) null else {
+                        val at = progress.value
+                        val shrink = shrink()
                         val rest = fitted(ratio, room).let { rect ->
                             Rect(
                                 Offset(rect.center.x - rect.width * shrink / 2, rect.center.y - rect.height * shrink / 2 + pulled),
@@ -700,7 +737,7 @@ private fun MediaViewer(
                         }
                     }
                 }
-                AnimatedVisibility(chrome && thread == null && !flying && pullFraction < 0.05f, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
+                AnimatedVisibility(chrome && thread == null && !flying && still, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
                     OnDark {
                         Box(Modifier.fillMaxSize()) {
                             // Centred on the screen, whichever buttons are beside it.
@@ -1112,8 +1149,11 @@ private fun ZoomablePicture(image: Embed.Image, screen: Size, onTap: () -> Unit,
                 )
             },
     ) {
+        val context = LocalContext.current
         AsyncImage(
-            image.fullsize, image.alt.ifEmpty { null },
+            // Whole, not made as small as the screen: zoomed in on, there's more of it to see.
+            remember(image.fullsize) { ImageRequest.Builder(context).data(image.fullsize).size(coil3.size.Size.ORIGINAL).build() },
+            image.alt.ifEmpty { null },
             Modifier.fillMaxSize().graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -1236,12 +1276,20 @@ private fun VideoFull(stage: Stage, opened: Stage.Opened.Video) {
         }
     }
     // Playing once it's shown: still under its cover.
-    LaunchedEffect(veiled) { if (veiled) player.pause() else player.play() }
+    LaunchedEffect(veiled) { if (veiled) player.pause() else player.start() }
     val video = opened.video
+
+    /** Carried on if the viewer's put away meanwhile, as a large one takes a while: how it went said on the page then. */
+    fun save() {
+        val actions = opened.from?.actions
+        val say: (String) -> Unit = { words -> if (stage.opened === opened) told.words = words else actions?.say?.invoke(words) }
+        val work: suspend () -> Unit = { saveVideo(context.applicationContext, video, say) }
+        if (actions != null) actions.model.act(work) else scope.launch { work() }
+    }
     val ratio = video.aspectRatio?.ratio ?: player.videoSize.takeIf { it.height > 0 }?.let { it.width.toDouble() / it.height }
     MediaViewer(
         stage, opened, ratio, opened.place, pullable = true, told,
-        holds = listOf(Hold(Icons.Download, "Save to Movies") { scope.launch { saveVideo(context, video) { told.words = it } } }),
+        holds = listOf(Hold(Icons.Download, "Save to Movies", ::save)),
         media = { flight, room, tapped, hold ->
             val rest = fitted(ratio, Rect(Offset.Zero, room.size)).translate(room.topLeft)
             // The one frame, flying or at rest, so what plays in it never starts again.
@@ -1379,11 +1427,11 @@ private fun VideoControls(player: ExoPlayer) {
  */
 @OptIn(UnstableApi::class)
 fun viewerVideo(context: Context, video: Embed.VideoView): HeldPlayer =
-    HeldPlayer { videoPlayer(context, video) }.apply { inPost = false }
+    HeldPlayer { videoPlayer(context, video, it) }.apply { inPost = false }
 
 @OptIn(UnstableApi::class)
-private fun videoPlayer(context: Context, video: Embed.VideoView): ExoPlayer =
-    loopingPlayer(context, MediaItem.Builder().setUri(video.playlist).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+private fun videoPlayer(context: Context, video: Embed.VideoView, ahead: LoadAhead): ExoPlayer =
+    loopingPlayer(context, MediaItem.Builder().setUri(video.playlist).setMimeType(MimeTypes.APPLICATION_M3U8).build(), ahead)
 
 /** How long, in minutes and seconds. */
 private fun clock(millis: Long): String {
@@ -1433,8 +1481,7 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
     val context = LocalContext.current
     val turns = stage?.turns
     val me = remember { Any() }
-    val held = remember(video.playlist) { HeldPlayer { videoPlayer(context, video) } }
-    val ready = settled(held)
+    val held = remember(video.playlist) { HeldPlayer { videoPlayer(context, video, it) } }
     DisposableEffect(held) {
         onDispose {
             turns?.leave(me)
@@ -1452,12 +1499,19 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
     // Its sound turned on, it's to be played, whether or not they play by themselves.
     var asked by remember { mutableStateOf(false) }
     val plays = resumed.isAtLeast(Lifecycle.State.RESUMED) && (full || ((autoplay || asked) && turns?.playing == me))
-    LaunchedEffect(plays, sound, ready) {
+    // Loaded ahead as it comes on the page, where it plays by itself; on mobile data, or where it waits to be played, only
+    // once it is.
+    val early = autoplay && !remember { context.isMetered() }
+    var wanted by remember(held) { mutableStateOf(false) }
+    LaunchedEffect(held, early, plays) { if (early || plays) wanted = true }
+    val ready = settled(held) && wanted
+    LaunchedEffect(plays, sound, ready, full) {
+        held.ahead.watched = full || sound
         if (!ready) return@LaunchedEffect
         // Full screen, its sound is its own to turn on and off, and whether it's paused.
         if (!full) held.player.sound(sound)
         turns?.sound(me, sound)
-        if (plays) held.player.play() else held.player.pause()
+        if (plays) held.player.start() else held.player.pause()
     }
     // Stopped by a call, or the headphones coming out: on, silently, as it was before its sound was turned on.
     DisposableEffect(held, ready) {
@@ -1541,8 +1595,7 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
 fun GifPost(gif: Gif, ratio: Float, still: @Composable () -> Unit) {
     val movie = gif.video ?: return still()
     val context = LocalContext.current
-    val held = remember(movie) { HeldPlayer { loopingPlayer(context, MediaItem.fromUri(movie)) } }
-    val ready = settled(held)
+    val held = remember(movie) { HeldPlayer { loopingPlayer(context, MediaItem.fromUri(movie), it) } }
     DisposableEffect(held) {
         onDispose {
             held.inPost = false
@@ -1554,7 +1607,12 @@ fun GifPost(gif: Gif, ratio: Float, still: @Composable () -> Unit) {
     var paused by remember { mutableStateOf(!autoplays(context) || stage?.autoplay == false) }
     val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val plays = shown && !paused && resumed.isAtLeast(Lifecycle.State.RESUMED)
-    LaunchedEffect(plays, ready) { if (ready) { if (plays) held.player.play() else held.player.pause() } }
+    // Loaded ahead, or not, as a video is.
+    val early = !paused && !remember { context.isMetered() }
+    var wanted by remember(held) { mutableStateOf(false) }
+    LaunchedEffect(held, early, plays) { if (early || plays) wanted = true }
+    val ready = settled(held) && wanted
+    LaunchedEffect(plays, ready) { if (ready) { if (plays) held.player.start() else held.player.pause() } }
     val colors = Parfait.colors
     Box(
         Modifier

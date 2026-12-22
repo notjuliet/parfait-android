@@ -287,6 +287,9 @@ class ConversationState(val id: String, private val account: AccountContext) {
         if (postLink == link) linked = link to post
     }
 
+    /** Whether there's something of yours in it that'd be lost with it: words typed, or on their way. */
+    val hasYours: Boolean get() = !left && (typed.isNotBlank() || pending.isNotEmpty())
+
     /** Left from here: its page goes. */
     var left by mutableStateOf(false)
         private set
