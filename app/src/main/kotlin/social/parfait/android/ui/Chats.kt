@@ -316,9 +316,6 @@ private fun NewChat(actions: PostActions, close: () -> Unit) {
     // Those found for what's typed: none yet, till they've been looked for; and whether they couldn't be.
     var found by remember { mutableStateOf<List<ProfileBasic>?>(null) }
     var failed by remember { mutableStateOf(false) }
-    // Opened to look someone up: the keyboard comes up with it.
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { quietly { focus.requestFocus() } }
     LaunchedEffect(typed) {
         failed = false
         if (typed.isBlank()) {
@@ -332,7 +329,7 @@ private fun NewChat(actions: PostActions, close: () -> Unit) {
     }
     ModalBottomSheet(close, sheetState = wholeSheet(), containerColor = colors.paper) {
         Column(Modifier.fillMaxHeight().imePadding()) {
-            FindField(field, "Who to write to", Modifier.padding(horizontal = 16.dp, vertical = 8.dp).focusRequester(focus))
+            FindField(field, "Who to write to", Modifier.padding(horizontal = 16.dp, vertical = 8.dp).typedInAtOnce())
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                 if (failed || found?.isEmpty() == true) item("none") {
                     Text(

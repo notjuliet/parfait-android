@@ -56,8 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -346,8 +344,6 @@ fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActi
     // Everyone on it up front, so whoever is already shows ticked, and none is put on it twice.
     val known = rememberFetched(people) { true.takeIf { people.all(account) } }
     val pending = remember { mutableStateMapOf<String, Boolean>() }
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { quietly { focus.requestFocus() } }
     LaunchedEffect(words) {
         val typed = words.trim()
         failed = false
@@ -362,7 +358,7 @@ fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActi
         failed = matching == null
     }
     EditorSheet("Add people to $name", "Done", true, false, close, close, cancellable = false) {
-        FindField(field, "Search people", Modifier.padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(focus))
+        FindField(field, "Search people", Modifier.padding(horizontal = 16.dp, vertical = 12.dp).typedInAtOnce())
         refused?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk) }
         if (known.value == null) return@EditorSheet known.Shown("Couldn't load who's on it") {}
         most?.let { Text("${people.places.size} of $it", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint) }

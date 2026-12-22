@@ -212,6 +212,9 @@ suspend fun XrpcClient.searchFeeds(text: String, limit: Int = 30): List<FeedInfo
 object SearchAssist {
     data class Filter(val insert: String, val meaning: String)
 
+    /** A filter that takes something after it, asked for from the filters' button: what's put in, what it's called, and its sign. */
+    data class Fill(val insert: String, val label: String, val symbol: String)
+
     /** A filter that applies as it is, ticked while it's in the search. */
     data class Toggle(
         val token: String,
@@ -229,6 +232,13 @@ object SearchAssist {
         Filter("from:", "From…"), Filter("mentions:", "Mentioning…"), Filter("has:media", "Pictures or video"),
         Filter("has:video", "Video"), Filter("is:reply", "A reply"), Filter("-is:reply", "Not a reply"), Filter("since:", "Since…"),
         Filter("until:", "Until…"), Filter("lang:", "In language…"), Filter("domain:", "Linking to…"),
+    )
+
+    /** The filters that take something after them, in twos, as on the web. */
+    val fills = listOf(
+        Fill("from:", "From…", "person"), Fill("mentions:", "Mentioning…", "mention"),
+        Fill("since:", "Since…", "date"), Fill("until:", "Until…", "date"),
+        Fill("lang:", "In language…", "language"), Fill("domain:", "Linking to…", "link"),
     )
 
     /** The filters that apply as they are, in twos, as on the web. */

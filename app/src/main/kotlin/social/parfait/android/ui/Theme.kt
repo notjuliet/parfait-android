@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -43,15 +44,19 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -76,6 +81,7 @@ import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.invalidateLayer
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -88,8 +94,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import social.parfait.kit.Accent
+import social.parfait.kit.quietly
 
 /**
  * parfait's palette, as the web and the iOS app have it: paper, ink, three greys, a line, and one gold, as a mark
@@ -436,7 +444,10 @@ fun Modifier.bleed(horizontal: Dp): Modifier = layout { measurable, constraints 
 /** A menu dropped from what it's opened by, as the app's all look: rounded, lifted off the page. */
 @Composable
 fun Menu(open: Boolean, close: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-    DropdownMenu(open, close, modifier, shape = RoundedCornerShape(18.dp), containerColor = Parfait.colors.lifted, content = content)
+    DropdownMenu(
+        open, close, modifier, shape = RoundedCornerShape(18.dp), containerColor = Parfait.colors.lifted, border = BorderStroke(1.dp, Parfait.colors.rim),
+        content = content,
+    )
 
 /** What a menu's choices are of, small over them, in line with their words. */
 @Composable
@@ -476,9 +487,28 @@ fun AskDialog(
 @Composable
 fun Hairline(modifier: Modifier = Modifier) = HorizontalDivider(modifier, Dp.Hairline, Parfait.colors.line)
 
+/** [Hairline], in what floats: its rim's colour, as a page's line can't be seen on it in the dark. */
+@Composable
+fun MenuLine(modifier: Modifier = Modifier) = HorizontalDivider(modifier, Dp.Hairline, Parfait.colors.rim)
+
 /** The tick beside what's chosen. */
 @Composable
 fun Tick(said: String? = null, size: Dp = 18.dp) = Icon(Icons.Done, said, Modifier.size(size), tint = Parfait.colors.goldInk)
+
+/**
+ * A field typed in as soon as what it's in opens, the keyboard coming up with it: asked for once a sheet's window is the one
+ * being used, as Android turns it down before.
+ */
+@Composable
+fun Modifier.typedInAtOnce(): Modifier {
+    val focus = remember { FocusRequester() }
+    val window = LocalWindowInfo.current
+    LaunchedEffect(Unit) {
+        snapshotFlow { window.isWindowFocused }.first { it }
+        quietly { focus.requestFocus() }
+    }
+    return focusRequester(focus)
+}
 
 /** A plain capsule to look something up in, as the iOS app has it: in a sheet, over what's found. */
 @Composable

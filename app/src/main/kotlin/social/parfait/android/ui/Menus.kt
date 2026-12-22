@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,6 +86,9 @@ private sealed interface Asking {
 
 }
 
+/** How wide a post's menu is at its widest, in dp. */
+const val POST_MENU = 300
+
 /**
  * What can be done with a post besides answering it: shared, copied, opened in the browser; for whoever's signed in,
  * its thread muted, the post hidden, pinned or deleted if it's theirs, or its author muted, blocked or reported if not.
@@ -109,14 +113,9 @@ fun PostMenu(post: PostView, actions: PostActions, interactions: Interactions, t
     }
 
     // Asking first (deleting, blocking), or reporting, in the menu's place.
-    Menu(reporting == null && asking == null && !listing, close, Modifier.widthIn(min = 240.dp, max = 300.dp)) {
-        Column {
-            // Whose it is, and how it starts: what the menu's about.
-            Text(
-                "${post.author.name}: ${post.record.text.replace(Regex("\\s+"), " ").ifBlank { "a post" }}",
-                Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 6.dp),
-                style = MaterialTheme.typography.bodySmall, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+    Menu(reporting == null && asking == null && !listing, close, Modifier.widthIn(min = 240.dp, max = POST_MENU.dp)) {
+        // Which post it's about is plain from the post, lit under it; said to TalkBack.
+        Column(Modifier.semantics { paneTitle = "Post by ${post.author.name}" }) {
             // Behind the one in front, as a browser opens one, as the web and the iOS app do; beside it, where two are shown.
             MenuRow(Icons.Outward, "Open in new tab") {
                 close()
@@ -366,7 +365,7 @@ private fun OpenAsRows(others: List<AccountContext>, open: (AccountContext) -> U
 
 @Composable
 private fun Rule() {
-    Hairline(Modifier.padding(vertical = 4.dp))
+    MenuLine(Modifier.padding(vertical = 4.dp))
 }
 
 /** Asking before something that can't be taken back, the doing of it in red. */

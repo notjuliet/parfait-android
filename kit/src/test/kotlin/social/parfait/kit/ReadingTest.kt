@@ -160,6 +160,8 @@ class SearchTest {
         assertTrue(SearchAssist.has(toggle("from:me"), "cats from:me") && !SearchAssist.has(toggle("from:me"), "from:metal"))
         assertEquals("\"big cats\" has:video ", SearchAssist.toggling(toggle("has:video"), "\"big cats\""))
         assertTrue(SearchAssist.adding("from:", "cats ") == "cats from:" && SearchAssist.adding("lang:", "") == "lang:")
+        // Each one from the button is one that's suggested as it's typed, waiting for its value.
+        assertTrue(SearchAssist.fills.all { fill -> fill.insert.endsWith(":") && SearchAssist.filters.any { it.insert == fill.insert } })
     }
 
     @Test

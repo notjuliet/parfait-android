@@ -154,10 +154,11 @@ val LocalLeftHanded = staticCompositionLocalOf { false }
 
 /**
  * How far over the foot of the screen what stands over the bar stands, the bar's place being `bottom` tall: the room the
- * bar keeps over its pill (for the page's end to clear it) left out, and as far over the pill as the iOS app's row is.
+ * bar keeps over its pill (for the page's end to clear it) left out, and as far over the pill as the iOS app's row is. Never
+ * under the foot: for a frame as the phone's turned upright, the bar's back and its place isn't known yet.
  */
 @Composable
-fun overBarFoot(bottom: Int): Int = if (LocalBarAside.current) bottom + ROW_GAP else bottom - BAR_ROOM + ROW_GAP
+fun overBarFoot(bottom: Int): Int = if (LocalBarAside.current) bottom + ROW_GAP else (bottom - BAR_ROOM + ROW_GAP).coerceAtLeast(1)
 
 /**
  * Whether the bar's down the screen's side (see SideBar in Root), on a wide window: the page runs to the foot with nothing

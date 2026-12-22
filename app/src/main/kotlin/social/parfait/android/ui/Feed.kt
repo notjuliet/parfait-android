@@ -2,12 +2,10 @@ package social.parfait.android.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -50,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -66,6 +65,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import java.time.Duration
 import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -533,15 +533,19 @@ private fun ReadThread(post: PostView, check: Boolean, actions: PostActions) {
  * Posts on their way: the shapes of a few rows, faint and breathing in a slow wave down them, laid out as real posts are, so
  * the posts take their place without the page jumping. Only a picture, a name and its words, as a page of them is to be
  * calm. Held back a moment, so a quick answer never flashes them, as on the web and the iOS app.
+ * @param shown How far they've come in. Given where they're drawn in two places, one taking over from the other.
  * @param count How many. A few are as many as are coming; more, and the last of them fade away down the page, as there's
  *   more than can be told.
  */
 @Composable
-fun PostsLoading(modifier: Modifier = Modifier, count: Int = MOST_SHAPES) {
+fun PostsLoading(modifier: Modifier = Modifier, count: Int = MOST_SHAPES, shown: Animatable<Float, AnimationVector1D> = remember { Animatable(0f) }) {
     val tint = Parfait.colors.ink.copy(alpha = 0.09f)
-    val shown = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { shown.animateTo(1f, tween(240, delayMillis = 300)) }
-    val breath by rememberInfiniteTransition(label = "loading").animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "breath")
+    LaunchedEffect(shown) { if (shown.value == 0f) shown.animateTo(1f, tween(240, delayMillis = 300)) }
+    // By the clock, so that two of them breathe as one.
+    val breath by produceState(0f) {
+        if (currentCoroutineContext()[MotionDurationScale]?.scaleFactor == 0f) return@produceState
+        while (true) withInfiniteAnimationFrameMillis { value = (it % 1800) / 1800f }
+    }
     Canvas(modifier.fillMaxWidth().height((count * SHAPE_HEIGHT).dp).semantics { contentDescription = "Loading" }) {
         val words = PostSize.TEXT.dp.toPx()
         val room = size.width - words - 16.dp.toPx()

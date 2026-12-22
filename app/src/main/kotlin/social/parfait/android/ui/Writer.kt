@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -86,6 +87,14 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
     /** The post being typed in: what the toolbar acts on. */
     var focused by mutableStateOf(id)
 
+    /** Told each time the post typed in is to have the keyboard back: a menu typed in, say, being put away. */
+    var typingOn by mutableIntStateOf(0)
+        private set
+
+    fun typeOn() {
+        typingOn++
+    }
+
     val found = mutableStateMapOf<String, Found>()
 
     /** How far each post's video has got on its way to Bluesky. */
@@ -94,6 +103,11 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
 
     var sending by mutableStateOf(false)
         private set
+
+    private var sent by mutableStateOf(false)
+
+    /** On its way, or gone out: not typed in again while it's still seen going away, which would bring the keyboard back up. */
+    val going: Boolean get() = sending || sent
 
     /** What went wrong last, said where it's written. */
     var error by mutableStateOf<String?>(null)
@@ -524,6 +538,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
             var ref: RecordRef? = null
             try {
                 ref = go()
+                sent = ref != null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

@@ -1,6 +1,9 @@
 package social.parfait.android.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +54,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
@@ -120,6 +127,13 @@ class ThreadState(
     /** Where it's read to, kept while something's opened from it; and the room at its foot, once worked out (see ThreadScreen). */
     val list = LazyListState()
     var room by mutableStateOf<Int?>(null)
+
+    /**
+     * How far its replies have come in, faded in from the top down as they arrive, as the iOS app has them: there at once if it
+     * had them already. And how far what stands in for them till then had (see PostsLoading).
+     */
+    val arrival = Animatable(0f)
+    val shapes = Animatable(0f)
 
     /** What's under the post a thread is open on, as the iOS app has it: its replies, and whatever else there's any of. */
     enum class Section(val title: String) {
@@ -228,7 +242,10 @@ class ThreadState(
         val key = ThreadPages.Key(uri, sort, asTree)
         // Read lately: shown as it was at once, and loaded again behind it, for its counts and new replies, those after
         // the ones it had, nothing moving under you.
-        if (shape == null) account.threadPages.kept(key)?.let { show(it, sort, asTree) }
+        if (shape == null) account.threadPages.kept(key)?.let {
+            arrival.snapTo(1f)
+            show(it, sort, asTree)
+        }
         error = null
         try {
             show(account.threadPages.load(key, account.client), sort, asTree)
@@ -239,6 +256,24 @@ class ThreadState(
             error = trouble(failure, "Couldn't load this thread.")
         }
     }
+}
+
+/** How long a thread's replies take to come in, all of them, in milliseconds; and each, a little after the one above it. */
+private const val ARRIVING = 300
+private const val EACH = 200
+
+/** One of a thread's replies, fading in as they come, the further down the page the later; leaning with a swipe as the section does. */
+@Composable
+private fun Arriving(state: ThreadState, content: @Composable () -> Unit) {
+    val top = remember { floatArrayOf(0f) }
+    val window = LocalWindowInfo.current.containerSize.height.coerceAtLeast(1)
+    Box(
+        Modifier.onPlaced { top[0] = it.positionInWindow().y }.graphicsLayer {
+            if (state.arrival.value == 1f) return@graphicsLayer
+            val after = (top[0] / window).coerceIn(0f, 1f) * (ARRIVING - EACH)
+            alpha = FastOutSlowInEasing.transform(((state.arrival.value * ARRIVING - after) / EACH).coerceIn(0f, 1f))
+        },
+    ) { Leaning(content) }
 }
 
 @Composable
@@ -279,7 +314,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                 item("waiting") {
                     // The post there, as it was tapped, but not its conversation.
                     if (error != null) TryAgain("Couldn't load the replies", Modifier.fillMaxWidth().padding(24.dp)) { scope.launch { state.load(account) } }
-                    else if (replies > 0) PostsLoading(count = minOf(replies, MOST_SHAPES))
+                    else if (replies > 0) PostsLoading(count = minOf(replies, MOST_SHAPES), shown = state.shapes)
                     else Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) { Waiting(size = 28.dp) }
                 }
                 // Room to scroll, so the post can stand at the top with what it answers above it.
@@ -287,13 +322,14 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
             }
             return
         }
-        if (error == null) return PostsLoading(Modifier.padding(top = LocalPageTop.current))
+        if (error == null) return PostsLoading(Modifier.padding(top = LocalPageTop.current), shown = state.shapes)
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             TryAgain(error) { scope.launch { state.load(account) } }
         }
         return
     }
     val colors = Parfait.colors
+    LaunchedEffect(state) { state.arrival.animateTo(1f, tween(ARRIVING, easing = LinearEasing)) }
     val shows = remember(shape) { shape.above.mapNotNull { it.post?.uri }.toSet() + listOfNotNull(shape.focus?.post?.uri) + shownUris(shape) }
     // As a tree, as far in as there's room for: on a phone, four steps.
     val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
@@ -402,17 +438,17 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                 when (section) {
                     ThreadState.Section.REPLIES -> {
                         // Each leaning with a swipe between sections, the post over them still, as the iOS app has it.
-                        items(sent, key = { "sent" + it.uri }) { reply -> Leaning { PostRow(reply, actions, interactions) } }
+                        items(sent, key = { "sent" + it.uri }) { reply -> Arriving(state) { PostRow(reply, actions, interactions) } }
                         // As a tree: every reply under the one it answers, each root apart from the next.
                         if (model.threadTree) items(shape.tree.filter { interactions.gone(it.post) == null }, key = { "tree" + it.id }) { node ->
-                            Leaning {
+                            Arriving(state) {
                                 ReplyTree(node, depth = 1, steps = 1, most = most, actions = actions, interactions = interactions)
                                 Hairline()
                             }
                         } else for (branch in shape.branches) {
                             branch.posts.forEachIndexed { index, post ->
                                 item(post.uri) {
-                                    Leaning {
+                                    Arriving(state) {
                                         PostRow(post, actions, interactions, above = index > 0, below = index < branch.posts.lastIndex || branch.more > 0)
                                         if (index == branch.posts.lastIndex && branch.more > 0) {
                                             ThreadGap("${branch.more} more ${if (branch.more == 1) "reply" else "replies"}", last = true) { actions.openThread(post) }
@@ -425,7 +461,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                         if (state.hasOthers) {
                             val others = state.others
                             if (others == null) {
-                                item("others") { Leaning {
+                                item("others") { Arriving(state) {
                                     val scope = rememberCoroutineScope()
                                     Row(
                                         Modifier.fillMaxWidth().clickable(enabled = !state.loadingOthers) { scope.launch { state.loadOthers(account) } }
@@ -483,12 +519,28 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                 }
             }
         }
+        // What stood in for the replies fading away where it was, over them as they come.
+        val arriving by remember(state) { derivedStateOf { state.arrival.value < 1f && state.shapes.value > 0f } }
+        if (arriving && focusPost != null) {
+            val replies = interactions.replyCount(focusPost)
+            PostsLoading(
+                Modifier.graphicsLayer {
+                    val focus = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "focus" }
+                    translationY = focus?.let { (it.offset + it.size - list.layoutInfo.viewportStartOffset).toFloat() } ?: size.height
+                    alpha = (1f - state.arrival.value * 1.6f).coerceAtLeast(0f)
+                },
+                count = minOf(replies, MOST_SHAPES), shown = state.shapes,
+            )
+        }
         // The order of the replies, and whether they're a tree, or of the quotes: a round button beside the row, towards
         // the reply button, as the iOS app has it. Where there's something to put in order.
         val sorts = focusPost != null && (section == ThreadState.Section.REPLIES && interactions.replyCount(focusPost) > 0 || section == ThreadState.Section.QUOTES)
         if (sections.size > 1 || sorts) {
             val left = LocalLeftHanded.current
-            Row(overBar(bottom), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                overBar(bottom).graphicsLayer { alpha = (state.arrival.value * 2f).coerceAtMost(1f) }, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (left && sorts) ThreadOrder(state, section, actions)
                 if (sections.size > 1) {
                     Sections(
@@ -574,7 +626,7 @@ private fun ThreadOrder(state: ThreadState, section: ThreadState.Section, action
                     },
                     trailingIcon = { if (model.threadTree) Tick("On") },
                 )
-                Hairline(Modifier.padding(vertical = 4.dp))
+                MenuLine(Modifier.padding(vertical = 4.dp))
             }
             Text(label, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
             if (replies) {

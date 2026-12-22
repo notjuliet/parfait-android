@@ -52,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,8 +65,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -152,7 +155,7 @@ class PostActions(
     /** Starts a post quoting one. */
     val onQuote: (PostView) -> Unit = {},
     /** Opens what else can be done with a post: where it came from a feed that asks, saying so. */
-    val onMenu: (PostView, FeedTell?) -> Unit = { _, _ -> },
+    val onMenu: (PostView, FeedTell?, PostLight) -> Unit = { _, _, _ -> },
     /** Says something briefly, at the foot of the screen. */
     val say: (String) -> Unit = {},
     /** Opens a link in a browser by name: for Bluesky's own links the app can't show, which mustn't come back to it. */
@@ -524,6 +527,35 @@ val LocalShownHere = compositionLocalOf<Set<String>> { emptySet() }
 /** Whether the open post leaves out its pictures, link or quote: shown over its pictures, which are right above it. */
 val LocalOpenPostHidesEmbed = staticCompositionLocalOf { false }
 
+/**
+ * Whether one of a post's menus is open, wherever it dropped: the post's lit while it is, so it's plain which one it's about.
+ * Its row's own, as the same post can be on a page twice.
+ */
+@Stable
+class PostLight {
+    var on by mutableStateOf(false)
+}
+
+/** Lit softly, a rounded card of it, while one of its menus is open, as the iOS app lifts a post that's held. */
+@Composable
+private fun Modifier.lit(light: PostLight): Modifier {
+    val ink = Parfait.colors.ink
+    val lit by animateFloatAsState(if (light.on) 1f else 0f, tween(160), label = "lit")
+    return drawBehind {
+        if (lit == 0f) return@drawBehind
+        val aside = 6.dp.toPx()
+        val over = 3.dp.toPx()
+        drawRoundRect(ink, Offset(aside, over), Size(size.width - aside * 2, size.height - over * 2), CornerRadius(18.dp.toPx()), alpha = 0.08f * lit)
+    }
+}
+
+/** The post lit for as long as this is here: beside a menu of its that's open. */
+@Composable
+fun Lights(light: PostLight) = DisposableEffect(light) {
+    light.on = true
+    onDispose { light.on = false }
+}
+
 /** Whether a finger just put down goes on to scroll, rather than rest or tap: told as soon as it's one or the other. */
 private suspend fun AwaitPointerEventScope.scrolls(down: PointerInputChange): Boolean {
     fun far(finger: PointerInputChange) = (finger.position - down.position).getDistance() > viewConfiguration.touchSlop
@@ -551,6 +583,7 @@ private fun PostItself(
 ) {
     val colors = Parfait.colors
     val tell = LocalFeedTell.current
+    val light = remember { PostLight() }
     val picture = if (small) PostSize.SMALL_AVATAR else PostSize.AVATAR
     // How tall the note over it is, for the thread's line to meet its picture under it.
     var noteHeight by remember { mutableIntStateOf(0) }
@@ -585,7 +618,8 @@ private fun PostItself(
                     if (!scrolls(down)) actions.lookAhead(post)
                 }
             }
-            .combinedClickable(onLongClickLabel = "More", onLongClick = { actions.onMenu(post, tell) }) { actions.openThread(post, answers) }
+            .lit(light)
+            .combinedClickable(onLongClickLabel = "More", onLongClick = { actions.onMenu(post, tell, light) }) { actions.openThread(post, answers) }
             .drawBehind {
                 val x = (16 + picture / 2).dp.toPx()
                 val top = 12.dp.toPx() + if (note != null) noteHeight + 6.dp.toPx() else 0f
@@ -634,7 +668,7 @@ private fun PostItself(
                 CompositionLocalProvider(LocalStripRoom provides room) {
                     PostBody(post, moderation, actions, interactions, MaterialTheme.typography.bodyLarge, textTop = 3, embedTop = 8)
                 }
-                Counts(post, actions, interactions, Modifier.padding(top = 2.dp))
+                Counts(post, actions, interactions, light, Modifier.padding(top = 2.dp))
             }
         }
     }
@@ -657,10 +691,12 @@ fun OpenPost(
     val post = interactions.asEdited(given)
     val stands = interactions.changed(post.author.did)
     val moderation = remember(post, stands, actions.account.moderation) { PostModeration.of(interactions.asSeen(post), actions.account.moderation) }
+    val light = remember { PostLight() }
     Column(
         Modifier
             .fillMaxWidth()
             .keptInSight(post.uri)
+            .lit(light)
             .drawBehind {
                 val x = (16 + PostSize.AVATAR / 2).dp.toPx()
                 if (above) drawLine(colors.line, Offset(x, 0f), Offset(x, 10.dp.toPx()), 2.dp.toPx())
@@ -723,7 +759,7 @@ fun OpenPost(
                 }
             }
         }
-        Counts(post, actions, interactions, Modifier.padding(top = 4.dp))
+        Counts(post, actions, interactions, light, Modifier.padding(top = 4.dp))
     }
 }
 
@@ -938,7 +974,7 @@ fun Folded(cover: ModerationCover, modifier: Modifier = Modifier, show: () -> Un
  * where there's room; at the end, saving it for later and sharing it. Lit in gold when it's the account's own doing.
  */
 @Composable
-private fun Counts(post: PostView, actions: PostActions, interactions: Interactions, modifier: Modifier = Modifier) {
+private fun Counts(post: PostView, actions: PostActions, interactions: Interactions, light: PostLight, modifier: Modifier = Modifier) {
     val colors = Parfait.colors
     val account = actions.account
     val tell = LocalFeedTell.current
@@ -959,6 +995,7 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
                     Count(Icons.Repost, done.repostCount, Modifier, on = done.repost != null, enabled = !guest, label = "Repost or quote") {
                         choosing = true
                     }
+                    if (choosing) Lights(light)
                     Menu(choosing, { choosing = false }) {
                         DropdownMenuItem(
                             { MenuText(if (done.repost != null) "Undo repost" else "Repost") },
@@ -990,8 +1027,9 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
                         felt(done.like == null)
                         actions.model.act { interactions.toggleLike(post, account) }
                     }
+                    if (likingAs) Lights(light)
                     Menu(likingAs, { likingAs = false }) {
-                        Text("Like as", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
+                        MenuHeading("Like as")
                         for (other in others) {
                             DropdownMenuItem(
                                 { MenuText(other.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -1007,7 +1045,7 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
         // time's up (counting only for a post of yours not edited yet: for anyone else's, nothing runs); the post's menu,
         // for a guest too, who can still share it; then the bookmark, last so it's in the same place on every post.
         if (post.author.did == account.viewer && post.editedAt == null) EditPencil(post, actions, interactions)
-        Plain(Icons.More, "More") { actions.onMenu(post, tell) }
+        Plain(Icons.More, "More") { actions.onMenu(post, tell, light) }
         if (!guest) {
             // Filled from its top as it's saved, its ribbon tugged and swinging, as the iOS app and the web have it.
             val saved = done.bookmarked

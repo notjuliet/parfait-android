@@ -6,8 +6,10 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -64,6 +66,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -138,6 +141,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -150,6 +154,7 @@ import java.time.Instant
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -195,7 +200,7 @@ fun ParfaitRoot(model: AppModel) {
     ) { mutableStateOf(null) }
     // A search being typed over the page in front, before it's a page of its own: looked for, the results open as one.
     var typingSearch by remember { mutableStateOf<SearchState?>(null) }
-    var menuFor by remember { mutableStateOf<Pair<PostView, FeedTell?>?>(null) }
+    var menuFor by remember { mutableStateOf<OpenMenu?>(null) }
     // Where a finger last came down, kept without drawing anything again: a post's menu drops there (at its "…", or beside
     // the post held), as the iOS app's does.
     val pressed = remember { PressSpot() }
@@ -271,6 +276,13 @@ fun ParfaitRoot(model: AppModel) {
     fun writeAsOthers(page: AccountContext, from: AccountContext): List<AccountContext> =
         (listOf(page) + model.accounts).distinctBy { it.did }.filter { it.did != from.did && !it.isGuest && !it.expired }
 
+    // Drafts left empty let go of, once nothing's being written and what was has gone from the foot.
+    LaunchedEffect(writing == null && replying == null) {
+        if (writing != null || replying != null) return@LaunchedEffect
+        delay(500)
+        model.pruneDrafts()
+    }
+
     /** A new post or a quote opened in the bar, in place of a reply there; a new one given its draft's id now, to know it by. */
     fun write(open: Writing) {
         replying = null
@@ -333,9 +345,9 @@ fun ParfaitRoot(model: AppModel) {
                 replying = it
             },
             onQuote = { write(Writing(quote = it)) },
-            onMenu = { post, tell ->
+            onMenu = { post, tell, light ->
                 menuAt = pressed.at
-                menuFor = post to tell
+                menuFor = OpenMenu(post, tell, light)
             },
             say = { words -> tell(words) },
             likeAs = ::likeAs,
@@ -445,6 +457,8 @@ fun ParfaitRoot(model: AppModel) {
     // apart by, as the iOS app has them.
     val aside = windowWidth >= 600.dp && !(roomy && model.tabs.sideBySide)
 
+    val popovers = remember { Popovers() }
+
     BackHandler(enabled = accountsUp) { accountsUp = false }
 
     // Back from one of the account's places, at its first page: to the tab it was come to from. A page back within a tab
@@ -521,69 +535,97 @@ fun ParfaitRoot(model: AppModel) {
                 Scaffold(
                     bottomBar = {
                         val conversation = (page?.route as? Route.Conversation)?.let { model.pageStates.getOrPut(pageKey!!) { ConversationState(it.id, here) } as ConversationState }
-                        val answering = replying
-                        val composing = writing
-                        if (answering != null && front) {
-                            val id = Draft.replyId(answering.uri)
-                            val from = writingFrom(id, here)
-                            // Kept as whom it goes: one written as an account no longer signed in goes as the page's.
-                            LaunchedEffect(id, from.did) { carryIfElsewhere(id, from) }
-                            WritingBar(
-                                model, from, here, remember(answering) { Writing(replyTo = answering) },
-                                // Back to it: where it's shown, brought into sight; elsewhere, its own page opened.
-                                showPost = {
-                                    if (replyRows.intValue > 0) bringBack++
-                                    else model.push(Route.Thread(answering.uri), answering.pageTitle, answering.author.avatar)
-                                },
-                                putAway = ::putAwayReply,
-                                others = writeAsOthers(here, from),
-                                carryTo = { other -> model.changeDrafts { carry(id, other.did) } },
-                                cantReply = cantReply(answering, from, here),
-                            )
-                        } else if (composing != null && front) {
-                            val id = composing.draft
-                            val from = id?.let { writingFrom(it, here) } ?: here
-                            if (id != null) LaunchedEffect(id, from.did) { carryIfElsewhere(id, from) }
-                            WritingBar(
-                                model, from, here, composing,
-                                showPost = { quoted -> model.push(Route.Thread(quoted.uri), quoted.pageTitle, quoted.author.avatar) },
-                                putAway = ::putAwayWriting,
-                                open = { writing = it },
-                                others = if (id != null) writeAsOthers(here, from) else emptyList(),
-                                carryTo = { other -> if (id != null) model.changeDrafts { carry(id, other.did) } },
-                            )
-                        } else if (typingSearch != null && front) {
-                            SearchBar(typingSearch!!, submit = ::lookFor, close = { typingSearch = null }, fade = false)
-                        } else if (search != null) {
-                            SearchBar(search, submit = { submitSearch(search, it, model, here, page) }, close = { closeSearch(model, page) }, fade = !search.editing)
-                        } else if (conversation != null) {
-                            ChatBar(conversation, hereActions) { model.tabs.activeTab?.let(model::goBack) }
-                        } else if (up) {
-                            AccountsBar(
-                                model, here,
-                                close = { accountsUp = false },
-                                openProfile = { openProfile(model, here) },
-                                signIn = { signInOpen = true },
-                            )
-                        } else if (!aside) {
-                            // Out of the way while the tabs are up: their own row of search and Saved stands in its place,
-                            // and the bar's wider pills would show round it.
-                            val barShown by animateFloatAsState(
-                                if (tabsOpen && front) 0f else 1f, if (tabsOpen && front) tween(140) else tween(200, delayMillis = 60), label = "bar",
-                            )
-                            Box(Modifier.graphicsLayer { alpha = barShown }) {
-                                Bar(
-                                    model, here, shown,
-                                    openTabs = { tabsOpen = true },
-                                    openAccounts = { accountsUp = true },
-                                    openProfile = { if (here.isGuest) accountsUp = true else openProfile(model, here) },
-                                    openChats = { openChats(model, here) },
-                                    openNotifications = { openNotifications(model, here) },
-                                    openSearch = ::openSearch,
-                                    signIn = { signInOpen = true },
-                                    // Two side by side: back to this one alone, the other kept among the tabs.
-                                    showAlone = if (two && shown != null) ({ model.changeTabs { showAlone(shown.id) } }) else null,
-                                )
+                        val answering = replying?.takeIf { front }
+                        val composing = writing?.takeIf { front }
+                        val typing = typingSearch?.takeIf { front }
+                        val foot = when {
+                            answering != null -> Foot.Reply(answering, here)
+                            composing != null -> Foot.Write(composing, here)
+                            typing != null -> Foot.Search(typing, null)
+                            search != null -> Foot.Search(search, page)
+                            conversation != null -> Foot.Chat(conversation, hereActions)
+                            up || !aside -> Foot.Bar
+                            else -> Foot.None
+                        }
+                        FootOf(foot) { shows ->
+                            when (shows) {
+                                // What's being written has its menus over the keyboard (see Popovers).
+                                is Foot.Reply -> CompositionLocalProvider(LocalPopovers provides popovers) {
+                                    val id = Draft.replyId(shows.post.uri)
+                                    val from = writingFrom(id, shows.account)
+                                    // Kept as whom it goes: one written as an account no longer signed in goes as the page's.
+                                    LaunchedEffect(id, from.did) { carryIfElsewhere(id, from) }
+                                    WritingBar(
+                                        model, from, shows.account, remember(shows.post) { Writing(replyTo = shows.post) },
+                                        // Back to it: where it's shown, brought into sight; elsewhere, its own page opened.
+                                        showPost = {
+                                            if (replyRows.intValue > 0) bringBack++
+                                            else model.push(Route.Thread(shows.post.uri), shows.post.pageTitle, shows.post.author.avatar)
+                                        },
+                                        putAway = ::putAwayReply,
+                                        others = writeAsOthers(shows.account, from),
+                                        carryTo = { other -> model.changeDrafts { carry(id, other.did) } },
+                                        cantReply = cantReply(shows.post, from, shows.account),
+                                    )
+                                }
+                                is Foot.Write -> CompositionLocalProvider(LocalPopovers provides popovers) {
+                                    val id = shows.writing.draft
+                                    val from = id?.let { writingFrom(it, shows.account) } ?: shows.account
+                                    if (id != null) LaunchedEffect(id, from.did) { carryIfElsewhere(id, from) }
+                                    WritingBar(
+                                        model, from, shows.account, shows.writing,
+                                        showPost = { quoted -> model.push(Route.Thread(quoted.uri), quoted.pageTitle, quoted.author.avatar) },
+                                        putAway = ::putAwayWriting,
+                                        open = { writing = it },
+                                        others = if (id != null) writeAsOthers(shows.account, from) else emptyList(),
+                                        carryTo = { other -> if (id != null) model.changeDrafts { carry(id, other.did) } },
+                                    )
+                                }
+                                is Foot.Search -> {
+                                    val on = shows.page
+                                    if (on == null) SearchBar(shows.state, submit = ::lookFor, close = { typingSearch = null }, fade = false)
+                                    else SearchBar(
+                                        shows.state, submit = { submitSearch(shows.state, it, model, here, on) }, close = { closeSearch(model, on) },
+                                        fade = !shows.state.editing,
+                                    )
+                                }
+                                is Foot.Chat -> ChatBar(shows.state, shows.actions) { model.tabs.activeTab?.let(model::goBack) }
+                                Foot.Bar -> {
+                                    // Out of the way while the tabs are up: their own row of search and Saved stands in its
+                                    // place, and the bar's wider pills would show round it.
+                                    val barShown by animateFloatAsState(
+                                        if (tabsOpen && front) 0f else 1f, if (tabsOpen && front) tween(140) else tween(200, delayMillis = 60), label = "bar",
+                                    )
+                                    Box(Modifier.graphicsLayer { alpha = barShown }) {
+                                        BarOrAccounts(
+                                            // Down the screen's side, there's no bar here for the accounts to go back into.
+                                            up || aside,
+                                            accounts = { motion ->
+                                                AccountsBar(
+                                                    model, here, motion,
+                                                    close = { accountsUp = false },
+                                                    openProfile = { openProfile(model, here) },
+                                                    signIn = { signInOpen = true },
+                                                )
+                                            },
+                                        ) { motion ->
+                                            Bar(
+                                                model, here, shown, motion,
+                                                openTabs = { tabsOpen = true },
+                                                openAccounts = { accountsUp = true },
+                                                openProfile = { if (here.isGuest) accountsUp = true else openProfile(model, here) },
+                                                openChats = { openChats(model, here) },
+                                                openNotifications = { openNotifications(model, here) },
+                                                openSearch = ::openSearch,
+                                                signIn = { signInOpen = true },
+                                                // Two side by side: back to this one alone, the other kept among the tabs.
+                                                showAlone = if (two && shown != null) ({ model.changeTabs { showAlone(shown.id) } }) else null,
+                                            )
+                                        }
+                                    }
+                                }
+                                // The room the phone's own bar takes, kept clear as ever.
+                                Foot.None -> Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.systemBars))
                             }
                         }
                     },
@@ -702,7 +744,7 @@ fun ParfaitRoot(model: AppModel) {
                             }
                         }
                         // The accounts up: the page dimmed under them, a tap on it puts them away.
-                        if (up) {
+                        AnimatedVisibility(up, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
                             Box(
                                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = ACCOUNTS_DIM))
                                     .clickable(interactionSource = null, indication = null, onClickLabel = "Close accounts") { accountsUp = false },
@@ -712,8 +754,10 @@ fun ParfaitRoot(model: AppModel) {
                         val ownButton = page?.route == Route.Chats || page?.route is Route.Conversation || page?.route == Route.Settings || page?.route is Route.SettingsPart
                         if (!aside && !here.isGuest && page != null && search == null && hinting == null && !ownButton && !barOpen) {
                             val thread = (page.route as? Route.Thread)?.let { (model.pageStates[pageKey] as? ThreadState)?.shape?.focus?.post }
-                            // Gone while the accounts are up, fading as it goes, so nothing unseen is left to tap over them.
-                            AnimatedVisibility(!up, overBarEnd(bottom), enter = fadeIn(tween(200, 80)), exit = fadeOut(tween(140))) {
+                            // Gone while the accounts are up, fading as it goes, so nothing unseen is left to tap over them; and
+                            // fading in as it comes back, what was written in its place gone back into it first.
+                            val seen = remember { MutableTransitionState(false) }.apply { targetState = !up }
+                            AnimatedVisibility(seen, overBarEnd(bottom), enter = fadeIn(tween(200, 80)), exit = fadeOut(tween(140))) {
                                 NewPostButton(
                                     reply = thread != null,
                                     modifier = Modifier,
@@ -802,10 +846,12 @@ fun ParfaitRoot(model: AppModel) {
                 signIn = { tabsOpen = false; signInOpen = true },
                 search = { tabsOpen = false; openSearch() },
             )
+            PopoverLayer(popovers)
             // Over the tabs too: what couldn't be done from there is said while they're up.
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -noticeFoot.dp.roundToPx()) })
-            menuFor?.let { (post, tell) ->
-                Box(Modifier.offset { menuAt.round() }.size(1.dp)) { PostMenu(post, actions, account.interactions, tell, close = { menuFor = null }) }
+            menuFor?.let { (post, tell, light) ->
+                Lights(light)
+                Box(Modifier.offset { besideFinger(menuAt, windowWidth) }.size(1.dp)) { PostMenu(post, actions, account.interactions, tell, close = { menuFor = null }) }
             }
             // A post of one of your accounts being edited, from its menu or its pencil: as that account.
             for (each in model.accounts) {
@@ -1020,7 +1066,9 @@ private fun NewPostButton(reply: Boolean, modifier: Modifier, write: () -> Unit,
             .combinedClickable(onClickLabel = if (reply) "Reply" else "New post", onClick = write, onLongClickLabel = "New post", onLongClick = newPost),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(if (reply) Icons.Reply else Icons.Compose, if (reply) "Reply" else "New post", Modifier.size(20.dp), tint = colors.ink)
+        Crossfade(reply, animationSpec = tween(180), label = "sign") { replies ->
+            Icon(if (replies) Icons.Reply else Icons.Compose, if (replies) "Reply" else "New post", Modifier.size(20.dp), tint = colors.ink)
+        }
     }
 }
 
@@ -1215,6 +1263,7 @@ private fun Bar(
     model: AppModel,
     account: AccountContext,
     shown: Tab?,
+    motion: BarMotion,
     openTabs: () -> Unit,
     openAccounts: () -> Unit,
     openProfile: () -> Unit,
@@ -1269,11 +1318,15 @@ private fun Bar(
             }
             if (leftHanded) signInPill()
         }
-        if (leftHanded) ends()
+        val beside: @Composable () -> Unit = {
+            Row(motion.beside, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { ends() }
+        }
+        if (leftHanded) beside()
         Row(
             Modifier
                 .weight(1f)
                 .height(52.dp)
+                .then(motion.pill)
                 // Not giving as a whole when pressed: the way back and your picture in it are buttons of their own.
                 .lifted(CircleShape)
                 .combinedClickable(onClickLabel = "Show tabs", onClick = openTabs, onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() })
@@ -1305,7 +1358,8 @@ private fun Bar(
                 }
                 .semantics {
                     customActions = listOf(CustomAccessibilityAction("Accounts") { openAccounts(); true })
-                },
+                }
+                .then(motion.inside),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // In the middle of the pill's round end, as the iOS app has it: where the picture's middle is with no way back.
@@ -1329,7 +1383,7 @@ private fun Bar(
             if (!alone) {
                 Avatar(
                     account.profile?.avatar, 36,
-                    modifier = Modifier.padding(start = pictureStart).clip(CircleShape)
+                    modifier = Modifier.padding(start = pictureStart).then(motion.picture).clip(CircleShape)
                         .combinedClickable(onClickLabel = "Your profile", onClick = openProfile, onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() }),
                 )
             }
@@ -1387,7 +1441,7 @@ private fun Bar(
                 Spacer(Modifier.width(6.dp))
             }
         }
-        if (!leftHanded) ends()
+        if (!leftHanded) beside()
     }
 }
 
@@ -1397,7 +1451,7 @@ private fun Bar(
  * all fit. As the iOS app's.
  */
 @Composable
-private fun AccountsBar(model: AppModel, account: AccountContext, close: () -> Unit, openProfile: () -> Unit, signIn: () -> Unit) {
+private fun AccountsBar(model: AppModel, account: AccountContext, motion: BarMotion, close: () -> Unit, openProfile: () -> Unit, signIn: () -> Unit) {
     val colors = Parfait.colors
     Row(
         Modifier
@@ -1405,7 +1459,10 @@ private fun AccountsBar(model: AppModel, account: AccountContext, close: () -> U
             .navigationBarsPadding()
             .padding(start = 16.dp, end = 16.dp, top = BAR_ROOM.dp, bottom = 8.dp),
     ) {
-        Row(Modifier.weight(1f).height(52.dp).lifted(CircleShape).padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).height(52.dp).then(motion.pill).lifted(CircleShape).then(motion.inside).padding(horizontal = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                 for (each in model.switchable(account.did)) {
                     val current = each.did == account.did
@@ -1426,7 +1483,7 @@ private fun AccountsBar(model: AppModel, account: AccountContext, close: () -> U
                     ) {
                         Avatar(
                             each.profile?.avatar, 32,
-                            modifier = (if (current) Modifier.border(2.dp, colors.gold, CircleShape) else Modifier).padding(2.5.dp),
+                            modifier = (if (current) motion.picture.border(2.dp, colors.gold, CircleShape) else Modifier).padding(2.5.dp),
                         )
                     }
                 }
@@ -1543,6 +1600,21 @@ private fun SignInSheet(model: AppModel, again: AccountContext?, close: () -> Un
     val before = remember { model.accounts.size }
     LaunchedEffect(model.accounts.size) { if (model.accounts.size > before) close() }
 }
+
+/**
+ * Where a post's menu drops from: where the finger came down, or as near it as leaves the menu, at its widest, clear of both of
+ * the screen's sides. Material would put one that fits on neither side of the finger flush against the edge.
+ */
+private fun Density.besideFinger(at: Offset, window: Dp): IntOffset {
+    val margin = 8.dp.toPx()
+    val menu = (POST_MENU + 8).dp.toPx()
+    val width = window.toPx()
+    val x = if (at.x < width / 2) minOf(at.x, maxOf(margin, width - menu)) else maxOf(at.x, minOf(menu, width - margin))
+    return IntOffset(x.roundToInt(), at.y.roundToInt())
+}
+
+/** A post's menu that's open: its post, what to tell of it to the feed it came from, and its row's light. */
+private data class OpenMenu(val post: PostView, val tell: FeedTell?, val light: PostLight)
 
 /** Where a finger last came down on the screen: not state, so noting it draws nothing again. */
 private class PressSpot {

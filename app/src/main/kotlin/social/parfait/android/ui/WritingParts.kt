@@ -28,7 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
@@ -57,6 +56,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -172,16 +172,24 @@ internal fun LanguageMenu(
     open: Boolean, chosen: List<String>, recent: List<String>, close: () -> Unit, choose: (List<String>) -> Unit,
     /** The account's own default, if it's chosen one; and, given, a way to make these it, or to have none again. */
     default: List<String>? = null, setDefault: ((List<String>?) -> Unit)? = null,
+    /** Back to what was being typed, the keyboard still up, once it's put away having been typed in itself. */
+    typeOn: () -> Unit = {},
 ) {
     val colors = Parfait.colors
-    val field = remember(open) { TextFieldState() }
-    val query = field.text.toString()
-    val likely = remember(open) { (chosen + recent + Locale.getDefault().language + "en").distinct() }
-    val shown = if (query.isBlank()) likely
-    else PostLanguages.all.filter { (code, name) -> name.contains(query, true) || PostLanguages.name(code).contains(query, true) || code.equals(query, true) }.map { it.first }.take(30)
-    Menu(open, close, Modifier.width(260.dp)) {
+    var finding by remember { mutableStateOf(false) }
+    val putAway = {
+        if (finding) typeOn()
+        close()
+    }
+    MenuOverKeyboard(open, putAway, Modifier.width(260.dp)) {
+        // Begun afresh each time it's opened.
+        val field = rememberTextFieldState()
+        val query = field.text.toString()
+        val likely = remember { (chosen + recent + Locale.getDefault().language + "en").distinct() }
+        val shown = if (query.isBlank()) likely
+        else PostLanguages.all.filter { (code, name) -> name.contains(query, true) || PostLanguages.name(code).contains(query, true) || code.equals(query, true) }.map { it.first }.take(30)
         MenuHeading("Written in")
-        FindField(field, "Find a language", Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        FindField(field, "Find a language", Modifier.padding(horizontal = 12.dp, vertical = 4.dp).onFocusChanged { finding = it.isFocused })
         for (code in shown) {
             val on = code in chosen
             DropdownMenuItem(
@@ -195,7 +203,7 @@ internal fun LanguageMenu(
         if (chosen.size >= PostLanguages.MOST) MenuHeading("Up to ${PostLanguages.MOST}")
         // These, every post's from now on, rather than the last post's, as the iOS app has it.
         if (setDefault != null) {
-            Hairline(Modifier.padding(horizontal = 12.dp))
+            MenuLine(Modifier.padding(horizontal = 12.dp))
             val starting = default?.toSet() == chosen.toSet()
             DropdownMenuItem(
                 { Text("Use as default", style = MaterialTheme.typography.bodyMedium, color = colors.muted) },
@@ -235,7 +243,7 @@ fun GatesMenu(
         val on = chosen.allow?.contains(rule) != true
         allowing(if (on && rest.size < PostInteraction.ReplyRule.MOST) rest + rule else rest)
     }
-    Menu(open, close, Modifier.widthIn(min = 240.dp).heightIn(max = 480.dp)) {
+    MenuOverKeyboard(open, close, Modifier.widthIn(min = 240.dp).heightIn(max = 480.dp)) {
         MenuHeading("Who can reply")
         tick("Anyone", chosen.allow == null) { allowing(null) }
         tick("Nobody", chosen.allow?.isEmpty() == true) { allowing(emptyList()) }
@@ -246,19 +254,19 @@ fun GatesMenu(
         )) tick(words, chosen.allow?.contains(rule) == true) { toggle(rule) }
         // The members of your lists, as the web offers them.
         if (lists.isNotEmpty()) {
-            Hairline()
+            MenuLine()
             MenuHeading("Your lists")
             for (list in lists) {
                 val rule = PostInteraction.ReplyRule.OnList(list.uri)
                 tick("In ${list.name}", chosen.allow?.contains(rule) == true) { toggle(rule) }
             }
         }
-        Hairline()
+        MenuLine()
         tick("Allow quotes", chosen.quotes) { choose(PostInteraction(chosen.allow, !chosen.quotes)) }
         // Changed from your default: a way to make it the default for new posts, here and in other Bluesky apps.
         val standing = account.preferences?.defaultInteraction ?: PostInteraction.ANYONE
         if (!account.isGuest && !chosen.same(standing)) {
-            Hairline()
+            MenuLine()
             MenuRow(Icons.MakeDefault, "Make default") {
                 close()
                 saveDefault(chosen)
@@ -303,7 +311,7 @@ fun GatesPicker(chosen: PostInteraction, account: AccountContext, close: () -> U
                         Text(name, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                Hairline(Modifier.padding(vertical = 8.dp))
+                MenuLine(Modifier.padding(vertical = 8.dp))
                 Row(Modifier.toggleable(quotes, role = Role.Switch) { quotes = it }, verticalAlignment = Alignment.CenterVertically) {
                     Text("Allow quotes", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = colors.ink)
                     Switch(quotes, null, colors = SwitchDefaults.colors(checkedTrackColor = colors.gold, checkedThumbColor = Color.White))

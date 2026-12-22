@@ -6,6 +6,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -68,7 +71,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -222,8 +224,6 @@ fun WritingBar(
     LaunchedEffect(writer) {
         snapshotFlow { writer.fields.mapValues { it.value.text.toString() } }.collect { writer.keep() }
     }
-    // Left empty: nothing to come back to.
-    DisposableEffect(id) { onDispose { model.pruneDrafts() } }
     val context = LocalContext.current
     val colors = Parfait.colors
     val density = LocalDensity.current
@@ -237,6 +237,8 @@ fun WritingBar(
     val room = LocalWindowInfo.current.containerSize.height - WindowInsets.ime.getBottom(density) - WindowInsets.statusBars.getTop(density)
     val most = with(density) { (room / 2).coerceAtLeast(0).toDp() }
     val away by rememberUpdatedState(putAway)
+    // A finger down on it.
+    var touched by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(26.dp)
 
     Column(
@@ -249,10 +251,15 @@ fun WritingBar(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     var moved = Offset.Zero
-                    while (true) {
-                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                        moved = change.position - down.position
-                        if (!change.pressed) break
+                    touched = true
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                            moved = change.position - down.position
+                            if (!change.pressed) break
+                        }
+                    } finally {
+                        touched = false
                     }
                     if (moved.y > 50.dp.toPx() && abs(moved.x) < moved.y && !model.hasSomething(id)) away()
                 }
@@ -279,11 +286,15 @@ fun WritingBar(
                 )
             }
         } ?: Spacer(Modifier.height(6.dp))
-        val parts = writer.parts
+        // Sent or thrown away, its draft's gone before this is: drawn as it was while it goes.
+        val now = writer.parts
+        val was = remember(writer) { arrayOf(now) }
+        if (now.isNotEmpty()) was[0] = now
+        val parts = was[0]
         // On its way, it's as it goes: nothing in it changed.
         LazyColumn(
             // What gives way where there's little room (a phone on its side, its keyboard up), the buttons whole under it.
-            Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = maxOf(most, 132.dp)).still(writer.sending),
+            Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = maxOf(most, 132.dp)).still(writer.going),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -292,35 +303,40 @@ fun WritingBar(
             }
         }
         Suggestions(writer.field(writer.focused), writer.account)
-        if (formatting) FormatRow(writer.field(writer.focused))
-        Toolbar(
-            writer, writing, account,
-            formatting = formatting,
-            toggleFormatting = { formatting = !formatting },
-            pickMedia = {
-                val draft = writer.draft(writer.focused)
-                val kind = if (draft != null && draft.images.isEmpty() && draft.video == null) ActivityResultContracts.PickVisualMedia.ImageAndVideo
-                else ActivityResultContracts.PickVisualMedia.ImageOnly
-                pickPictures.launch(PickVisualMediaRequest(kind))
-            },
-            pickGif = { asking = Pending.Gif },
-            chooseLangs = { langs -> model.changeDrafts { update(id) { it.copy(langs = langs) } } },
-            chooseGates = { interaction -> model.changeDrafts { update(id) { it.copy(interaction = interaction) } } },
-            saveDefaultGates = { interaction ->
-                model.changeDrafts { update(id) { it.copy(interaction = interaction) } }
-                model.act {
-                    try {
-                        account.repo.saveDefaultInteraction(interaction)
-                        model.refresh(account)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        writer.error = "Couldn't save it as your default"
+        // The formatting in the tools' place, asked for, or once there are words picked out to have it.
+        val typedIn = writer.field(writer.focused)
+        val picked = !typedIn.selection.collapsed
+        HandleRoom(picked, touched)
+        Crossfade(formatting || picked, animationSpec = tween(140), label = "tools") { formatted ->
+            if (formatted) return@Crossfade FormatRow(typedIn) { formatting = false }
+            Toolbar(
+                writer, writing, account,
+                format = { formatting = true },
+                pickMedia = {
+                    val draft = writer.draft(writer.focused)
+                    val kind = if (draft != null && draft.images.isEmpty() && draft.video == null) ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                    else ActivityResultContracts.PickVisualMedia.ImageOnly
+                    pickPictures.launch(PickVisualMediaRequest(kind))
+                },
+                pickGif = { asking = Pending.Gif },
+                chooseLangs = { langs -> model.changeDrafts { update(id) { it.copy(langs = langs) } } },
+                chooseGates = { interaction -> model.changeDrafts { update(id) { it.copy(interaction = interaction) } } },
+                saveDefaultGates = { interaction ->
+                    model.changeDrafts { update(id) { it.copy(interaction = interaction) } }
+                    model.act {
+                        try {
+                            account.repo.saveDefaultInteraction(interaction)
+                            model.refresh(account)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            writer.error = "Couldn't save it as your default"
+                        }
                     }
-                }
-            },
-            modifier = Modifier.still(writer.sending),
-        )
+                },
+                modifier = Modifier.still(writer.going),
+            )
+        }
         writer.error?.let {
             Text(it, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk)
         } ?: cantReply?.let {
@@ -339,7 +355,7 @@ fun WritingBar(
             // again, right here, what's written going with it. In what room the buttons leave, however long the handle.
             val who: @Composable () -> Unit = {
                 var choosing by remember { mutableStateOf(false) }
-                val switchable = others.isNotEmpty() && !writer.sending
+                val switchable = others.isNotEmpty() && !writer.going
                 Box(Modifier.weight(1f), contentAlignment = if (leftHanded) Alignment.CenterEnd else Alignment.CenterStart) {
                     Row(
                         Modifier.clip(CircleShape)
@@ -354,7 +370,7 @@ fun WritingBar(
                         )
                         if (switchable) Icon(Icons.Expand, null, Modifier.padding(start = 2.dp).size(13.dp), tint = colors.faint)
                     }
-                    Menu(choosing, { choosing = false }) {
+                    MenuOverKeyboard(choosing, { choosing = false }) {
                         for (other in others) {
                             DropdownMenuItem(
                                 { MenuText(other.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -386,7 +402,7 @@ fun WritingBar(
                     shapes = ButtonDefaults.shapes(),
                 ) {
                     val word = if (post != null) "Reply" else "Post"
-                    if (writer.sending) CircularProgressIndicator(Modifier.size(16.dp), color = colors.paper, strokeWidth = 2.dp)
+                    if (writer.going) CircularProgressIndicator(Modifier.size(16.dp), color = colors.paper, strokeWidth = 2.dp)
                     else Text(if (parts.size > 1) "$word  ${parts.size}" else word, style = MaterialTheme.typography.titleSmall)
                 }
             }
@@ -419,9 +435,7 @@ fun WritingBar(
 }
 
 /** What can't be changed for now, faint and taking no touch: a post on its way. */
-private fun Modifier.still(on: Boolean): Modifier = if (!on) this else alpha(0.55f).pointerInput(Unit) {
-    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
-}
+private fun Modifier.still(on: Boolean): Modifier = if (!on) this else alpha(0.55f).untouched(true)
 
 /**
  * One post of what's being written: the account's picture, joined to the next post's by the thread's line; its field,
@@ -445,7 +459,7 @@ private fun PartEditor(
     val times = remember(text) { Compose.marks(text).filter { it.second == Compose.Mark.TIME }.map { it.first } }
     // A post only just added: its field made.
     LaunchedEffect(part.id) { if (part.id !in writer.fields) writer.sync() }
-    LaunchedEffect(writer.focused) { if (writer.focused == part.id) quietly { focus.requestFocus() } }
+    LaunchedEffect(writer.focused, writer.typingOn) { if (writer.focused == part.id) quietly { focus.requestFocus() } }
     // Its first link looked up once typing rests on it.
     val link = Compose.firstLink(text)
     LaunchedEffect(link) {
@@ -503,7 +517,7 @@ private fun PartEditor(
                         for (span in times) dottedUnderline(laid, span.start until span.end, colors.muted)
                     },
                 onTextLayout = { fieldLayout = it },
-                readOnly = writer.sending,
+                readOnly = writer.going,
                 inputTransformation = untracking,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.ink),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -891,25 +905,47 @@ internal fun Suggestions(field: TextFieldState, account: AccountContext) {
     }
 }
 
-/** The formatting, as buttons: a phone's keyboard keeps its asterisks and tildes two layers down. */
+/**
+ * Room under the words for the handles Android hangs from those picked out, which would otherwise take the taps meant for
+ * the formatting under them. Made once the finger's up, so the words don't move under it as it picks them.
+ */
 @Composable
-internal fun FormatRow(field: TextFieldState) {
+private fun HandleRoom(picked: Boolean, touched: Boolean) {
+    var made by remember { mutableStateOf(false) }
+    LaunchedEffect(picked, touched) { if (!picked) made = false else if (!touched) made = true }
+    val room by animateDpAsState(if (made) 18.dp else 0.dp, tween(140), label = "handles")
+    Spacer(Modifier.height(room))
+}
+
+/** The formatting, in order, by its signs. */
+private val formats = listOf(
+    Triple(Compose.FormatButton.BOLD, Icons.Bold, "Bold"), Triple(Compose.FormatButton.ITALIC, Icons.Italic, "Italic"),
+    Triple(Compose.FormatButton.STRIKETHROUGH, Icons.Strikethrough, "Strikethrough"), Triple(Compose.FormatButton.CODE, Icons.Code, "Code"),
+    Triple(Compose.FormatButton.SPOILER, Icons.Hide, "Spoiler"), Triple(Compose.FormatButton.LINK, Icons.Link, "Link"),
+)
+
+/**
+ * The formatting, as buttons, as the iOS app has them: a phone's keyboard keeps its asterisks and tildes two layers down. In
+ * the place of the tools they're asked for from, whose Aa at the end, in gold, puts them away.
+ */
+@Composable
+internal fun FormatRow(field: TextFieldState, hide: () -> Unit) {
     val colors = Parfait.colors
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        for ((button, label) in listOf(
-            Compose.FormatButton.BOLD to "B", Compose.FormatButton.ITALIC to "I", Compose.FormatButton.STRIKETHROUGH to "S",
-            Compose.FormatButton.CODE to "<>", Compose.FormatButton.SPOILER to "||", Compose.FormatButton.LINK to "Link",
-        )) {
-            TextButton({ field.format(button) }) {
-                Text(
-                    label, color = colors.ink,
-                    fontWeight = if (button == Compose.FormatButton.BOLD) FontWeight.Bold else null,
-                    fontStyle = if (button == Compose.FormatButton.ITALIC) FontStyle.Italic else null,
-                    textDecoration = if (button == Compose.FormatButton.STRIKETHROUGH) TextDecoration.LineThrough else null,
-                    fontFamily = if (button == Compose.FormatButton.CODE) FontFamily.Monospace else null,
-                )
-            }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        for ((button, sign, name) in formats) {
+            IconButton({ field.format(button) }, Modifier.size(40.dp)) { Icon(sign, name, Modifier.size(19.dp), tint = colors.muted) }
         }
+        Spacer(Modifier.weight(1f))
+        // A circle as the next post's + has, in line with it.
+        Box(
+            Modifier.padding(end = 6.dp).size(34.dp).clip(CircleShape).background(colors.ink.copy(alpha = 0.07f))
+                .clickable(onClickLabel = "Hide formatting", role = Role.Button) {
+                    // Out for the words picked out too: let go of.
+                    if (!field.selection.collapsed) field.edit { selection = TextRange(selection.max) }
+                    hide()
+                },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.TextStyle, "Hide formatting", Modifier.size(19.dp), tint = colors.goldInk) }
     }
 }
 
@@ -925,7 +961,7 @@ private fun warningName(label: String) = warnings.firstOrNull { it.first == labe
  */
 @Composable
 private fun Toolbar(
-    writer: Writer, writing: Writing, account: AccountContext, formatting: Boolean, toggleFormatting: () -> Unit,
+    writer: Writer, writing: Writing, account: AccountContext, format: () -> Unit,
     pickMedia: () -> Unit, pickGif: () -> Unit, chooseLangs: (List<String>) -> Unit,
     chooseGates: (PostInteraction) -> Unit, saveDefaultGates: (PostInteraction) -> Unit, modifier: Modifier = Modifier,
 ) {
@@ -950,7 +986,7 @@ private fun Toolbar(
         IconButton(pickGif, tool, enabled = draft?.canAddGif == true) {
             Icon(Icons.Gif, "Add a GIF", Modifier.size(20.dp), tint = if (draft?.canAddGif == true) colors.muted else colors.faint)
         }
-        IconButton(toggleFormatting, tool) { Icon(Icons.TextStyle, "Formatting", Modifier.size(19.dp), tint = if (formatting) colors.ink else colors.muted) }
+        IconButton(format, tool) { Icon(Icons.TextStyle, "Formatting", Modifier.size(19.dp), tint = colors.muted) }
         Spacer(Modifier.weight(1f))
         if (draft != null && (draft.images.isNotEmpty() || draft.video != null)) {
             Box {
@@ -961,7 +997,7 @@ private fun Toolbar(
                         Modifier.size(19.dp), tint = if (draft.labels.isEmpty()) colors.muted else colors.gold,
                     )
                 }
-                Menu(warning, { warning = false }) {
+                MenuOverKeyboard(warning, { warning = false }) {
                     DropdownMenuItem({ MenuText("No warning") }, { writer.model.changeDrafts { update(draft.id) { it.copy(labels = emptyList()) } }; warning = false })
                     for ((label, name) in warnings) {
                         DropdownMenuItem({ MenuText(name) }, { writer.model.changeDrafts { update(draft.id) { it.copy(labels = listOf(label)) } }; warning = false })
@@ -1006,7 +1042,7 @@ private fun Toolbar(
                 )
             }
             LanguageMenu(
-                choosing, langs, writer.model.lastLangs, close = { choosing = false }, choose = chooseLangs,
+                choosing, langs, writer.model.lastLangs, close = { choosing = false }, choose = chooseLangs, typeOn = writer::typeOn,
                 default = writer.model.startLangs(writer.account.did), setDefault = { writer.model.setStartLangs(writer.account.did, it) },
             )
         }

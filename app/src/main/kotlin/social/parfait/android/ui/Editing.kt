@@ -46,8 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.heading
@@ -101,9 +99,6 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
     var tooNew by remember { mutableStateOf<Int?>(null) }
     var choosingLangs by remember { mutableStateOf(false) }
     LaunchedEffect(account.did) { tooNew = interactions.daysTillEditing(account) }
-    // Written in at once, as it opens, as the iOS app has it.
-    val words = remember { FocusRequester() }
-    LaunchedEffect(Unit) { quietly { words.requestFocus() } }
     // Looked at each second: the clock beside the title, and Save off once the time's up.
     val now by produceState(Instant.now()) {
         while (true) {
@@ -174,9 +169,10 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
                         style = type.bodyMedium, color = colors.muted,
                     )
                 }
-                // As in the composer: its marks shown as they're meant, the words themselves unchanged.
+                // As in the composer: its marks shown as they're meant, the words themselves unchanged. Written in at once, as it
+                // opens, as the iOS app has it.
                 BasicTextField(
-                    field, Modifier.fillMaxWidth().heightIn(min = 96.dp).focusRequester(words), enabled = !saving,
+                    field, Modifier.fillMaxWidth().heightIn(min = 96.dp).typedInAtOnce(), enabled = !saving,
                     textStyle = type.bodyLarge.copy(color = colors.ink),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     outputTransformation = rememberMarks(),
@@ -209,11 +205,9 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
             // Over the keyboard, as the composer's: people to mention as an @handle's typed; then what it's written in and
             // the formatting, or the formatting's buttons once asked for.
             Suggestions(field, account)
-            if (formatting) {
-                Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { FormatRow(field) }
-                    IconButton({ formatting = false }) { Icon(Icons.TextStyle, "Hide formatting", Modifier.size(19.dp), tint = colors.gold) }
-                }
+            if (formatting || !field.selection.collapsed) {
+                // As tall as the row it takes the place of.
+                Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { FormatRow(field) { formatting = false } }
             } else {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     // What it's written in, as in the writing card: in a small popup at its button.
