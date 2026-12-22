@@ -230,7 +230,7 @@ private fun clamped(ratio: Double?): Float {
 
 /**
  * Room a post in a list gives its pictures' strip past its column, as the web and the iOS app give it: on to the page's
- * edges, and under the picture column too where nothing runs down it, the strip at rest still lined up with the words.
+ * edges, and under the picture column too, over a thread's line, the strip at rest still lined up with the words.
  * Told where the strip is once it's scrolled off its first picture, and nothing once it's back: for the author's picture
  * to make room, if they'd come near it.
  */

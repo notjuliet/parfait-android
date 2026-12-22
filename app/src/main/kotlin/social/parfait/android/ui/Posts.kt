@@ -545,11 +545,10 @@ private fun PostItself(
     val shrink by animateFloatAsState(if (shrunk) 0.8f else 1f, tween(200, easing = LinearOutSlowInEasing))
     val face = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val near = with(LocalDensity.current) { 8.dp.toPx() }
-    // The room its pictures' strip runs on into: to the page's edges, under the picture column too where nothing runs
-    // down it, as on the web and the iOS app.
-    val under = !below && !small
-    val room = remember(under, near) {
-        StripRoom(lead = if (under) PostSize.TEXT.dp else 0.dp, trail = 16.dp) { strip ->
+    // The room its pictures' strip runs on into: to the page's edges, under the picture column too, over a thread's
+    // line, which goes on under them. Not in a tree, whose lines fold it. As on the web.
+    val room = remember(small, near) {
+        StripRoom(lead = if (small) 0.dp else PostSize.TEXT.dp, trail = 16.dp) { strip ->
             val at = face[0]
             shrunk = strip != null && at != null && at.isAttached && strip.isAttached &&
                 at.size.height > at.localPositionOf(strip, Offset.Zero).y - near
