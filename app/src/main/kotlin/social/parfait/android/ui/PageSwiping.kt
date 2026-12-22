@@ -134,10 +134,9 @@ suspend fun PointerInputScope.swipesAcross(
                 found = sections()?.takeIf { it.canStep(step) }
                 tabs = found == null && canTab()
             }
-            if (found != null || tabs) {
-                moved = over
-                change.consume()
-            }
+            // With nowhere to go too: it does nothing then, but it's still no tap on what's under the finger.
+            moved = over
+            change.consume()
         } ?: return@awaitEachGesture
         val through = found
         if (through == null && !tabs) return@awaitEachGesture
