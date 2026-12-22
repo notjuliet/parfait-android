@@ -1,0 +1,3 @@
+# parfait's own code, compiled as it's installed rather than as it's first run: Compose and the rest bring their own.
+HSPLsocial/parfait/**->**(**)**
+Lsocial/parfait/**;
