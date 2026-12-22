@@ -1,6 +1,7 @@
 package social.parfait.android.ui
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,12 +38,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,15 +60,19 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import social.parfait.android.trouble
 import social.parfait.kit.FeedInfo
 import social.parfait.kit.ListDraft
 import social.parfait.kit.ListInfo
+import social.parfait.kit.ListLimits
 import social.parfait.kit.PackDraft
 import social.parfait.kit.PackLimits
 import social.parfait.kit.Picture
@@ -95,21 +99,29 @@ import social.parfait.kit.updateStarterPack
 /** A sheet the height of the screen: Cancel, its title, and what it saves with, over what's in it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditorSheet(
+internal fun EditorSheet(
     title: String, action: String, enabled: Boolean, busy: Boolean, close: () -> Unit, act: () -> Unit,
     /** Whether there's anything to cancel: not where each change is saved as it's made. */
     cancellable: Boolean = true,
+    /** Whether something's been changed that isn't saved: left only once that's been asked about. */
+    changed: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = Parfait.colors
+    var leaving by remember { mutableStateOf(false) }
+    val leave = { if (changed) leaving = true else close() }
+    val held = changed || busy
+    if (leaving) AskToDiscard({ leaving = false }, close)
     ModalBottomSheet(
-        { if (!busy) close() }, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
-        containerColor = colors.paper, dragHandle = null,
+        { if (!busy) leave() }, sheetState = wholeSheet(),
+        containerColor = colors.paper, dragHandle = null, sheetGesturesEnabled = !held,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false, shouldDismissOnClickOutside = !held),
     ) {
+        BackHandler { if (!busy) leave() }
         Column(Modifier.fillMaxHeight().imePadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (cancellable) TextButton(close, enabled = !busy) { Text("Cancel") } else Spacer(Modifier.width(72.dp))
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                if (cancellable) TextButton(leave, enabled = !busy) { Text("Cancel") } else Spacer(Modifier.width(72.dp))
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.ink, textAlign = TextAlign.Center)
                 Button(act, enabled = enabled && !busy, colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper), shapes = ButtonDefaults.shapes()) {
                     if (busy) CircularProgressIndicator(Modifier.size(16.dp), color = colors.paper, strokeWidth = 2.dp) else Text(action)
                 }
@@ -133,12 +145,24 @@ private suspend fun <T : Any> arrived(read: suspend () -> T): T? {
 }
 
 /** Something changed: read again now, and again a moment later, once Bluesky has caught up everywhere. */
-fun reread(scope: kotlinx.coroutines.CoroutineScope, load: suspend () -> Unit) {
+fun reread(scope: CoroutineScope, load: suspend () -> Unit) {
     scope.launch {
         load()
         delay(2000)
         load()
     }
+}
+
+/** What's been changed and not saved, asked about before it's let go of. */
+@Composable
+private fun AskToDiscard(dismiss: () -> Unit, discard: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Discard your changes?") },
+        confirmButton = { TextButton({ dismiss(); discard() }) { Text("Discard", color = Parfait.colors.live) } },
+        dismissButton = { TextButton(dismiss) { Text("Keep editing") } },
+        containerColor = Parfait.colors.paper,
+    )
 }
 
 /** Throwing away, asked first: it can't be undone. */
@@ -164,7 +188,7 @@ private fun AskToDelete(what: String, said: String, dismiss: () -> Unit, delete:
 fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = null, close: (changed: Boolean) -> Unit) {
     val account = actions.account
     val did = account.viewer ?: return
-    val client = account.pds ?: account.client
+    val client = account.repo
     val colors = Parfait.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -199,20 +223,21 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
             try {
                 if (list == null) {
                     val made = client.createList(draft, did)
-                    adding?.let { who -> quietly { client.addToList(made, who.did, did) } }
+                    val left = adding?.takeIf { who -> quietly { client.addToList(made, who.did, did) } == null }
                     // Opened once Bluesky has it, not before.
                     arrived { account.client.listInfo(made) }
                     close(true)
-                    actions.model.push(Route.FeedList(made), name.trim())
+                    actions.model.pushAs(account, Route.FeedList(made), name.trim())
+                    actions.say(if (left == null) "List made" else "List made, but @${left.handle} couldn't be put on it")
                 } else {
                     client.updateList(list.uri, draft, did)
                     close(true)
+                    actions.say("List saved")
                 }
-                actions.say(if (list == null) "List made" else "List saved")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = failure.message ?: "Couldn't save the list."
+                error = trouble(failure, "Couldn't save the list.")
             } finally {
                 busy = false
             }
@@ -220,8 +245,10 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
     }
 
     // Saved only once something's changed.
-    val changed = list == null || name != list.name || description != (list.description ?: "") || picture != null || removed
-    EditorSheet(if (list == null) "New list" else "Edit list", if (list == null) "Make" else "Save", draft.fits && changed, busy, { close(false) }, ::save) {
+    val changed = name != list?.name.orEmpty() || description != list?.description.orEmpty() || picture != null || removed
+    EditorSheet(
+        if (list == null) "New list" else "Edit list", if (list == null) "Make" else "Save", draft.fits && changed, busy, { close(false) }, ::save, changed = changed,
+    ) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             error?.let { Text(it, color = colors.live, style = MaterialTheme.typography.bodyMedium) }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -253,7 +280,10 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             )
             if (!draft.fits && name.isNotBlank()) {
-                Text("Too long: a name takes 64 characters, its words 300.", style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
+                Text(
+                    if (!ListLimits.takes(name)) "That name's too long." else "What it's for takes ${ListLimits.DESCRIPTION} characters.",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.goldInk,
+                )
             }
             // Its kind, for a new one: a list's kind is kept once it's made.
             if (list == null) {
@@ -296,7 +326,7 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    error = failure.message ?: "Couldn't delete the list."
+                    error = trouble(failure, "Couldn't delete the list.")
                 } finally {
                     busy = false
                 }
@@ -313,32 +343,42 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
 fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActions, most: Int? = null, close: () -> Unit) {
     val account = actions.account
     val did = account.viewer ?: return
-    val client = account.pds ?: account.client
+    val client = account.repo
     val colors = Parfait.colors
     var words by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<List<ProfileBasic>>(emptyList()) }
+    var failed by remember { mutableStateOf(false) }
+    // Everyone on it up front, so whoever is already shows ticked, and none is put on it twice.
+    val known = rememberFetched(people) { true.takeIf { people.all(account) } }
     val pending = remember { mutableStateMapOf<String, Boolean>() }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { quietly { focus.requestFocus() } }
     LaunchedEffect(words) {
         val typed = words.trim()
+        failed = false
         if (typed.isEmpty()) {
             found = emptyList()
             return@LaunchedEffect
         }
         // Once typing stops.
         delay(250)
-        found = quietly { account.client.searchPeople(typed, limit = 25) } ?: found
+        val matching = quietly { account.client.searchPeople(typed, limit = 25) }
+        found = matching.orEmpty()
+        failed = matching == null
     }
     EditorSheet("Add people to $name", "Done", true, false, close, close, cancellable = false) {
         OutlinedTextField(
             words, { words = it }, Modifier.fillMaxWidth().padding(16.dp).focusRequester(focus), singleLine = true,
             leadingIcon = { Icon(Icons.Search, null) }, placeholder = { Text("Search people") },
         )
+        if (known.value == null) return@EditorSheet known.Shown("Couldn't load who's on it") {}
         most?.let { Text("${people.places.size} of $it", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint) }
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (found.isEmpty()) item("none") {
-                Text(if (words.isBlank()) "Search for someone to add." else "No one found.", Modifier.padding(20.dp), color = colors.faint)
+                Text(
+                    if (words.isBlank()) "Search for someone to add." else if (failed) "Couldn't look for them." else "No one found.",
+                    Modifier.padding(20.dp), color = colors.faint,
+                )
             }
             items(found, key = { it.did }) { who ->
                 val item = people.places[who.did]
@@ -366,7 +406,7 @@ fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActi
                     }.padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Avatar(who.avatar, PostSize.AVATAR)
+                    PersonPicture(who, PostSize.AVATAR)
                     Spacer(Modifier.width(PostSize.GAP.dp))
                     Column(Modifier.weight(1f)) {
                         Text(who.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -389,7 +429,7 @@ fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActi
 fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolean) -> Unit) {
     val account = actions.account
     val did = account.viewer ?: return
-    val client = account.pds ?: account.client
+    val client = account.repo
     val colors = Parfait.colors
     var name by remember { mutableStateOf(pack?.info?.name ?: "") }
     var description by remember { mutableStateOf(pack?.info?.description ?: "") }
@@ -414,7 +454,7 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
                     val made = client.createStarterPack(draft, did)
                     arrived { account.client.starterPack(made) }
                     close(true)
-                    actions.model.push(Route.StarterPack(made), name.trim())
+                    actions.model.pushAs(account, Route.StarterPack(made), name.trim())
                 } else {
                     client.updateStarterPack(pack.info.uri, draft, did)
                     close(true)
@@ -423,15 +463,18 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                error = failure.message ?: "Couldn't save the starter pack."
+                error = trouble(failure, "Couldn't save the starter pack.")
             } finally {
                 busy = false
             }
         }
     }
 
-    val changed = pack == null || name != pack.info.name || description != (pack.info.description ?: "") || feeds != pack.feeds.map { it.uri }
-    EditorSheet(if (pack == null) "New starter pack" else "Edit starter pack", if (pack == null) "Make" else "Save", draft.fits && changed, busy, { close(false) }, ::save) {
+    val changed = name != pack?.info?.name.orEmpty() || description != pack?.info?.description.orEmpty() || feeds != pack?.feeds?.map { it.uri }.orEmpty()
+    EditorSheet(
+        if (pack == null) "New starter pack" else "Edit starter pack", if (pack == null) "Make" else "Save", draft.fits && changed, busy, { close(false) }, ::save,
+        changed = changed,
+    ) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             error?.let { Text(it, color = colors.live, style = MaterialTheme.typography.bodyMedium) }
             OutlinedTextField(
@@ -482,7 +525,7 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
-                    error = failure.message ?: "Couldn't delete the starter pack."
+                    error = trouble(failure, "Couldn't delete the starter pack.")
                 } finally {
                     busy = false
                 }

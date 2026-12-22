@@ -5,9 +5,11 @@ import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -59,7 +61,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetScaffold
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -106,6 +107,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
@@ -116,8 +118,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -132,6 +137,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -149,7 +156,6 @@ import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import coil3.compose.AsyncImage
 import coil3.compose.rememberAsyncImagePainter
 import java.io.File
-import java.net.URL
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.max
@@ -162,6 +168,7 @@ import okhttp3.Request
 import social.parfait.kit.Embed
 import social.parfait.kit.Gif
 import social.parfait.kit.Http
+import social.parfait.kit.LinkCard
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
 import social.parfait.kit.Route
@@ -170,10 +177,13 @@ import social.parfait.kit.fileAddress
 import social.parfait.kit.quietly
 
 /**
- * A video's player, kept while either its post or full screen has it: full screen can outlast the post it came out of,
- * and let go of last, whichever that is.
+ * A video's player, made as it's first needed, and kept while either its post or full screen has it: full screen can outlast
+ * the post it came out of, and let go of last, whichever that is.
  */
-class HeldPlayer(val player: ExoPlayer) {
+class HeldPlayer(make: () -> ExoPlayer) {
+    private val made = lazy(LazyThreadSafetyMode.NONE, make)
+    val player: ExoPlayer by made
+
     /** Its post is still on the page. */
     var inPost = true
 
@@ -181,7 +191,7 @@ class HeldPlayer(val player: ExoPlayer) {
     var full = false
 
     fun letGo() {
-        if (!inPost && !full) player.release()
+        if (!inPost && !full && made.isInitialized()) player.release()
     }
 }
 
@@ -364,6 +374,34 @@ private fun loopingPlayer(context: Context, item: MediaItem): ExoPlayer {
         })
         prepare()
     }
+}
+
+/**
+ * A video's sound turned on or off. On, it's heard as anything else is: whatever was playing gives way to it, and it stops
+ * for a call, or as the headphones come out. Silent, it leaves your music be.
+ */
+@OptIn(UnstableApi::class)
+private fun ExoPlayer.sound(on: Boolean) {
+    setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), on)
+    setHandleAudioBecomingNoisy(on)
+    volume = if (on) 1f else 0f
+}
+
+/**
+ * How long something has to stay on the page before a player's made for it: a feed flung past dozens of videos needn't make
+ * one, and let it go, for each.
+ */
+private const val SETTLED = 150L
+
+/** Whether it's been on the page a moment (see [SETTLED]). */
+@Composable
+private fun settled(what: Any): Boolean {
+    var settled by remember(what) { mutableStateOf(false) }
+    LaunchedEffect(what) {
+        delay(SETTLED)
+        settled = true
+    }
+    return settled
 }
 
 /** Whether videos and GIFs play by themselves: not where the phone's set to take animations away. */
@@ -656,7 +694,7 @@ private fun MediaViewer(
                 holding?.let { spot ->
                     Box(Modifier.offset { (room.topLeft + spot).round() }.size(1.dp)) {
                         OnDark {
-                            DropdownMenu(true, { holding = null }, shape = RoundedCornerShape(18.dp), containerColor = Parfait.colors.lifted) {
+                            Menu(true, { holding = null }) {
                                 for (hold in holds) MenuRow(hold.icon, hold.name) { holding = null; hold.act() }
                             }
                         }
@@ -680,7 +718,7 @@ private fun MediaViewer(
                                 // Shown from under its cover: covered again, as a post's is.
                                 if (cover != null && !veiled) {
                                     Row(
-                                        Modifier.height(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
+                                        Modifier.heightIn(min = 44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
                                             .clickable(onClickLabel = "Hide again") { reveal(false) }.padding(horizontal = 14.dp),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
                                     ) {
@@ -829,7 +867,7 @@ private fun ViewerCounts(post: PostView, actions: PostActions, interactions: Int
                 var choosing by remember { mutableStateOf(false) }
                 Box(Modifier.weight(1f)) {
                     Count(Icons.Repost, done.repostCount, Modifier, on = done.repost != null, enabled = !guest, label = "Repost or quote") { choosing = true }
-                    DropdownMenu(choosing, { choosing = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                    Menu(choosing, { choosing = false }) {
                         DropdownMenuItem(
                             { MenuText(if (done.repost != null) "Undo repost" else "Repost") },
                             {
@@ -862,7 +900,7 @@ private fun ViewerCounts(post: PostView, actions: PostActions, interactions: Int
             Box(
                 Modifier.clip(CircleShape).clickable(onClickLabel = if (saved) "Remove bookmark" else "Save for later") {
                     felt(!saved)
-                    actions.model.act { interactions.toggleBookmark(post, account) }
+                    actions.model.act { interactions.toggleBookmark(post, account, actions.say) }
                 }.padding(8.dp),
             ) {
                 PouredSign(
@@ -1090,7 +1128,7 @@ private fun ZoomablePicture(image: Embed.Image, screen: Size, onTap: () -> Unit,
 }
 
 /** A picture's file, as it was posted: fetched for sharing or saving, rather than what's drawn on the screen. */
-private suspend fun pictureBytes(url: String): ByteArray = withContext(Dispatchers.IO) { URL(url).openStream().use { it.readBytes() } }
+private suspend fun pictureBytes(url: String): ByteArray = LinkCard.picture(url) ?: error("Couldn't read it")
 
 private suspend fun sharePicture(context: Context, url: String, say: (String) -> Unit) {
     try {
@@ -1141,7 +1179,7 @@ private suspend fun savePicture(context: Context, url: String, say: (String) -> 
  */
 suspend fun saveVideo(context: Context, video: Embed.VideoView, say: (String) -> Unit) {
     say("Saving the video…")
-    var saved: android.net.Uri? = null
+    var saved: Uri? = null
     val resolver = context.contentResolver
     try {
         val address = video.fileAddress()
@@ -1149,7 +1187,7 @@ suspend fun saveVideo(context: Context, video: Embed.VideoView, say: (String) ->
             Http.client.newCall(Request.Builder().url(address).build()).execute().use { response ->
                 if (!response.isSuccessful) error("${response.code}")
                 val kind = response.header("Content-Type")?.substringBefore(';')?.trim()?.takeIf { it.startsWith("video/") } ?: "video/mp4"
-                val ending = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(kind) ?: "mp4"
+                val ending = MimeTypeMap.getSingleton().getExtensionFromMimeType(kind) ?: "mp4"
                 val details = ContentValues().apply {
                     put(MediaStore.Video.Media.DISPLAY_NAME, "bluesky-video-${video.cid.takeLast(8)}.$ending")
                     put(MediaStore.Video.Media.MIME_TYPE, kind)
@@ -1189,10 +1227,10 @@ private fun VideoFull(stage: Stage, opened: Stage.Opened.Video) {
     val veiled = opened.cover?.shown?.value == false
     DisposableEffect(held) {
         held.full = true
-        val wasVolume = player.volume
-        player.volume = 1f
+        val wasOn = player.volume > 0f
+        player.sound(true)
         onDispose {
-            player.volume = wasVolume
+            player.sound(wasOn)
             held.full = false
             held.letGo()
         }
@@ -1207,7 +1245,7 @@ private fun VideoFull(stage: Stage, opened: Stage.Opened.Video) {
         media = { flight, room, tapped, hold ->
             val rest = fitted(ratio, Rect(Offset.Zero, room.size)).translate(room.topLeft)
             // The one frame, flying or at rest, so what plays in it never starts again.
-            Box(flight ?: Modifier.at(rest)) {
+            Box((flight ?: Modifier.at(rest)).then(if (veiled) Modifier else Modifier.keepScreenOn())) {
                 if (LocalMediaVeiled.current) {
                     AsyncImage(video.thumbnail, null, Modifier.fillMaxSize().blur(40.dp), contentScale = ContentScale.Crop)
                 } else {
@@ -1300,6 +1338,12 @@ private fun VideoControls(player: ExoPlayer) {
                 .semantics {
                     contentDescription = "Position"
                     stateDescription = clock((at * length).toLong())
+                    progressBarRangeInfo = ProgressBarRangeInfo(at, 0f..1f)
+                    // Moved through by TalkBack too, a step at a time.
+                    setProgress { to ->
+                        seek(to.coerceIn(0f, 1f), exactly = true)
+                        true
+                    }
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -1321,7 +1365,7 @@ private fun VideoControls(player: ExoPlayer) {
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = if (muted) "Turn sound on" else "Turn sound off") {
-                    player.volume = if (muted) 1f else 0f
+                    player.sound(muted)
                 },
                 contentAlignment = Alignment.CenterEnd,
             ) { Icon(if (muted) Icons.SoundOff else Icons.SoundOn, if (muted) "Sound off" else "Sound on", Modifier.size(22.dp), tint = Color.White) }
@@ -1335,7 +1379,11 @@ private fun VideoControls(player: ExoPlayer) {
  */
 @OptIn(UnstableApi::class)
 fun viewerVideo(context: Context, video: Embed.VideoView): HeldPlayer =
-    HeldPlayer(loopingPlayer(context, MediaItem.Builder().setUri(video.playlist).setMimeType(MimeTypes.APPLICATION_M3U8).build())).apply { inPost = false }
+    HeldPlayer { videoPlayer(context, video) }.apply { inPost = false }
+
+@OptIn(UnstableApi::class)
+private fun videoPlayer(context: Context, video: Embed.VideoView): ExoPlayer =
+    loopingPlayer(context, MediaItem.Builder().setUri(video.playlist).setMimeType(MimeTypes.APPLICATION_M3U8).build())
 
 /** How long, in minutes and seconds. */
 private fun clock(millis: Long): String {
@@ -1385,9 +1433,8 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
     val context = LocalContext.current
     val turns = stage?.turns
     val me = remember { Any() }
-    val held = remember(video.playlist) {
-        HeldPlayer(loopingPlayer(context, MediaItem.Builder().setUri(video.playlist).setMimeType(MimeTypes.APPLICATION_M3U8).build()))
-    }
+    val held = remember(video.playlist) { HeldPlayer { videoPlayer(context, video) } }
+    val ready = settled(held)
     DisposableEffect(held) {
         onDispose {
             turns?.leave(me)
@@ -1402,14 +1449,30 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
     val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val autoplay = remember { autoplays(context) } && (stage?.autoplay ?: true)
     val middle = LocalWindowInfo.current.containerSize.height / 2f
-    val plays = resumed.isAtLeast(Lifecycle.State.RESUMED) && (full || (autoplay && turns?.playing == me))
-    LaunchedEffect(plays) { if (plays) held.player.play() else held.player.pause() }
-    LaunchedEffect(sound) {
-        held.player.volume = if (sound) 1f else 0f
+    // Its sound turned on, it's to be played, whether or not they play by themselves.
+    var asked by remember { mutableStateOf(false) }
+    val plays = resumed.isAtLeast(Lifecycle.State.RESUMED) && (full || ((autoplay || asked) && turns?.playing == me))
+    LaunchedEffect(plays, sound, ready) {
+        if (!ready) return@LaunchedEffect
+        // Full screen, its sound is its own to turn on and off, and whether it's paused.
+        if (!full) held.player.sound(sound)
         turns?.sound(me, sound)
+        if (plays) held.player.play() else held.player.pause()
     }
-    val left by produceState<Long?>(null, held) {
-        while (true) {
+    // Stopped by a call, or the headphones coming out: on, silently, as it was before its sound was turned on.
+    DisposableEffect(held, ready) {
+        if (!ready) return@DisposableEffect onDispose { }
+        val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                val stopped = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+                if (!playWhenReady && stopped && !held.full) sound = false
+            }
+        }
+        held.player.addListener(listener)
+        onDispose { held.player.removeListener(listener) }
+    }
+    val left by produceState<Long?>(null, held, ready) {
+        while (ready) {
             val length = held.player.duration
             value = if (length > 0) (length - held.player.currentPosition).coerceAtLeast(0) else null
             delay(500)
@@ -1425,13 +1488,15 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
             .background(Color.Black)
             .border(1.dp, colors.edge, PostSize.corner)
             .onScreen { fraction, at -> turns?.place(me, fraction >= 0.6f, abs(at - middle)) }
+            .then(if (plays && sound) Modifier.keepScreenOn() else Modifier)
+            .semantics { contentDescription = video.alt?.takeIf { it.isNotBlank() } ?: "Video" }
             .clickable(onClickLabel = "Open full screen") {
                 turns?.byHand(me)
                 stage?.opened = Stage.Opened.Video(video, held, place = place, from = from)
             },
     ) {
         // Full screen has the picture meanwhile; back, it's drawn here again.
-        if (!full) {
+        if (!full && ready) {
             ContentFrame(
                 held.player, Modifier.fillMaxSize(), surfaceType = SURFACE_TYPE_TEXTURE_VIEW, contentScale = ContentScale.Crop,
                 keepContentOnReset = true,
@@ -1457,7 +1522,10 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
             Modifier.align(Alignment.BottomEnd).padding(6.dp).size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.6f))
                 .clickable(onClickLabel = if (sound) "Turn sound off" else "Turn sound on") {
                     sound = !sound
-                    if (sound) turns?.byHand(me)
+                    if (sound) {
+                        asked = true
+                        turns?.byHand(me)
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) { Icon(if (sound) Icons.SoundOn else Icons.SoundOff, if (sound) "Sound on" else "Sound off", Modifier.size(14.dp), tint = Color.White) }
@@ -1473,14 +1541,20 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
 fun GifPost(gif: Gif, ratio: Float, still: @Composable () -> Unit) {
     val movie = gif.video ?: return still()
     val context = LocalContext.current
-    val player = remember(movie) { loopingPlayer(context, MediaItem.fromUri(movie)) }
-    DisposableEffect(player) { onDispose { player.release() } }
+    val held = remember(movie) { HeldPlayer { loopingPlayer(context, MediaItem.fromUri(movie)) } }
+    val ready = settled(held)
+    DisposableEffect(held) {
+        onDispose {
+            held.inPost = false
+            held.letGo()
+        }
+    }
     var shown by remember { mutableStateOf(false) }
     val stage = LocalStage.current
     var paused by remember { mutableStateOf(!autoplays(context) || stage?.autoplay == false) }
     val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val plays = shown && !paused && resumed.isAtLeast(Lifecycle.State.RESUMED)
-    LaunchedEffect(plays) { if (plays) player.play() else player.pause() }
+    LaunchedEffect(plays, ready) { if (ready) { if (plays) held.player.play() else held.player.pause() } }
     val colors = Parfait.colors
     Box(
         Modifier
@@ -1490,12 +1564,14 @@ fun GifPost(gif: Gif, ratio: Float, still: @Composable () -> Unit) {
             .background(colors.raised)
             .border(1.dp, colors.edge, PostSize.corner)
             .onScreen { fraction, _ -> shown = fraction >= 0.5f }
+            .semantics { contentDescription = gif.alt.ifBlank { "GIF" } }
             .clickable(onClickLabel = if (plays) "Pause" else "Play") { paused = !paused },
     ) {
-        ContentFrame(
-            player, Modifier.fillMaxSize(), surfaceType = SURFACE_TYPE_TEXTURE_VIEW, contentScale = ContentScale.Crop,
+        val poster = @Composable { AsyncImage(gif.poster ?: gif.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        if (!ready) poster() else ContentFrame(
+            held.player, Modifier.fillMaxSize(), surfaceType = SURFACE_TYPE_TEXTURE_VIEW, contentScale = ContentScale.Crop,
             keepContentOnReset = true,
-        ) { AsyncImage(gif.poster ?: gif.image, gif.alt.ifEmpty { null }, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        ) { poster() }
         Text(
             "GIF",
             Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp))

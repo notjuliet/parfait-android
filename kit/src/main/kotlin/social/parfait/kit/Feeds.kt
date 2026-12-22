@@ -1,8 +1,8 @@
 package social.parfait.kit
 
 import java.time.Instant
-import kotlinx.coroutines.delay
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.delay
 
 /**
  * One entry of a feed as shown: a post, and, for a reply, the posts it answers above it, joined by the thread's

@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -60,6 +61,7 @@ import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import social.parfait.android.trouble
 import social.parfait.kit.Compose
 import social.parfait.kit.ImageLimits
 import social.parfait.kit.PostEditing
@@ -84,7 +86,6 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
     val account = actions.account
     val colors = Parfait.colors
     val type = MaterialTheme.typography
-    val scope = rememberCoroutineScope()
     val before = remember(post.uri) { PostEditing.editableText(post.record) }
     val pictures = remember(post.uri) { PostEditing.pictures(post) }
     val langsBefore = remember(post.uri) { post.record.langs.orEmpty() }
@@ -123,7 +124,8 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
         if (!can) return
         saving = true
         failure = null
-        scope.launch {
+        // Carried through whatever becomes of the sheet: Bluesky takes one edit.
+        actions.model.act {
             try {
                 interactions.edit(
                     post, text.takeIf { it != before }, alts.toList(), langs.takeIf { it.toSet() != langsBefore.toSet() }, account,
@@ -134,7 +136,7 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failed: Exception) {
-                failure = failed.message ?: "Couldn't edit the post."
+                failure = trouble(failed, "Couldn't edit the post.")
             }
             saving = false
         }
@@ -248,18 +250,14 @@ fun EditHistoryScreen(uri: String, page: String, actions: PostActions, bottom: I
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: Exception) {
-            if (versions == null) failure = failed.message ?: "Couldn't load this post's versions."
+            if (versions == null) failure = trouble(failed, "Couldn't load this post's versions.")
         }
     }
     LaunchedEffect(uri) { load() }
     val shown = versions
     when {
         shown == null && failure != null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Couldn't load this post's versions", style = type.titleMedium, color = colors.ink)
-                Text(failure ?: "", style = type.bodyMedium, color = colors.muted, textAlign = TextAlign.Center)
-                TextButton({ scope.launch { load() } }) { Text("Try again") }
-            }
+            TryAgain(failure ?: "") { scope.launch { load() } }
         }
         shown == null -> PostsLoading(Modifier.padding(top = LocalPageTop.current), count = 2)
         shown.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -273,7 +271,7 @@ fun EditHistoryScreen(uri: String, page: String, actions: PostActions, bottom: I
                     Modifier.fillMaxWidth().clickable { actions.openProfile(now.author) }.padding(start = 16.dp, end = 16.dp, top = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Avatar(now.author.avatar, PostSize.AVATAR, name = now.author.name)
+                    PersonPicture(now.author, PostSize.AVATAR)
                     Spacer(Modifier.width(PostSize.GAP.dp))
                     Column {
                         Text(now.author.name, style = type.titleMedium, color = colors.ink, maxLines = 1)
@@ -307,7 +305,12 @@ private fun PostVersion(post: PostView, before: PostView?, actions: PostActions)
         if (post.record.text.isNotEmpty()) {
             RichTextView(post.record.text, post.record.facets, actions, Modifier.padding(top = 8.dp), style = type.openPost)
         }
-        post.embed?.let { EmbedView(it, actions, moderation.media, Modifier.padding(top = 12.dp), post = post.uri) }
+        post.embed?.let {
+            // Its pictures' strip on to the page's edges, as on its own page.
+            CompositionLocalProvider(LocalStripRoom provides remember { StripRoom(16.dp, 16.dp) }) {
+                EmbedView(it, actions, moderation.media, Modifier.padding(top = 12.dp), post = post.uri)
+            }
+        }
         if (before != null && PostEditing.pictures(post).map { it.alt } != PostEditing.pictures(before).map { it.alt }) {
             Text("Picture descriptions changed", Modifier.padding(top = 8.dp), style = type.bodyMedium, color = colors.faint)
         }

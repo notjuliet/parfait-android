@@ -6,7 +6,6 @@ import java.net.NoRouteToHostException
 import java.net.UnknownHostException
 import java.time.Duration
 import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -19,19 +18,15 @@ import okhttp3.OkHttpClient
 interface SessionStore {
     fun load(did: String): OAuthSessionData?
     fun save(session: OAuthSessionData)
+
+    /** Forgets the sign-in kept for an account. */
     fun delete(did: String)
+
+    /** Lets a sign-in's key go, once nothing's asked with it any more: it was made for that sign-in alone. */
+    fun letGo(session: OAuthSessionData) = Unit
 
     /** Every account with a sign-in kept. */
     fun accounts(): List<String>
-}
-
-/** Sign-ins kept for as long as the app runs, and no longer: for tests. */
-class MemorySessionStore : SessionStore {
-    private val kept = ConcurrentHashMap<String, OAuthSessionData>()
-    override fun load(did: String) = kept[did]
-    override fun save(session: OAuthSessionData) { kept[session.did] = session }
-    override fun delete(did: String) { kept.remove(did) }
-    override fun accounts() = kept.keys().toList()
 }
 
 /**
@@ -66,6 +61,13 @@ class OAuthSession(
     @Volatile
     private var unkept = false
 
+    /**
+     * Signed out on this phone (see [leave]): used once more to tell the servers, and nothing of it kept again, nor anything
+     * of a sign-in made since to the same account touched.
+     */
+    @Volatile
+    private var left = false
+
     override suspend fun send(request: XrpcRequest): HttpAnswer {
         if (unkept && runCatching { store.save(data) }.isSuccess) unkept = false
         val expiresAt = data.expiresAt
@@ -98,16 +100,22 @@ class OAuthSession(
             val renewed = try {
                 refreshed(current)
             } catch (ranOut: OAuthError.Expired) {
-                // Not if it was signed in again while this was on its way.
-                if (data.accessToken == current.accessToken) {
+                // Not if it was signed in again while this was on its way, nor once it's signed out.
+                if (!left && data.accessToken == current.accessToken) {
                     quietly { store.delete(did) }
+                    store.letGo(current)
                     expired?.invoke()
                 }
                 throw ranOut
             }
-            // Used from here on even if it can't be kept: the old ones are spent. Kept at the next request.
-            unkept = runCatching { store.save(renewed) }.isFailure
             data = renewed
+            // Used from here on even if it can't be kept: the old ones are spent. Kept at the next request.
+            if (!left) unkept = runCatching { store.save(renewed) }.isFailure
+            // Signed out while this was on its way: not kept after all.
+            if (left) {
+                unkept = false
+                quietly { if (store.load(did)?.refreshToken == renewed.refreshToken) store.delete(did) }
+            }
             renewed
         }
     }
@@ -139,11 +147,22 @@ class OAuthSession(
         unkept = false
     }
 
-    /** Signs out: at the server as far as it can be, and here for certain. */
-    suspend fun signOut() {
+    /**
+     * Signs out here, for certain and at once: nothing of it kept from now on, by a request still on its way either. It can
+     * still ask as the account, to tell the servers (see [signOut]).
+     */
+    fun leave() {
+        if (left) return
+        left = true
         unkept = false
-        flow.revoke(data)
         quietly { store.delete(did) }
+    }
+
+    /** Signs out: here for certain, and at the server as far as it can be. */
+    suspend fun signOut() {
+        leave()
+        flow.revoke(data)
+        store.letGo(data)
     }
 
     companion object {

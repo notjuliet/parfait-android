@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +36,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -41,8 +44,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,8 +79,96 @@ data class TopAskHere(val count: Int, val mine: Boolean)
 
 val LocalToTop = compositionLocalOf { TopAskHere(0, false) }
 
-/** Whether a list is at its top, to within a hair. */
-fun LazyListState.atTop(): Boolean = firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset < 8
+/** A page's scrolling, whatever's laid out in it: whether it's at its top, to within a hair, or well down; and back up. */
+interface Scrolled {
+    val atTop: Boolean
+
+    /** Two screens down or more, as far as what's in sight tells how tall what's above it is. */
+    val farDown: Boolean
+
+    /** Whether it's seen to within a few items of its end. */
+    fun nearEnd(within: Int): Boolean
+
+    suspend fun toTop()
+}
+
+fun Scrolled(list: LazyListState): Scrolled = object : Scrolled {
+    override val atTop get() = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 8
+    override val farDown get() = list.layoutInfo.run {
+        val seen = visibleItemsInfo
+        seen.isNotEmpty() && list.firstVisibleItemIndex * seen.sumOf { it.size } / seen.size + list.firstVisibleItemScrollOffset > 2 * viewportSize.height
+    }
+
+    override fun nearEnd(within: Int) = list.layoutInfo.run { totalItemsCount > 0 && (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - within }
+
+    override suspend fun toTop() = list.animateScrollToItem(0)
+}
+
+fun Scrolled(grid: LazyStaggeredGridState): Scrolled = object : Scrolled {
+    override val atTop get() = grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset < 8
+    override val farDown get() = grid.layoutInfo.run {
+        val seen = visibleItemsInfo
+        // How tall what's in sight is, over how many are: what each adds above it.
+        val tall = if (seen.isEmpty()) 0 else seen.maxOf { it.offset.y + it.size.height } - seen.minOf { it.offset.y }
+        seen.isNotEmpty() && grid.firstVisibleItemIndex * tall / seen.size + grid.firstVisibleItemScrollOffset > 2 * viewportSize.height
+    }
+
+    override fun nearEnd(within: Int) = grid.layoutInfo.run { totalItemsCount > 0 && (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - within }
+
+    override suspend fun toTop() = grid.animateScrollToItem(0)
+}
+
+/** Which pages are well down from their tops, by id: the bar has a way back up there (see ParfaitRoot). */
+@Stable
+class FarDown {
+    var pages by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    fun note(page: String, far: Boolean) {
+        pages = if (far) pages + page else pages - page
+    }
+}
+
+val LocalFarDown = staticCompositionLocalOf { FarDown() }
+
+/**
+ * The page taken back to its top when it's asked to be, and told of when it's well down; there already, or once there,
+ * `again` does what's done then.
+ */
+@Composable
+fun TakesToTop(scrolled: Scrolled, again: (wasAtTop: Boolean) -> Unit = {}) {
+    val ask = LocalToTop.current
+    var seen by remember { mutableIntStateOf(ask.count) }
+    LaunchedEffect(ask) {
+        if (ask.count == seen) return@LaunchedEffect
+        seen = ask.count
+        if (!ask.mine) return@LaunchedEffect
+        val atTop = scrolled.atTop
+        if (!atTop) scrolled.toTop()
+        again(atTop)
+    }
+    val far = LocalFarDown.current
+    val page = LocalPageId.current ?: return
+    LaunchedEffect(scrolled, page) { snapshotFlow { scrolled.farDown }.collect { far.note(page, it) } }
+}
+
+/**
+ * Reads on as a list's end nears; and again, once more has come, while it still is: `has`, how much there is, or none
+ * while it's being read or couldn't be, when nothing more's asked for by itself.
+ */
+@Composable
+fun ReadsOn(scrolled: Scrolled, within: Int, has: () -> Int?, more: suspend () -> Unit) {
+    val now by rememberUpdatedState(has)
+    val read by rememberUpdatedState(more)
+    LaunchedEffect(scrolled) {
+        snapshotFlow { if (scrolled.nearEnd(within)) now() else null }.collect { count ->
+            if (count == null) return@collect
+            // Laid out with what's just come, the end may be far off again.
+            withFrameNanos { }
+            if (scrolled.nearEnd(within)) read()
+        }
+    }
+}
 
 /** Signing in, asked for from inside a page: the welcome atop a signed-out one. */
 val LocalSignIn = staticCompositionLocalOf<() -> Unit> { {} }
@@ -144,8 +238,9 @@ fun Refreshing(
     refreshing: Boolean,
     refresh: suspend () -> Unit,
     modifier: Modifier = Modifier.fillMaxSize(),
-    atTop: (() -> Boolean)? = null,
-    toTop: (suspend () -> Unit)? = null,
+    scrolled: Scrolled? = null,
+    /** Whether there's something new to read: asked back to its top, it's refreshed as well. */
+    hasNew: () -> Boolean = { false },
     content: @Composable BoxScope.() -> Unit,
 ) {
     val pull = rememberPullToRefreshState()
@@ -173,19 +268,12 @@ fun Refreshing(
     val whole by remember { derivedStateOf { pull.distanceFraction >= 1f } }
     LaunchedEffect(whole) { if (whole && !waiting) haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate) }
     // Its place tapped again: to the top, and at the top, refreshed.
-    val ask = LocalToTop.current
-    var seen by remember { mutableIntStateOf(ask.count) }
-    LaunchedEffect(ask) {
-        if (ask.count == seen) return@LaunchedEffect
-        seen = ask.count
-        if (!ask.mine) return@LaunchedEffect
-        if (atTop == null || atTop()) {
-            if (!waiting) {
-                haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
-                start()
-            }
-        } else {
-            toTop?.invoke()
+    if (scrolled != null) TakesToTop(scrolled) { wasAtTop ->
+        if (!wasAtTop) {
+            if (hasNew()) start()
+        } else if (!waiting) {
+            haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+            start()
         }
     }
     PullToRefreshBox(
@@ -241,7 +329,7 @@ fun WelcomeCard(outside: (String) -> Unit) {
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(
-                Modifier.height(38.dp).clip(CircleShape).background(colors.ink).clickable(onClickLabel = "Sign in", onClick = signIn).padding(horizontal = 20.dp),
+                Modifier.heightIn(min = 38.dp).clip(CircleShape).background(colors.ink).clickable(onClickLabel = "Sign in", onClick = signIn).padding(horizontal = 20.dp),
                 contentAlignment = Alignment.Center,
             ) { Text("Sign in", style = type.bodyMedium, fontWeight = FontWeight.Medium, color = colors.paper) }
             // Where a Bluesky account is made: parfait reads and writes with one, but doesn't make it.

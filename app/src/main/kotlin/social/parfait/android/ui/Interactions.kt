@@ -6,13 +6,17 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
 import social.parfait.android.AccountContext
 import social.parfait.kit.EditNotTaken
 import social.parfait.kit.Embed
 import social.parfait.kit.FeedEvent
 import social.parfait.kit.PostEditing
+import social.parfait.kit.PostInteraction
+import social.parfait.kit.PostSubscription
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
+import social.parfait.kit.ProfileDetailed
 import social.parfait.kit.RecordRef
 import social.parfait.kit.accountMade
 import social.parfait.kit.block
@@ -23,6 +27,7 @@ import social.parfait.kit.edit
 import social.parfait.kit.follow
 import social.parfait.kit.hidePost
 import social.parfait.kit.hideReply
+import social.parfait.kit.interaction
 import social.parfait.kit.like
 import social.parfait.kit.muteThread
 import social.parfait.kit.pin
@@ -30,7 +35,9 @@ import social.parfait.kit.posts
 import social.parfait.kit.quietly
 import social.parfait.kit.repost
 import social.parfait.kit.setBookmark
+import social.parfait.kit.setInteraction
 import social.parfait.kit.setMute
+import social.parfait.kit.setPostSubscription
 import social.parfait.kit.shown
 
 /**
@@ -55,14 +62,64 @@ object OthersLikes {
     }
 }
 
-/** What the account has done with a post here, ahead of Bluesky's copy catching up: liked, reposted, saved. */
+/** What an account has done here, ahead of Bluesky's copy catching up: posts liked, reposted, saved; people followed, muted, blocked. */
 class Interactions {
+    /** What the account's done with a post, as it shows: where its like and repost are, how many there are, whether it's saved. */
     data class Done(val like: String?, val repost: String?, val likeCount: Int, val repostCount: Int, val bookmarked: Boolean)
 
-    private val done = mutableStateMapOf<String, Done>()
+    /** Something made or taken back here: where it is, or none once it's taken back. */
+    private class Mark(val uri: String?)
 
-    fun of(post: PostView): Done = done[post.uri]
-        ?: Done(post.viewer?.like, post.viewer?.repost, post.likeCount, post.repostCount, post.viewer?.bookmarked == true)
+    // By post, only what's been changed here: whatever else is told of a post is as Bluesky last said.
+    private val likes = mutableStateMapOf<String, Mark>()
+    private val reposts = mutableStateMapOf<String, Mark>()
+    private val bookmarks = mutableStateMapOf<String, Boolean>()
+
+    /** A post as the account has left it: the counts as Bluesky last gave them, more or less this one as it's changed since. */
+    fun of(post: PostView): Done {
+        val seenLike = post.viewer?.like
+        val seenRepost = post.viewer?.repost
+        val like = likes[post.uri].let { if (it != null) it.uri else seenLike }
+        val repost = reposts[post.uri].let { if (it != null) it.uri else seenRepost }
+        fun count(counted: Int, seen: String?, now: String?) = maxOf(0, counted + (if (now != null) 1 else 0) - if (seen != null) 1 else 0)
+        return Done(
+            like, repost, count(post.likeCount, seenLike, like), count(post.repostCount, seenRepost, repost),
+            bookmarks[post.uri] ?: (post.viewer?.bookmarked == true),
+        )
+    }
+
+    /** Makes something about a post, or takes it back if it's there: shown at once, and put back as it was if that fails. */
+    private suspend fun toggle(marks: MutableMap<String, Mark>, uri: String, was: String?, make: suspend () -> String, takeBack: suspend (String) -> Unit) {
+        // Still on its way.
+        if (was == PENDING) return
+        val shown = Mark(if (was == null) PENDING else null)
+        marks[uri] = shown
+        try {
+            if (was == null) marks[uri] = Mark(make()) else takeBack(was)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w("parfait", "not done: $failure", failure)
+            // Unless it's been changed again since.
+            if (marks[uri] === shown) marks[uri] = Mark(was)
+        }
+    }
+
+    /** A post bookmarked or liked here, and when. */
+    data class Kept(val post: PostView, val at: Instant)
+
+    /** Posts bookmarked and liked here, the newest first: at the top of what's saved, where that was read before (see SavedScreen). */
+    var bookmarkedHere by mutableStateOf<List<Kept>>(emptyList())
+        private set
+    var likedHere by mutableStateOf<List<Kept>>(emptyList())
+        private set
+
+    /** Let go of here since: gone from what's saved, or liked, at once. */
+    fun isUnsaved(post: PostView): Boolean = bookmarks[post.uri] == false
+
+    fun isUnliked(post: PostView): Boolean = likes[post.uri].let { it != null && it.uri == null }
+
+    private fun List<Kept>.with(post: PostView) = listOf(Kept(post, Instant.now())) + filter { it.post.uri != post.uri }
 
     // Edits, as the iOS app and the web keep them: once, in a post's first five minutes, as Bluesky allows.
 
@@ -171,18 +228,13 @@ class Interactions {
     }
 
     suspend fun toggleLike(post: PostView, account: AccountContext) {
-        val now = of(post)
         val did = account.viewer ?: return
-        if (now.like == null) {
+        val was = of(post).like
+        if (was == null) {
             account.telling?.interacted(post.uri, FeedEvent.LIKE)
-            done[post.uri] = now.copy(like = "pending", likeCount = now.likeCount + 1)
-            runCatching { account.client.like(post, did) }
-                .onSuccess { done[post.uri] = of(post).copy(like = it.uri) }
-                .onFailure { done[post.uri] = now }
-        } else if (now.like != "pending") {
-            done[post.uri] = now.copy(like = null, likeCount = now.likeCount - 1)
-            runCatching { account.client.deleteRecord(now.like) }.onFailure { done[post.uri] = now }
+            likedHere = likedHere.with(post)
         }
+        toggle(likes, post.uri, was, { account.client.like(post, did).uri }, account.client::deleteRecord)
     }
 
     /**
@@ -191,9 +243,9 @@ class Interactions {
      * it couldn't be read or changed.
      */
     suspend fun toggleLikeSeenElsewhere(post: PostView, account: AccountContext): Pair<Boolean, Boolean>? {
-        val seen = if (post.uri in done) post else quietly { account.client.posts(listOf(post.uri)).firstOrNull() } ?: return null
+        val seen = if (post.uri in likes) post else quietly { account.client.posts(listOf(post.uri)).firstOrNull() } ?: return null
         val was = of(seen).like
-        if (was == "pending") return null
+        if (was == PENDING) return null
         toggleLike(seen, account)
         val now = of(seen).like
         // Put back as it was: refused.
@@ -202,18 +254,10 @@ class Interactions {
     }
 
     suspend fun toggleRepost(post: PostView, account: AccountContext) {
-        val now = of(post)
         val did = account.viewer ?: return
-        if (now.repost == null) {
-            account.telling?.interacted(post.uri, FeedEvent.REPOST)
-            done[post.uri] = now.copy(repost = "pending", repostCount = now.repostCount + 1)
-            runCatching { account.client.repost(post, did) }
-                .onSuccess { done[post.uri] = of(post).copy(repost = it.uri) }
-                .onFailure { done[post.uri] = now }
-        } else if (now.repost != "pending") {
-            done[post.uri] = now.copy(repost = null, repostCount = now.repostCount - 1)
-            runCatching { account.client.deleteRecord(now.repost) }.onFailure { done[post.uri] = now }
-        }
+        val was = of(post).repost
+        if (was == null) account.telling?.interacted(post.uri, FeedEvent.REPOST)
+        toggle(reposts, post.uri, was, { account.client.repost(post, did).uri }, account.client::deleteRecord)
     }
 
     /** A post taken out of sight here: hidden for the account, or deleted. */
@@ -221,14 +265,19 @@ class Interactions {
 
     private val gone = mutableStateMapOf<String, Gone>()
     private val threadMuted = mutableStateMapOf<String, Boolean>()
-    private val pinned = mutableStateMapOf<String, Boolean>()
+
+    /** A pin changed here, ahead of the profile's own: the post now at its top, or none. */
+    class PinChange(val post: PostView?)
+
+    var pinChange by mutableStateOf<PinChange?>(null)
+        private set
     private val people = mutableStateMapOf<String, ProfileBasic.Viewer>()
 
     fun gone(post: PostView): Gone? = gone[post.uri]
 
     fun isThreadMuted(post: PostView): Boolean = threadMuted[post.uri] ?: (post.viewer?.threadMuted == true)
 
-    fun isPinned(post: PostView): Boolean = pinned[post.uri] ?: (post.viewer?.pinned == true)
+    fun isPinned(post: PostView): Boolean = pinChange?.let { it.post?.uri == post.uri } ?: (post.viewer?.pinned == true)
 
     /** How the account stands with someone: as last known here, else as Bluesky said. */
     fun viewer(who: ProfileBasic): ProfileBasic.Viewer = people[who.did] ?: who.viewer ?: ProfileBasic.Viewer()
@@ -241,12 +290,59 @@ class Interactions {
 
     fun asSeen(post: PostView): PostView = changed(post.author.did)?.let { post.copy(author = post.author.copy(viewer = it)) } ?: post
 
+    fun asSeen(quoted: Embed.QuotedPost): Embed.QuotedPost =
+        changed(quoted.author.did)?.let { quoted.copy(author = quoted.author.copy(viewer = it)) } ?: quoted
+
     private suspend fun trying(undo: () -> Unit, say: (String) -> Unit, what: String, act: suspend () -> Unit) {
-        runCatching { act() }.onFailure {
-            Log.w("parfait", "couldn't $what: $it", it)
+        try {
+            act()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w("parfait", "couldn't $what: $failure", failure)
             undo()
             say("Couldn't $what")
         }
+    }
+
+    // Who may reply to a post of the account's and quote it, after it's posted.
+
+    /** As just chosen here, by post: the page's copy of it doesn't know yet. */
+    private val gates = mutableStateMapOf<String, PostInteraction>()
+
+    /** Who may reply to a post and quote it, where that's been chosen here since it was loaded. */
+    fun gates(post: PostView): PostInteraction? = gates[post.uri]
+
+    /** One of the account's posts having that changed, with how it is now. */
+    var gating by mutableStateOf<Pair<PostView, PostInteraction>?>(null)
+
+    /** Asks who may reply to one of the account's posts and quote it, once how it is now is read. */
+    suspend fun askGates(post: PostView, account: AccountContext, say: (String) -> Unit) {
+        val did = account.viewer ?: return
+        trying({}, say, "read who can reply") { gating = post to account.repo.interaction(post.uri, did) }
+    }
+
+    suspend fun setGates(post: PostView, chosen: PostInteraction, account: AccountContext, say: (String) -> Unit) {
+        val did = account.viewer ?: return
+        val was = gates[post.uri]
+        gates[post.uri] = chosen
+        trying({ if (was == null) gates.remove(post.uri) else gates[post.uri] = was }, say, "change who can reply") {
+            account.repo.setInteraction(chosen, post.uri, did)
+            say(chosen.label)
+        }
+    }
+
+    /** What the account's told of when someone posts, changed here since their profile was read. */
+    private val notified = mutableStateMapOf<String, PostSubscription>()
+
+    fun notices(profile: ProfileDetailed): PostSubscription = notified[profile.basic.did] ?: profile.postNotices
+
+    suspend fun setNotices(value: PostSubscription, profile: ProfileDetailed, account: AccountContext, say: (String) -> Unit) {
+        val did = profile.basic.did
+        val was = notices(profile)
+        if (value == was) return
+        notified[did] = value
+        trying({ notified[did] = was }, say, "change that") { account.client.setPostSubscription(did, value.post, value.reply) }
     }
 
     suspend fun toggleThreadMute(post: PostView, account: AccountContext, say: (String) -> Unit) {
@@ -295,7 +391,7 @@ class Interactions {
 
     suspend fun delete(post: PostView, account: AccountContext, say: (String) -> Unit) {
         gone[post.uri] = Gone.DELETED
-        trying({ gone.remove(post.uri) }, say, "delete the post") { (account.pds ?: account.client).deletePost(post.uri) }
+        trying({ gone.remove(post.uri) }, say, "delete the post") { account.repo.deletePost(post.uri) }
         if (gone[post.uri] == Gone.DELETED) letGo(post)
     }
 
@@ -318,7 +414,7 @@ class Interactions {
 
     /** Deletes a thread's posts, the last first, so none is left answering one gone; said once, with how many went. */
     suspend fun deleteThread(posts: List<PostView>, account: AccountContext, say: (String) -> Unit) {
-        val writer = account.pds ?: account.client
+        val writer = account.repo
         var deleted = 0
         for (post in posts.reversed().filter { it.author.did == account.viewer }) {
             gone[post.uri] = Gone.DELETED
@@ -334,12 +430,14 @@ class Interactions {
 
     suspend fun togglePin(post: PostView, account: AccountContext, say: (String) -> Unit) {
         val did = account.viewer ?: return
+        val was = pinChange
         val now = isPinned(post)
-        pinned[post.uri] = !now
-        trying({ pinned[post.uri] = now }, say, if (now) "unpin the post" else "pin the post") {
-            account.pds!!.pin(if (now) null else RecordRef(post.uri, post.cid), did)
+        val change = PinChange(post.takeIf { !now })
+        pinChange = change
+        trying({ if (pinChange === change) pinChange = was }, say, if (now) "unpin the post" else "pin the post") {
+            account.repo.pin(if (now) null else RecordRef(post.uri, post.cid), did)
+            say(if (now) "Unpinned from your profile" else "Pinned to your profile")
         }
-        if (pinned[post.uri] == !now) say(if (now) "Unpinned from your profile" else "Pinned to your profile")
     }
 
     suspend fun toggleMute(who: ProfileBasic, account: AccountContext, say: (String) -> Unit) {
@@ -377,7 +475,7 @@ class Interactions {
         val hiding = !isReplyHidden(post)
         hiddenReplies[post.uri] = hiding
         trying({ hiddenReplies[post.uri] = !hiding }, say, if (hiding) "hide the reply" else "show the reply") {
-            (account.pds ?: account.client).hideReply(post.uri, root, hiding, did)
+            account.repo.hideReply(post.uri, root, hiding, did)
         }
         if (hiddenReplies[post.uri] == hiding) say(if (hiding) "Reply hidden for everyone" else "Reply shown again")
     }
@@ -388,7 +486,7 @@ class Interactions {
         val detaching = !isDetached(post)
         detached[post.uri] = detaching
         trying({ detached[post.uri] = !detaching }, say, if (detaching) "detach your post" else "reattach your post") {
-            (account.pds ?: account.client).detach(post.uri, quoted, detaching, did)
+            account.repo.detach(post.uri, quoted, detaching, did)
         }
         if (detached[post.uri] == detaching) say(if (detaching) "Your post was taken out of this quote" else "Your post is back in this quote")
     }
@@ -409,13 +507,13 @@ class Interactions {
         val now = viewer(who)
         val blocking = now.blocking
         if (blocking == null) {
-            people[who.did] = now.copy(blocking = "pending")
+            people[who.did] = now.copy(blocking = PENDING)
             trying({ people[who.did] = now }, say, "block them") {
                 val made = account.client.block(who.did, did)
                 people[who.did] = viewer(who).copy(blocking = made.uri)
                 say("Blocked @${who.handle}")
             }
-        } else if (blocking != "pending") {
+        } else if (blocking != PENDING) {
             people[who.did] = now.copy(blocking = null)
             trying({ people[who.did] = now }, say, "unblock them") { account.client.deleteRecord(blocking) }
         }
@@ -426,21 +524,28 @@ class Interactions {
         val now = viewer(who)
         val following = now.following
         if (following == null) {
-            people[who.did] = now.copy(following = "pending")
+            people[who.did] = now.copy(following = PENDING)
             trying({ people[who.did] = now }, say, "follow them") {
                 val made = account.client.follow(who.did, did)
                 people[who.did] = viewer(who).copy(following = made.uri)
             }
-        } else if (following != "pending") {
+        } else if (following != PENDING) {
             people[who.did] = now.copy(following = null)
             trying({ people[who.did] = now }, say, "unfollow them") { account.client.deleteRecord(following) }
         }
     }
 
-    suspend fun toggleBookmark(post: PostView, account: AccountContext) {
+    /** Saves a post for later, or lets it go: shown at once, and put back, said, if Bluesky refuses. */
+    suspend fun toggleBookmark(post: PostView, account: AccountContext, say: (String) -> Unit) {
         if (account.isGuest) return
-        val now = of(post)
-        done[post.uri] = now.copy(bookmarked = !now.bookmarked)
-        runCatching { account.client.setBookmark(!now.bookmarked, post) }.onFailure { done[post.uri] = now }
+        val was = of(post).bookmarked
+        bookmarks[post.uri] = !was
+        if (!was) bookmarkedHere = bookmarkedHere.with(post)
+        trying({ bookmarks[post.uri] = was }, say, if (was) "remove the bookmark" else "save the post") { account.client.setBookmark(!was, post) }
+    }
+
+    companion object {
+        /** What stands for where something is while it's on its way there. */
+        const val PENDING = "pending"
     }
 }

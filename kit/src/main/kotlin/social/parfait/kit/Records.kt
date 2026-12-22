@@ -1,5 +1,6 @@
 package social.parfait.kit
 
+import java.io.ByteArrayOutputStream
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
@@ -101,14 +102,14 @@ object RecordCid {
     class NotARecord : Exception("not a record")
 
     fun of(record: JsonElement): String {
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         encode(record, out)
         // Version 1, DAG-CBOR, SHA-256 of 32 bytes, then the digest: in base32, lowercased.
         val cid = byteArrayOf(0x01, 0x71, 0x12, 0x20) + sha256(out.toByteArray())
         return "b" + Base32.encode(cid)
     }
 
-    internal fun encode(value: JsonElement, out: java.io.ByteArrayOutputStream) {
+    internal fun encode(value: JsonElement, out: ByteArrayOutputStream) {
         when (value) {
             is JsonNull -> out.write(0xF6)
             is JsonPrimitive -> when {
@@ -181,7 +182,7 @@ object RecordCid {
     }
 
     /** A major type and its argument, in as few bytes as it fits. */
-    private fun head(major: Int, argument: Long, out: java.io.ByteArrayOutputStream) {
+    private fun head(major: Int, argument: Long, out: ByteArrayOutputStream) {
         val type = major shl 5
         fun bytes(count: Int) {
             for (shift in (count - 1) * 8 downTo 0 step 8) out.write(((argument ushr shift) and 0xFF).toInt())
@@ -217,7 +218,7 @@ internal object Base32 {
     }
 
     fun decode(text: String): ByteArray? {
-        val out = java.io.ByteArrayOutputStream()
+        val out = ByteArrayOutputStream()
         var buffer = 0L
         var bits = 0
         for (character in text.lowercase()) {
@@ -236,9 +237,12 @@ internal object Base32 {
 
 // Writing records
 
-/** Writes a record to an account's own repository. Asked of its own server, as itself. */
-suspend fun XrpcClient.createRecord(repo: String, collection: String, record: JsonObject): RecordRef =
-    RecordRef.read(procedure("com.atproto.repo.createRecord", json("repo" to repo, "collection" to collection, "record" to record)))
+/**
+ * Writes a record to an account's own repository, under a key chosen for it (`rkey`) or one the server gives it. Asked of
+ * its own server, as itself.
+ */
+suspend fun XrpcClient.createRecord(repo: String, collection: String, record: JsonObject, rkey: String? = null): RecordRef =
+    RecordRef.read(procedure("com.atproto.repo.createRecord", json("repo" to repo, "collection" to collection, "rkey" to rkey, "record" to record)))
 
 /** Takes a record back out of its repository, by its address. */
 suspend fun XrpcClient.deleteRecord(uri: String) {

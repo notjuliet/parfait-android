@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,7 +104,7 @@ fun DraftCropper(file: File, picture: Draft.Attached, cancel: () -> Unit, done: 
     var shape by remember { mutableStateOf(CropShape.FREE) }
     // The frame, as fractions of the picture; where it was left, if it's been cropped before.
     var crop by remember { mutableStateOf(picture.crop ?: CropFrame.WHOLE) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
     BackHandler { cancel() }
     LaunchedEffect(file) {
         // The picture as it was added: shown no larger than a screen needs.
@@ -125,7 +128,7 @@ fun DraftCropper(file: File, picture: Draft.Attached, cancel: () -> Unit, done: 
         val from = crop
         scope.launch {
             val t = Animatable(0f)
-            t.animateTo(1f, androidx.compose.animation.core.tween(220)) {
+            t.animateTo(1f, tween(220)) {
                 val f = value.toDouble()
                 crop = Draft.Crop(
                     from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f,
@@ -219,9 +222,9 @@ private fun CropCanvas(bitmap: Bitmap, crop: Draft.Crop, ratio: Double?, change:
         )
         val reach = with(density) { 24.dp.toPx() }
         val side = with(density) { 16.dp.toPx() }
-        val latest = androidx.compose.runtime.rememberUpdatedState(crop)
-        val latestRatio = androidx.compose.runtime.rememberUpdatedState(ratio)
-        val latestPlace = androidx.compose.runtime.rememberUpdatedState(place)
+        val latest = rememberUpdatedState(crop)
+        val latestRatio = rememberUpdatedState(ratio)
+        val latestPlace = rememberUpdatedState(place)
 
         /** What's under a finger: a corner first, then a side, then the frame itself; nothing outside it. */
         fun grip(at: Offset): Grip? {

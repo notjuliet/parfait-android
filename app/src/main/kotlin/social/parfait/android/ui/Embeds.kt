@@ -80,6 +80,7 @@ import social.parfait.kit.PostModeration
 import social.parfait.kit.RichText
 import social.parfait.kit.Route
 import social.parfait.kit.StripLayout
+import social.parfait.kit.Translation
 import social.parfait.kit.gif
 
 /**
@@ -448,7 +449,8 @@ fun QuoteCard(quote: Embed.Quote, actions: PostActions) {
     val frame = Modifier.fillMaxWidth().clip(PostSize.corner).border(1.dp, colors.line, PostSize.corner)
     when (quote) {
         is Embed.Quote.Post -> {
-            val quoted = quote.post
+            // Its author as they stand now: blocked or muted here since, it's folded here too.
+            val quoted = actions.account.interactions.asSeen(quote.post)
             val moderation = remember(quoted, actions.account.moderation) { PostModeration.of(quoted, actions.account.moderation) }
             var uncovered by remember(quoted.uri) { mutableStateOf(false) }
             val fold = moderation.fold
@@ -463,20 +465,8 @@ fun QuoteCard(quote: Embed.Quote, actions: PostActions) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Avatar(quoted.author.avatar, 18, moderation.hidesAvatar)
                     Spacer(Modifier.width(6.dp))
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(quoted.author.name, style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        Spacer(Modifier.width(5.dp))
-                        Text("@${quoted.author.handle}", style = type.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    }
-                    // The time at the far end, as on a post of its own; edited, the pencil before it.
-                    if (quoted.editedAt != null) {
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Edit, "Edited", Modifier.size(12.dp), tint = colors.faint)
-                    }
-                    quoted.indexedAt?.let {
-                        Spacer(Modifier.width(4.dp))
-                        Text(Ago.short(it), style = type.bodyMedium, color = colors.faint, maxLines = 1)
-                    }
+                    // The name whole beside a long handle, the time at the far end, as on a post of its own.
+                    Box(Modifier.weight(1f)) { Byline(quoted.author, quoted.indexedAt?.let { Ago.short(it) } ?: "", wasEdited = quoted.editedAt != null) }
                 }
                 // The post quoting it points to the version it quoted: another is shown now.
                 val version = LocalQuotedVersion.current
@@ -485,7 +475,10 @@ fun QuoteCard(quote: Embed.Quote, actions: PostActions) {
                 }
                 if (quoted.record.text.isNotEmpty()) {
                     // With its formatting only: its links are plain words here, where the whole card leads to the post.
-                    RichTextView(quoted.record.text, RichText.formattingOnly(quoted.record.facets), actions, maxLines = 6, style = type.bodyMedium)
+                    // Translated where the post itself has been.
+                    val translated = actions.model.translations.shown(quoted.uri)
+                    val facets = if (translated == null) quoted.record.facets else Translation.facets(translated, quoted.record.text, quoted.record.facets)
+                    RichTextView(translated ?: quoted.record.text, RichText.formattingOnly(facets), actions, maxLines = 6, style = type.bodyMedium)
                 }
                 quoted.embeds.firstOrNull()?.media?.let { media ->
                     // Under its pictures once they're opened: the quoted post's own, opened by its address.

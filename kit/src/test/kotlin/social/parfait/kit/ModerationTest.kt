@@ -260,6 +260,17 @@ class ModerationTest {
         assertTrue(muted(post(embed = mapOf("\$type" to "app.bsky.embed.images#view", "images" to listOf(mapOf("thumb" to "https://x.example/t", "fullsize" to "https://x.example/f", "alt" to "spoilers ahead"))))))
         assertTrue(muted(post(embed = mapOf("\$type" to "app.bsky.embed.external#view", "external" to mapOf("uri" to "https://x.example", "title" to "Review", "description" to "Full of spoilers")))))
         assertTrue(muted(post(embed = quote("spoilers inside"))))
+        // In the name or words of a list it shares.
+        fun list(name: String, words: String) = mapOf(
+            "\$type" to "app.bsky.embed.record#view",
+            "record" to mapOf(
+                "\$type" to "app.bsky.graph.defs#listView", "uri" to "at://a/app.bsky.graph.list/1", "cid" to "c", "name" to name, "description" to words,
+                "purpose" to "app.bsky.graph.defs#curatelist", "creator" to mapOf("did" to "did:plc:maker", "handle" to "maker.test"),
+            ),
+        )
+        assertTrue(muted(post(embed = list("All the spoilers", ""))))
+        assertTrue(muted(post(embed = list("Films", "with spoilers"))))
+        assertFalse(muted(post(embed = list("Films", "as they come out"))))
     }
 
     @Test

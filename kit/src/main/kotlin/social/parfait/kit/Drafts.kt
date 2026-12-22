@@ -1,5 +1,6 @@
 package social.parfait.kit
 
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -50,7 +51,32 @@ data class Draft(
     val syncedAs: String? = null,
     /** Pictures or a video it has on the device it was written on, as Bluesky keeps where to find them. */
     val elsewhere: JsonElement? = null,
+    /**
+     * What it was last sent as, if that hasn't been known to work: sent again as it was, it's looked for first, so an
+     * answer lost on the way doesn't make two of it.
+     */
+    val attempt: Attempt? = null,
 ) {
+    /** A sending of a draft: the keys its posts were to go under, and what each held. */
+    @Serializable
+    data class Attempt(val keys: List<String>, val holding: List<String>)
+
+    /** What it holds, all that goes out with it, to tell whether it's changed since it was last sent. */
+    internal val holding: String
+        get() = ParfaitJson.encodeToString(
+            serializer(),
+            Draft(
+                id, account, text, Instant.EPOCH, reply, quote, images,
+                // Known once it's been uploaded, not a change to it.
+                video?.copy(uploaded = null), gif, interaction, langs, labels, noCard,
+            ),
+        )
+
+    /** The files it holds, by id: its pictures (as they were added too, once cropped), its video, and that one's captions. */
+    val files: List<String>
+        get() = images.flatMap { if (it.crop == null) listOf(it.id) else listOf(it.id, it.original) } +
+            video?.let { listOf(it.id) + it.captions.orEmpty().map { caption -> caption.id } }.orEmpty()
+
     /** A picture in a draft, made ready to send already. */
     @Serializable
     data class Attached(
@@ -198,9 +224,12 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
         held[id]?.let { held[id] = change(it) }
     }
 
-    /** Puts a draft thrown away back as it was. */
+    /**
+     * Puts a draft thrown away back as it was, but for its copy on Bluesky, which went with it: one of its own is made for
+     * it again, rather than its being taken for sent elsewhere.
+     */
     fun restore(draft: Draft) {
-        held[draft.id] = draft
+        held[draft.id] = draft.copy(remoteId = null, syncedAt = null, syncedAs = null)
     }
 
     /** Throws a draft away, its thread's later posts with it. */
@@ -237,6 +266,18 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
         val first = going.firstOrNull() ?: return false
         if (!first.worthKeeping) return false
         return going.all { it.sent != null || Compose.remaining(it.text) >= 0 }
+    }
+
+    /**
+     * The keys a draft's posts go out under, noted before they do: the same as the last time if nothing in them has changed
+     * since, to be looked for first (true), else new ones.
+     */
+    fun attempt(id: String, going: List<Draft>): Pair<List<String>, Boolean> {
+        val holding = going.map { it.holding }
+        held[id]?.attempt?.takeIf { it.holding == holding }?.let { return it.keys to true }
+        val keys = going.map { RecordKey.new() }
+        change(id) { copy(attempt = Draft.Attempt(keys, holding)) }
+        return keys to false
     }
 
     /** Adds a post to a draft's thread, after one of its posts (the last, unless said). Its id, or nothing if the thread is full. */
@@ -279,13 +320,8 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
     /** Only an account's own: what's left when drafts once kept together are kept apart. */
     fun only(account: String): DraftList = DraftList(held.filterValues { it.account == account }.toMutableMap())
 
-    /** Every picture and video its drafts hold, by id. */
-    val pictures: List<String>
-        get() = held.values.flatMap { draft ->
-            draft.images.flatMap { if (it.crop == null) listOf(it.id) else listOf(it.id, it.original) } +
-                // A video, and its captions' files with it.
-                (draft.video?.let { listOf(it.id) + (it.captions ?: emptyList()).map { caption -> caption.id } } ?: emptyList())
-        }
+    /** Every file its drafts hold, by id. */
+    val files: List<String> get() = held.values.flatMap { it.files }
 
     /** A picture cropped, or put back whole: its size and kind as it now is, and the part kept. */
     fun recrop(image: String, id: String, width: Int, height: Int, mime: String, crop: Draft.Crop?) = change(id) {
@@ -316,10 +352,12 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
      * elsewhere (and not here since) takes the change, one gone from Bluesky goes here too, and one here Bluesky
      * doesn't have yet is to be sent.
      * @param gone Drafts on Bluesky taken away from here, by id: still listed, it's Bluesky catching up.
+     * @param before The drafts here known to be on Bluesky when it was asked, by id there: one that got there since isn't
+     *   among `views`, but isn't gone for that. All of them if not given.
      * @param quotes What the drafts there quote, as far as it could be read.
      */
     fun merge(
-        views: List<DraftSync.View>, account: String, gone: Set<String>, device: String,
+        views: List<DraftSync.View>, account: String, gone: Set<String>, device: String, before: Set<String>? = null,
         quotes: Map<String, Draft.Quoted> = emptyMap(), newId: () -> String = { UUID.randomUUID().toString() },
     ): DraftSync.Outcome {
         val push = mutableListOf<String>()
@@ -337,7 +375,7 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
             val quote = first.quote?.let { quotes[it.uri] ?: Draft.Quoted(it) }
             val here = local.firstOrNull { it.remoteId == view.id }
             if (here != null) {
-                val changedThere = here.syncedAt?.let { java.time.Duration.between(it, view.updatedAt).toMillis() > DraftSync.SKEW_MILLIS } ?: true
+                val changedThere = here.syncedAt?.let { Duration.between(it, view.updatedAt).toMillis() > DraftSync.SKEW_MILLIS } ?: true
                 if (!changedThere || changedHere(here.id, device)) continue
                 take(view, here.id, quote)
                 settle(here.id, view.id, view.updatedAt, device)
@@ -352,7 +390,7 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
             val remoteId = draft.remoteId
             if (remoteId != null && remoteId !in seen) {
                 // Sent or thrown away elsewhere, and unchanged here since: gone here too.
-                if (changedHere(draft.id, device)) continue
+                if (before != null && remoteId !in before || changedHere(draft.id, device)) continue
                 dropped += parts(draft.id)
                 discard(draft.id)
             } else if (remoteId == null && worthKeeping(draft.id)) {
@@ -381,6 +419,8 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
             quote = quote,
             interaction = view.draft.interaction,
             langs = view.draft.langs ?: first.langs,
+            // Content warnings only as far as it says of any: the web's drafts don't.
+            labels = post.labels ?: first.labels,
             elsewhere = if (first.images.isEmpty() && first.video == null && first.gif == null) post.media else first.elsewhere,
             updatedAt = view.updatedAt,
         )
@@ -389,10 +429,13 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
         for ((index, later) in rest.withIndex()) {
             if (index < had.size) {
                 change(had[index]) {
-                    copy(text = later.text, elsewhere = if (images.isEmpty() && video == null && gif == null) later.media else elsewhere)
+                    copy(
+                        text = later.text, labels = later.labels ?: labels,
+                        elsewhere = if (images.isEmpty() && video == null && gif == null) later.media else elsewhere,
+                    )
                 }
             } else {
-                addPost(id, text = later.text, now = view.updatedAt)?.let { made -> change(made) { copy(elsewhere = later.media) } }
+                addPost(id, text = later.text, now = view.updatedAt)?.let { made -> change(made) { copy(elsewhere = later.media, labels = later.labels ?: labels) } }
             }
         }
         for (extra in had.drop(rest.size)) removePost(extra)
@@ -453,6 +496,8 @@ object DraftSync {
         val quote: RecordRef?,
         /** Its pictures, video or GIF, as Bluesky keeps them: where they are on the device they were added on. */
         val media: JsonElement?,
+        /** Its content warnings, if it says of any. */
+        val labels: List<String>? = null,
     ) {
         companion object {
             fun read(body: JsonObject): Post {
@@ -462,6 +507,7 @@ object DraftSync {
                     body.str("text") ?: "",
                     body.arr("embedRecords")?.firstOrNull()?.asObject()?.obj("record")?.let { runCatching { RecordRef.read(it) }.getOrNull() },
                     if (found.isEmpty()) null else JsonObject(found),
+                    body.obj("labels")?.let { labels -> labels.arr("values").lenient { it.need("val") } },
                 )
             }
         }
@@ -509,6 +555,9 @@ object DraftSync {
             fields["embedImages"] = JsonArray(pictures)
         }
         part.video?.let { video -> fields["embedVideos"] = toJson(listOf(json("localRef" to at("video"), "alt" to video.alt.takeIf { it.isNotEmpty() }))) }
+        if (part.labels.isNotEmpty()) {
+            fields["labels"] = json("\$type" to "com.atproto.label.defs#selfLabels", "values" to part.labels.map { json("val" to it) })
+        }
         // A GIF is only a link: Bluesky keeps it whole, for any device to post.
         part.gif?.let { gif -> fields["embedExternals"] = toJson(listOf(json("uri" to gif.uri))) }
         // Pictures on the device it was written on, while it has none of its own: as they were.

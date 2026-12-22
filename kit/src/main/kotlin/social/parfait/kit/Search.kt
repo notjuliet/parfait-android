@@ -54,6 +54,9 @@ data class SearchQuery(
             return items
         }
 
+    /** Its words alone, tags among them: what people and feeds are looked for by, which know nothing of its filters. */
+    val plainWords: String get() = (listOfNotNull(query) + hashtags).joinToString(" ")
+
     companion object {
         /** The filters this knows, and whether `-` before each means anything. */
         private val filters = mapOf(
@@ -206,7 +209,6 @@ suspend fun XrpcClient.searchFeeds(text: String, limit: Int = 30): List<FeedInfo
 /** Help with a search as it's typed: what the word being typed could be. */
 object SearchAssist {
     data class Filter(val insert: String, val meaning: String)
-    data class Fill(val insert: String, val label: String, val symbol: String)
 
     /** A filter that applies as it is, ticked while it's in the search. */
     data class Toggle(
@@ -225,13 +227,6 @@ object SearchAssist {
         Filter("from:", "From…"), Filter("mentions:", "Mentioning…"), Filter("has:media", "Pictures or video"),
         Filter("has:video", "Video"), Filter("is:reply", "A reply"), Filter("-is:reply", "Not a reply"), Filter("since:", "Since…"),
         Filter("until:", "Until…"), Filter("lang:", "In language…"), Filter("domain:", "Linking to…"),
-    )
-
-    /** The filters asked for by their button that take something after them, as on the web. */
-    val fills = listOf(
-        Fill("from:", "From…", "person"), Fill("mentions:", "Mentioning…", "mention"),
-        Fill("since:", "Since…", "date"), Fill("until:", "Until…", "date"),
-        Fill("lang:", "In language…", "language"), Fill("domain:", "Linking to…", "link"),
     )
 
     /** The filters that apply as they are, in twos, as on the web. */

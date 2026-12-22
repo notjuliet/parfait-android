@@ -349,7 +349,10 @@ object Moderation {
         return quote is Embed.Quote.Post && quote.post.uri in hidden
     }
 
-    /** The first muted word found in a post: in its text and tags, its pictures' descriptions, its link's card, or what it quotes. */
+    /**
+     * The first muted word found in a post: in its text and tags, its pictures' descriptions, its link's card, or the post,
+     * feed, list or starter pack it quotes.
+     */
     private fun mutedWord(record: PostRecord, embed: Embed?, author: ProfileBasic, options: ModerationOptions): KeywordFilter? {
         val filters = options.preferences.keywordFilters
         return KeywordFilter.match(filters, record.text, record.allTags, author) ?: mutedWord(embed, author, filters)
@@ -367,12 +370,23 @@ object Moderation {
             }
             else -> Unit
         }
-        val quote = embed.quote
-        if (quote is Embed.Quote.Post) {
-            KeywordFilter.match(filters, quote.post.record.text, quote.post.record.allTags, quote.post.author)?.let { return it }
-            return mutedWord(quote.post.embeds.firstOrNull(), quote.post.author, filters)
+        return when (val quote = embed.quote) {
+            is Embed.Quote.Post -> KeywordFilter.match(filters, quote.post.record.text, quote.post.record.allTags, quote.post.author)
+                ?: mutedWord(quote.post.embeds.firstOrNull(), quote.post.author, filters)
+            // A feed, list or starter pack shared: in its name and words, as said by who made it.
+            is Embed.Quote.Feed -> KeywordFilter.match(filters, "${quote.feed.displayName} ${quote.feed.description ?: ""}", author = quote.feed.creator)
+            is Embed.Quote.List -> KeywordFilter.match(filters, "${quote.list.name} ${quote.list.description ?: ""}", author = quote.list.creator)
+            is Embed.Quote.StarterPack -> KeywordFilter.match(filters, "${quote.pack.name} ${quote.pack.description ?: ""}", author = quote.pack.creator)
+            is Embed.Quote.Blocked, is Embed.Quote.Unavailable, is Embed.Quote.Other, null -> null
         }
-        return null
+    }
+
+    /** Whether someone's picture is withheld, wherever it'd be shown: labelled, say, with what the account has covered or hidden. */
+    fun hidesPicture(who: ProfileBasic, options: ModerationOptions): Boolean = hidesPicture(decide(who, options))
+
+    internal fun hidesPicture(who: ModerationDecision): Boolean {
+        val shown = who.restrictions(DisplayContext.PROFILE_MEDIA)
+        return shown.blurs.isNotEmpty() || shown.filters.isNotEmpty()
     }
 }
 

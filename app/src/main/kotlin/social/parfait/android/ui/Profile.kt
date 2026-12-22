@@ -24,6 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -31,7 +35,6 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -41,10 +44,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -52,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -84,18 +86,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
+import social.parfait.android.trouble
 import social.parfait.kit.Embed
 import social.parfait.kit.FeedInfo
+import social.parfait.kit.FeedSlice
 import social.parfait.kit.FeedTuning
 import social.parfait.kit.ListInfo
-import social.parfait.kit.ListMembership
 import social.parfait.kit.MediaTile
 import social.parfait.kit.PeopleKind
+import social.parfait.kit.Picture
 import social.parfait.kit.PostModeration
 import social.parfait.kit.PostNotices
 import social.parfait.kit.PostSubscription
 import social.parfait.kit.ProfileBasic
 import social.parfait.kit.ProfileDetailed
+import social.parfait.kit.ProfileEdits
 import social.parfait.kit.ProfileLink
 import social.parfait.kit.ProfileModeration
 import social.parfait.kit.Reporting
@@ -105,6 +110,7 @@ import social.parfait.kit.StarterPackInfo
 import social.parfait.kit.Unavailable
 import social.parfait.kit.WebLink
 import social.parfait.kit.addToList
+import social.parfait.kit.canChat
 import social.parfait.kit.deleteRecord
 import social.parfait.kit.feed
 import social.parfait.kit.feeds
@@ -114,7 +120,6 @@ import social.parfait.kit.listsWith
 import social.parfait.kit.ownLikes
 import social.parfait.kit.profileDetailed
 import social.parfait.kit.quietly
-import social.parfait.kit.setPostSubscription
 import social.parfait.kit.starterPacks
 
 /** How tall a profile's buttons are, round or pills, all of them: Material's own, a touch over the iOS app's 34. */
@@ -135,7 +140,7 @@ fun FollowPill(profile: ProfileDetailed, actions: PostActions, interactions: Int
     val following = stands.following != null
     val followsYou = stands.followedBy != null
     var open by remember { mutableStateOf(false) }
-    var told by remember(who.did) { mutableStateOf(profile.postNotices) }
+    val told = interactions.notices(profile)
     val felt = LocalHapticFeedback.current
     // Whether they let you be told of their posts: anyone who follows them unless they've said only mutuals, or nobody.
     val letsYou = when (profile.allowsNotices) {
@@ -171,7 +176,7 @@ fun FollowPill(profile: ProfileDetailed, actions: PostActions, interactions: Int
                 style = MaterialTheme.typography.titleSmall,
             )
         }
-        if (following) DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+        if (following) Menu(open, { open = false }) {
             if (told.isOn || letsYou) {
                 Text(
                     "Get notified when they post", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -186,19 +191,7 @@ fun FollowPill(profile: ProfileDetailed, actions: PostActions, interactions: Int
                         { MenuText(name) },
                         {
                             open = false
-                            val before = told
-                            if (choice == before) return@DropdownMenuItem
-                            told = choice
-                            actions.model.act {
-                                try {
-                                    account.client.setPostSubscription(who.did, choice.post, choice.reply)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    told = before
-                                    actions.say("Couldn't change that")
-                                }
-                            }
+                            actions.model.act { interactions.setNotices(choice, profile, account, actions.say) }
                         },
                         leadingIcon = { RadioButton(told == choice, null) },
                     )
@@ -242,7 +235,7 @@ fun ProfileMore(profile: ProfileDetailed, actions: PostActions, interactions: In
                 .clickable(onClickLabel = "More") { open = true },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.More, "More", Modifier.size(18.dp), tint = colors.ink) }
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+        Menu(open, { open = false }) {
             // Shared, or its link copied, side by side, as in a post's menu and the iOS app's.
             ShareRow(link, WebLink.profile(who.did, onBsky = true), actions.say) { open = false }
             // Your other accounts, to see them as one of those instead, as the web and the iOS app offer.
@@ -323,8 +316,7 @@ fun ProfileMore(profile: ProfileDetailed, actions: PostActions, interactions: In
 internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Unit) {
     val account = actions.account
     val colors = Parfait.colors
-    var lists by remember { mutableStateOf<List<ListMembership>?>(null) }
-    var failed by remember { mutableStateOf(false) }
+    val lists = rememberFetched(who.did) { account.client.listsWith(who.did) }
     // Their place on each list, as changed here since it was read: by the list, the item's address, or none.
     val places = remember { mutableStateMapOf<String, String?>() }
     var making by remember { mutableStateOf(false) }
@@ -334,33 +326,17 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
             if (made) close()
         }
     }
-    LaunchedEffect(who.did) {
-        lists = try {
-            account.client.listsWith(who.did)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            failed = true
-            emptyList()
-        }
-    }
-    ModalBottomSheet(close, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)), containerColor = colors.paper) {
+    ModalBottomSheet(close, sheetState = wholeSheet(), containerColor = colors.paper) {
         Column(Modifier.fillMaxHeight().navigationBarsPadding()) {
             Text("Add to lists", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge, color = colors.ink)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("@${who.handle}", Modifier.padding(horizontal = 20.dp, vertical = 2.dp).weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
-                if (lists != null) TextButton({ making = true }, Modifier.padding(end = 8.dp)) { Text("New list") }
+                if (lists.value != null) TextButton({ making = true }, Modifier.padding(end = 8.dp)) { Text("New list") }
             }
-            val shown = lists
-            when {
-                shown == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    Waiting(size = 32.dp)
-                }
-                shown.isEmpty() -> Text(
-                    if (failed) "Couldn't load your lists." else "You haven't made any lists yet.",
-                    Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium, color = colors.muted,
-                )
-                else -> LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
+            lists.Shown("Couldn't load your lists.") { shown ->
+                if (shown.isEmpty()) Text(
+                    "You haven't made any lists yet.", Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium, color = colors.muted,
+                ) else LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
                     items(shown, key = { it.list.uri }) { membership ->
                         val list = membership.list
                         val item = if (list.uri in places) places[list.uri] else membership.item
@@ -416,7 +392,7 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
 
 /** Something someone made, as a row: its picture or a sign for its kind, its name, and what it is. */
 @Composable
-fun MadeRow(picture: String?, sign: androidx.compose.ui.graphics.vector.ImageVector, name: String, about: String, open: () -> Unit) {
+fun MadeRow(picture: String?, sign: ImageVector, name: String, about: String, open: () -> Unit) {
     val colors = Parfait.colors
     Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(PostSize.AVATAR.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised), contentAlignment = Alignment.Center) {
@@ -433,21 +409,23 @@ fun MadeRow(picture: String?, sign: androidx.compose.ui.graphics.vector.ImageVec
 
 /** What someone's made, one under another, under their profile: still being read, or a word where there's none. */
 @Composable
-fun <T> MadeList(made: List<T>?, empty: String, header: @Composable () -> Unit, bottom: Int, row: @Composable (T) -> Unit) {
+fun <T> MadeList(made: Fetched<List<T>>, empty: String, header: @Composable () -> Unit, bottom: Int, again: () -> Unit, row: @Composable (T) -> Unit) {
     val colors = Parfait.colors
+    val shown = made.value
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom)) {
         item("header") { header() }
         when {
-            made == null -> item("waiting") {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    Waiting(size = 32.dp)
-                }
+            shown == null -> item("waiting") {
+                if (made.failed) TryAgain("Couldn't load them.", Modifier.fillMaxWidth().padding(24.dp), again) else OnItsWay()
             }
-            made.isEmpty() -> item("none") {
-                Text(empty, Modifier.fillMaxWidth().padding(32.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+            shown.isEmpty() -> item("none") {
+                Text(
+                    empty, Modifier.fillMaxWidth().padding(32.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
-        items(made.orEmpty()) { row(it) }
+        items(shown.orEmpty()) { row(it) }
     }
 }
 
@@ -461,37 +439,32 @@ fun <T> MadeList(made: List<T>?, empty: String, header: @Composable () -> Unit, 
 fun MediaWall(state: FeedState, actions: PostActions, interactions: Interactions, header: @Composable () -> Unit, bottom: Int) {
     val account = actions.account
     val colors = Parfait.colors
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
     // Read once it's shown, after any first read already under way (made ready ahead, as the section beside the one shown).
     LaunchedEffect(state, account.did) {
         snapshotFlow { state.loading }.first { !it }
         if (state.slices.isEmpty()) state.refresh(account)
     }
     val tiles = remember(state.slices) { state.slices.mapNotNull { MediaTile.of(it.item.post) }.distinctBy { it.id } }
-    val grid = androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState()
-    LaunchedEffect(grid, state) {
-        androidx.compose.runtime.snapshotFlow { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= grid.layoutInfo.totalItemsCount - 9 }
-            .collect { near -> if (near && tiles.isNotEmpty()) state.more(account) }
-    }
-    Refreshing(
-        state.refreshing, { state.refresh(account) },
-        atTop = { grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset < 8 }, toTop = { grid.animateScrollToItem(0) },
-    ) {
-        androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid(
-            androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells.Fixed(3), Modifier.fillMaxSize(), state = grid,
+    val grid = rememberLazyStaggeredGridState()
+    val scrolled = remember(grid) { Scrolled(grid) }
+    ReadsOn(scrolled, 9, { state.slices.size.takeIf { !state.loading && state.error == null } }) { state.more(account) }
+    Refreshing(state.refreshing, { state.refresh(account) }, scrolled = scrolled) {
+        LazyVerticalStaggeredGrid(
+            StaggeredGridCells.Fixed(3), Modifier.fillMaxSize(), state = grid,
             contentPadding = pagePadding(bottom), verticalItemSpacing = 2.dp,
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            item("header", span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) { header() }
+            item("header", span = StaggeredGridItemSpan.FullLine) { header() }
             items(tiles.size, key = { tiles[it].id }) { index ->
                 MediaTileView(tiles[index], actions, interactions)
             }
-            if (tiles.isEmpty()) {
-                item("empty", span = androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan.FullLine) {
+            if (tiles.isEmpty() || state.error != null) {
+                item("empty", span = StaggeredGridItemSpan.FullLine) {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                         when {
                             state.loading -> Waiting(size = 32.dp)
-                            state.error != null -> Text(state.error ?: "", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+                            state.error != null -> TryAgain(state.error ?: "") { scope.launch { if (tiles.isEmpty()) state.refresh(account) else state.more(account) } }
                             else -> Text("No photos or videos yet.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                         }
                     }
@@ -500,6 +473,15 @@ fun MediaWall(state: FeedState, actions: PostActions, interactions: Interactions
         }
     }
 }
+
+/** What a tile is, for TalkBack. */
+private val MediaTile.Kind.said: String
+    get() = when (this) {
+        MediaTile.Kind.VIDEO -> "Video"
+        MediaTile.Kind.GIF -> "GIF"
+        MediaTile.Kind.IMAGES -> "Pictures"
+        else -> "Picture"
+    }
 
 /**
  * One of the wall's tiles. Pictures and videos open in the viewer, growing out of it, their post under them; a GIF opens
@@ -512,7 +494,7 @@ private fun MediaTileView(tile: MediaTile, actions: PostActions, interactions: I
     val account = actions.account
     val colors = Parfait.colors
     val stage = LocalStage.current
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val moderation = remember(tile.post, account.moderation) { PostModeration.of(interactions.asSeen(tile.post), account.moderation) }
     val cover = moderation.media
     // Shown from under its cover, here or in the viewer: uncovered here too, until it's covered again.
@@ -547,23 +529,24 @@ private fun MediaTileView(tile: MediaTile, actions: PostActions, interactions: I
             .combinedClickable(onClickLabel = "Open", onLongClickLabel = "Open in new tab", onLongClick = { holding = true }) { open() },
     ) {
         // From the tile held.
-        DropdownMenu(holding, { holding = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+        Menu(holding, { holding = false }) {
             MenuRow(Icons.Outward, "Open in new tab") { holding = false; actions.openInNewTab(tile.post) }
         }
         if (veil?.canUncover != false) {
             AsyncImage(
-                tile.thumb, tile.alt.ifEmpty { null }.takeIf { veil == null },
+                // With no description of its own, what it is.
+                tile.thumb, tile.alt.ifEmpty { tile.kind.said }.takeIf { veil == null },
                 Modifier.fillMaxSize().then(if (veil != null) Modifier.blur(24.dp) else Modifier),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                contentScale = ContentScale.Crop,
             )
         }
         if (veil != null) {
             Column(
-                Modifier.matchParentSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.25f)).padding(6.dp),
-                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.25f)).padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val white = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.9f)
+                val white = Color.White.copy(alpha = 0.9f)
                 Icon(Icons.Hide, null, Modifier.size(20.dp), tint = white)
                 Text(veil.label, style = MaterialTheme.typography.labelMedium, color = white, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
@@ -574,12 +557,12 @@ private fun MediaTileView(tile: MediaTile, actions: PostActions, interactions: I
             MediaTile.Kind.IMAGES -> Icons.Pictures
             else -> null
         }
-        if (mark != null) Icon(mark, null, Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp), tint = androidx.compose.ui.graphics.Color.White)
+        if (mark != null) Icon(mark, null, Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp), tint = Color.White)
         if (tile.kind == MediaTile.Kind.GIF) {
             Text(
-                "GIF", Modifier.align(Alignment.TopEnd).padding(6.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                "GIF", Modifier.align(Alignment.TopEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
                     .padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.labelSmall, color = androidx.compose.ui.graphics.Color.White,
+                style = MaterialTheme.typography.labelSmall, color = Color.White,
             )
         }
     }
@@ -633,9 +616,9 @@ class ProfileState(val actor: String) {
     val likes = FeedState(FeedTuning.NONE, asked = true) { account, cursor -> account.client.ownLikes(account.did, cursor) }
 
     /** What they've made, read once its section is looked at. */
-    var madeFeeds by mutableStateOf<List<FeedInfo>?>(null)
-    var madeLists by mutableStateOf<List<ListInfo>?>(null)
-    var madePacks by mutableStateOf<List<StarterPackInfo>?>(null)
+    val madeFeeds = Fetched<List<FeedInfo>>()
+    val madeLists = Fetched<List<ListInfo>>()
+    val madePacks = Fetched<List<StarterPackInfo>>()
 
     suspend fun load(account: AccountContext) {
         try {
@@ -647,8 +630,29 @@ class ProfileState(val actor: String) {
         } catch (error: Exception) {
             // Read again later (after an edit, say): who they were stays shown.
             if (profile != null) return
-            failure = error.message ?: "Couldn't load this profile."
+            failure = trouble(error, "Try again in a moment.")
             unavailable = Unavailable.of(error)
+        }
+    }
+
+    /**
+     * Saved: who they are read again until Bluesky's view of them has caught up, a little longer apart each time, as read at
+     * once it still has them as they were.
+     */
+    suspend fun reload(account: AccountContext, saved: ProfileEdits) {
+        val was = profile
+        fun shows(now: String?, before: String?, change: Picture) = when (change) {
+            is Picture.New -> now != null && now != before
+            Picture.Removed -> now == null
+            Picture.Unchanged -> true
+        }
+        for (attempt in 0 until 8) {
+            delay(400L + attempt * 400L)
+            load(account)
+            val now = profile ?: continue
+            if (now.basic.displayName.orEmpty() == saved.displayName.trim() && now.description == saved.description.trim() && now.pronouns == saved.pronouns.trim() &&
+                shows(now.basic.avatar, was?.basic?.avatar, saved.avatar) && shows(now.banner, was?.banner, saved.banner)
+            ) return
         }
     }
 
@@ -674,9 +678,9 @@ class ProfileState(val actor: String) {
         if (!readingMade.add(section)) return
         try {
             when (section) {
-                Section.FEEDS -> if (madeFeeds == null) madeFeeds = quietly { account.client.feeds(actor).first } ?: emptyList()
-                Section.LISTS -> if (madeLists == null) madeLists = quietly { account.client.lists(actor).first } ?: emptyList()
-                Section.PACKS -> if (madePacks == null) madePacks = quietly { account.client.starterPacks(actor).first } ?: emptyList()
+                Section.FEEDS -> if (madeFeeds.value == null) madeFeeds.read { account.client.feeds(actor).first }
+                Section.LISTS -> if (madeLists.value == null) madeLists.read { account.client.lists(actor).first }
+                Section.PACKS -> if (madePacks.value == null) madePacks.read { account.client.starterPacks(actor).first }
                 else -> Unit
             }
         } finally {
@@ -711,6 +715,7 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
     val shown = state.sections(account.did)
     val section = state.section.takeIf { it in shown } ?: ProfileState.Section.POSTS
     LaunchedEffect(section) { state.loadMade(account, section) }
+    val readMade = { actions.model.act { state.loadMade(account, section) } }
     LaunchedEffect(state.profile?.isLabeler) {
         if (state.profile?.isLabeler == true && !state.openedOnLabels) {
             state.openedOnLabels = true
@@ -732,12 +737,9 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
     val preview = actions.model.seen[state.actor]
     // Who they are: in the card over their posts, or, across a block, at the top of the page.
     val header: @Composable (inCard: Boolean) -> Unit = { inCard ->
-        ProfileHeader(state.profile, actions, interactions, if (inCard) 0.dp else top, preview = preview, line = !inCard) {
-            // Saved: who they are read again, here and in the bar, once Bluesky's view of them has caught up: read at
-            // once, it can still have them as they were.
+        ProfileHeader(state.profile, actions, interactions, if (inCard) 0.dp else top, preview = preview, line = !inCard) { saved ->
             actions.model.act {
-                delay(1500)
-                state.load(account)
+                state.reload(account, saved)
                 actions.model.refresh(account)
             }
         }
@@ -754,15 +756,19 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
     // Straight on what's in it, each section as it was left: switching back finds it where it was.
     val none: @Composable () -> Unit = {}
     var makingPack by remember { mutableStateOf(false) }
-    val packsScope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
         when (section) {
             ProfileState.Section.LABELS -> state.profile?.let { LabelerLabels(it.basic.did, actions, none, bottom) }
-            ProfileState.Section.POSTS, ProfileState.Section.REPLIES -> FeedList(state.feeds.getValue(section), actions, interactions, bottom = bottom)
+            ProfileState.Section.POSTS -> FeedList(state.feeds.getValue(section), actions, interactions, bottom = bottom) { slices ->
+                // Yours: a pin changed here shows at once, as on the web and the iOS app.
+                val change = interactions.pinChange.takeIf { state.profile?.basic?.did == account.did }
+                if (change == null) slices else FeedSlice.pinning(slices, change.post)
+            }
+            ProfileState.Section.REPLIES -> FeedList(state.feeds.getValue(section), actions, interactions, bottom = bottom)
             ProfileState.Section.MEDIA -> MediaWall(state.feeds.getValue(section), actions, interactions, none, bottom)
-            ProfileState.Section.LIKES -> FeedList(state.likes, actions, interactions, bottom = bottom)
-            ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "No feeds.", none, bottom) { feed -> FeedRow(feed, actions) }
-            ProfileState.Section.LISTS -> MadeList(state.madeLists, "No lists.", none, bottom) { list ->
+            ProfileState.Section.LIKES -> KeptPosts(state.likes, interactions.likedHere, interactions::isUnliked, actions, interactions, bottom)
+            ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "No feeds.", none, bottom, readMade) { feed -> FeedRow(feed, actions) }
+            ProfileState.Section.LISTS -> MadeList(state.madeLists, "No lists.", none, bottom, readMade) { list ->
                 MadeRow(list.avatar, if (list.isModeration) Icons.Block else Icons.List, list.name, if (list.isModeration) "Moderation list" else "List") {
                     actions.model.push(Route.FeedList(list.uri), list.name, list.avatar)
                 }
@@ -774,7 +780,7 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
                     NewRow("New starter pack") { makingPack = true }
                     HorizontalDivider(color = Parfait.colors.line)
                 }),
-                bottom,
+                bottom, readMade,
             ) { pack ->
                 MadeRow(null, Icons.StarterPack, pack.name, pack.people?.let { if (it == 1) "1 person" else "$it people" } ?: "Starter pack") {
                     actions.model.push(Route.StarterPack(pack.uri), pack.name)
@@ -787,8 +793,8 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
                 makingPack = false
                 // Made: read again, the new one among them.
                 if (made) {
-                    state.madePacks = null
-                    packsScope.launch { state.loadMade(account, ProfileState.Section.PACKS) }
+                    state.madePacks.value = null
+                    actions.model.act { state.loadMade(account, ProfileState.Section.PACKS) }
                 }
             }
         }
@@ -831,7 +837,6 @@ private fun MutedNote(byList: Boolean, unmute: () -> Unit) {
     }
 }
 
-
 /**
  * A profile's links, as on the web and the iOS app: each its icon and name in gold, side by side, running on to the next
  * line as they need. Tapped, each opens where it leads.
@@ -865,9 +870,9 @@ private fun KnownFollowersLine(known: ProfileDetailed.KnownFollowers, open: () -
     ) {
         Box {
             known.followers.take(3).forEachIndexed { index, who ->
-                Avatar(
-                    who.avatar, 22, name = who.name,
-                    modifier = Modifier.padding(start = (16 * index).dp).zIndex((3 - index).toFloat()).border(1.5.dp, colors.paper, CircleShape),
+                PersonPicture(
+                    who, 22,
+                    Modifier.padding(start = (16 * index).dp).zIndex((3 - index).toFloat()).border(1.5.dp, colors.paper, CircleShape),
                 )
             }
         }
@@ -948,7 +953,7 @@ private fun ProfileHeader(
     profile: ProfileDetailed?, actions: PostActions, interactions: Interactions, top: Dp = 0.dp, preview: ProfileBasic? = null,
     /** A line under it, at the top of a page; none in a card. */
     line: Boolean = true,
-    edited: () -> Unit = {},
+    edited: (ProfileEdits) -> Unit = {},
 ) {
     val colors = Parfait.colors
     val type = MaterialTheme.typography
@@ -966,7 +971,7 @@ private fun ProfileHeader(
                         Waiting(size = 40.dp)
                     }
                 } else {
-                    Avatar(preview.avatar, 88, name = preview.name, modifier = Modifier.border(3.dp, colors.paper, CircleShape))
+                    PersonPicture(preview, 88, Modifier.border(3.dp, colors.paper, CircleShape))
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         if (preview.name != preview.handle) Text(preview.name, style = type.headlineSmall, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("@${preview.handle}", style = type.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1022,7 +1027,12 @@ private fun ProfileHeader(
                         // app, so Follow, or Edit profile, ends the row in the same place on every profile.
                         ProfileMore(profile, actions, interactions)
                         // A conversation with them, where they take messages from you: never across a block, made here or not.
-                        if (account.chat != null && !blocked && interactions.asSeen(who).takesMessages(account.did)) {
+                        // Where their settings alone would say not, Bluesky's asked: they may have written to you before.
+                        val takes = interactions.asSeen(who).takesMessages(account.did)
+                        val writable by produceState(false, who.did, blocked, takes) {
+                            value = !blocked && !takes && !own && quietly { account.chat?.canChat(who.did) } == true
+                        }
+                        if (account.chat != null && !blocked && (takes || writable)) {
                             Box(
                                 Modifier.size(HEADER_BUTTON).clip(CircleShape).border(1.dp, colors.line, CircleShape)
                                     .clickable(onClickLabel = "Message") { openChatWith(actions, who) },
@@ -1037,15 +1047,15 @@ private fun ProfileHeader(
                             own -> {
                                 var editing by remember { mutableStateOf(false) }
                                 OutlinedButton(
-                                    { editing = true }, modifier = Modifier.height(HEADER_BUTTON), border = BorderStroke(1.dp, colors.line),
+                                    { editing = true }, modifier = Modifier.heightIn(min = HEADER_BUTTON), border = BorderStroke(1.dp, colors.line),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink), contentPadding = PaddingValues(horizontal = 18.dp),
                                     shapes = ButtonDefaults.shapes(),
                                 ) { Text("Edit profile", style = MaterialTheme.typography.titleSmall) }
-                                if (editing) EditProfile(profile, actions) { saved -> editing = false; if (saved) edited() }
+                                if (editing) EditProfile(profile, actions) { saved -> editing = false; saved?.let(edited) }
                             }
                             // Blocked by you: unblocking, in Follow's place and shape, as the iOS app has it.
                             blocking -> OutlinedButton(
-                                { actions.model.act { interactions.toggleBlock(who, account, actions.say) } }, modifier = Modifier.height(HEADER_BUTTON),
+                                { actions.model.act { interactions.toggleBlock(who, account, actions.say) } }, modifier = Modifier.heightIn(min = HEADER_BUTTON),
                                 border = BorderStroke(1.dp, colors.line),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.ink), contentPadding = PaddingValues(horizontal = 18.dp),
                                 shapes = ButtonDefaults.shapes(),
@@ -1078,7 +1088,9 @@ private fun ProfileHeader(
             // Streaming now: the way to watch, right under who they are.
             who.liveNow()?.takeIf { who.viewer?.blocking == null && who.viewer?.blockedBy != true }?.let { LiveCard(it) }
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Counted(profile.followersCount, "followers") { actions.model.push(Route.People(who.did, PeopleKind.FOLLOWERS), PeopleKind.FOLLOWERS.title) }
+                Counted(profile.followersCount, if (profile.followersCount == 1) "follower" else "followers") {
+                    actions.model.push(Route.People(who.did, PeopleKind.FOLLOWERS), PeopleKind.FOLLOWERS.title)
+                }
                 Counted(profile.followsCount, "following") { actions.model.push(Route.People(who.did, PeopleKind.FOLLOWING), PeopleKind.FOLLOWING.title) }
             }
             if (moderation.notices.isNotEmpty()) {

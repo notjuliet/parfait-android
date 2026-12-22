@@ -6,10 +6,10 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -24,12 +24,13 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /** A page's sections, as its row of them tells a swipe across the page: how many, which is shown, and choosing another. */
 class SectionSwipe(val count: Int, val selected: Int, val movesPage: Boolean, val choose: (Int) -> Unit) {
@@ -83,7 +84,7 @@ fun TellsSwipe(count: Int, selected: Int, movesPage: Boolean, choose: (Int) -> U
 @Composable
 fun Modifier.leansWithSection(): Modifier {
     val swipe = LocalPageSwipe.current ?: return this
-    val reach = with(androidx.compose.ui.platform.LocalDensity.current) { REACH.toPx() }
+    val reach = with(LocalDensity.current) { REACH.toPx() }
     return graphicsLayer {
         if (!swipe.whole) {
             translationX = swipe.lean.value

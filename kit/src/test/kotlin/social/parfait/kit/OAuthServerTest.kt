@@ -278,6 +278,27 @@ class OAuthServerTest {
     }
 
     @Test
+    fun signedOutNothingOfItIsKeptAgain() = runTest {
+        val servers = FakeServers { request ->
+            if (request.url.encodedPath == "/token") Triple(200, token(access = "new"), emptyMap()) else Triple(200, """{ "ok": true }""", emptyMap())
+        }
+        val store = MemorySessionStore()
+        val data = session(OAuthClient.PUBLISHED_ID, expired = true)
+        store.save(data)
+        val session = OAuthSession(data, OAuthFlow(OAuthClient.published(), http = servers.http), store, servers.http)
+        session.leave()
+        assertEquals(null, store.load(data.did))
+        // Signed in again to the same account, while the servers are still being told of the first.
+        store.save(data.copy(refreshToken = "r9"))
+        XrpcClient(session).query("app.bsky.actor.getPreferences")
+        assertEquals("new", session.data.accessToken)
+        assertEquals("r9", store.load(data.did)?.refreshToken)
+        session.signOut()
+        assertTrue(servers.asked.any { it.url.encodedPath == "/revoke" })
+        assertEquals("r9", store.load(data.did)?.refreshToken)
+    }
+
+    @Test
     fun aPendingSignInSurvivesBeingKept() {
         val pending = pending()
         val kept = ParfaitJson.decodeFromString(PendingAuthorization.serializer(), ParfaitJson.encodeToString(PendingAuthorization.serializer(), pending))

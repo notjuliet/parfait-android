@@ -170,6 +170,9 @@ val LocalBarAside = compositionLocalOf { false }
 const val BAR_ROOM = 18
 const val ROW_GAP = 11
 
+/** How tall what stands over the bar is: a page's row, and the round button beside it. */
+const val OVER_BAR = 52
+
 /**
  * Where a page's row over the bar goes: at the start, clear of the new post button at the end (`clear`); mirrored for a
  * left hand, at the end, clear of it at the start. As the iOS app's.
@@ -366,10 +369,7 @@ fun Sections(
                             Icon(sign, null, Modifier.size(20.dp), tint = lerp(colors.ink, colors.goldInk, on))
                             // Not chosen, the dot on its sign's corner.
                             if (!chosen && index in news) {
-                                Box(
-                                    Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp).size(9.dp).clip(CircleShape)
-                                        .background(colors.paper).padding(1.5.dp).clip(CircleShape).background(colors.gold),
-                                )
+                                NewsDot(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp), 9.dp, colors.paper)
                             }
                         }
                         AnimatedVisibility(
@@ -387,6 +387,15 @@ fun Sections(
             }
         }
     }
+}
+
+/** Something new: a gold dot on the corner of what it's in, rimmed in the colour of what that's on. */
+@Composable
+fun NewsDot(modifier: Modifier, size: Dp = 11.dp, rim: Color = Parfait.colors.lifted) {
+    Box(
+        modifier.size(size).background(rim, CircleShape).padding(1.5.dp).background(Parfait.colors.gold, CircleShape)
+            .semantics { contentDescription = "New" },
+    )
 }
 
 /** A picture leading a page's row of sections, showing what the page is about over them when tapped (see [RisingCard]). */
@@ -465,4 +474,3 @@ fun BoxScope.RisingCard(up: Boolean, bottom: Int, close: () -> Unit, content: @C
         }
     }
 }
-

@@ -35,7 +35,6 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -71,7 +70,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import kotlin.coroutines.cancellation.CancellationException
+import java.time.LocalDate
 import kotlinx.coroutines.delay
 import social.parfait.android.AccountContext
 import social.parfait.android.AppModel
@@ -83,7 +82,9 @@ import social.parfait.kit.PostLanguages
 import social.parfait.kit.ProfileBasic
 import social.parfait.kit.Route
 import social.parfait.kit.SearchAssist
+import social.parfait.kit.SearchQuery
 import social.parfait.kit.SearchSort
+import social.parfait.kit.quietly
 import social.parfait.kit.searchFeeds
 import social.parfait.kit.searchPeople
 import social.parfait.kit.suggestPeople
@@ -115,11 +116,9 @@ class SearchState(initial: String) {
         private set
     var latest by mutableStateOf<FeedState?>(null)
         private set
-    var people by mutableStateOf<List<ProfileBasic>?>(null)
+    var people by mutableStateOf(Fetched<List<ProfileBasic>>())
         private set
-    var feeds by mutableStateOf<List<FeedInfo>?>(null)
-        private set
-    var failure by mutableStateOf<String?>(null)
+    var feeds by mutableStateOf(Fetched<List<FeedInfo>>())
         private set
 
     init {
@@ -132,9 +131,8 @@ class SearchState(initial: String) {
         editing = false
         top = FeedState.search(words, SearchSort.TOP)
         latest = FeedState.search(words, SearchSort.LATEST)
-        people = null
-        feeds = null
-        failure = null
+        people = Fetched()
+        feeds = Fetched()
     }
 
     /** Back to what was found, what's typed since let go. */
@@ -144,20 +142,17 @@ class SearchState(initial: String) {
         editing = false
     }
 
+    // By its words alone: people and feeds know nothing of its filters.
+    private val words: String get() = SearchQuery.parse(looked).plainWords
+
     suspend fun loadPeople(account: AccountContext) {
-        if (people != null) return
-        val words = looked
-        runCatching { account.client.searchPeople(words) }
-            .onSuccess { if (looked == words) people = it }
-            .onFailure { if (it is CancellationException) throw it else failure = it.message ?: "Couldn't search." }
+        val words = words
+        if (people.value == null) people.read { if (words.isEmpty()) emptyList() else account.client.searchPeople(words) }
     }
 
     suspend fun loadFeeds(account: AccountContext) {
-        if (feeds != null) return
-        val words = looked
-        runCatching { account.client.searchFeeds(words) }
-            .onSuccess { if (looked == words) feeds = it }
-            .onFailure { if (it is CancellationException) throw it else failure = it.message ?: "Couldn't search." }
+        val words = words
+        if (feeds.value == null) feeds.read { if (words.isEmpty()) emptyList() else account.client.searchFeeds(words) }
     }
 }
 
@@ -194,8 +189,10 @@ fun SearchScreen(state: SearchState, page: Page, model: AppModel, actions: PostA
         when (state.section) {
             SearchState.Section.TOP -> state.top?.let { FeedList(it, actions, interactions, bottom = bottom) }
             SearchState.Section.LATEST -> state.latest?.let { FeedList(it, actions, interactions, bottom = bottom) }
-            SearchState.Section.PEOPLE -> Found(state.people, state.failure, "No one found.", bottom) { who -> PersonRow(who, actions, interactions) }
-            SearchState.Section.FEEDS -> Found(state.feeds, state.failure, "No feeds found.", bottom) { feed -> FeedRow(feed, actions) }
+            SearchState.Section.PEOPLE -> Found(state.people, "No one found.", bottom, { actions.model.act { state.loadPeople(account) } }) { who ->
+                PersonRow(who, actions, interactions)
+            }
+            SearchState.Section.FEEDS -> Found(state.feeds, "No feeds found.", bottom, { actions.model.act { state.loadFeeds(account) } }) { feed -> FeedRow(feed, actions) }
         }
         Sections(
             SearchState.Section.entries.map { it.title to it.icon }, state.section.ordinal, { state.section = SearchState.Section.entries[it] },
@@ -213,10 +210,12 @@ fun SearchScreen(state: SearchState, page: Page, model: AppModel, actions: PostA
 }
 
 @Composable
-private fun <T> Found(found: List<T>?, failure: String?, empty: String, bottom: Int, row: @Composable (T) -> Unit) {
+private fun <T> Found(fetched: Fetched<List<T>>, empty: String, bottom: Int, again: () -> Unit, row: @Composable (T) -> Unit) {
+    val found = fetched.value
     when {
-        found == null && failure != null -> Message(failure)
-        found == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Waiting() }
+        found == null -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            if (fetched.failed) TryAgain("Couldn't search.", again = again) else Waiting()
+        }
         found.isEmpty() -> Message(empty)
         else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom)) {
             items(found) { row(it) }
@@ -267,7 +266,7 @@ fun SearchCard(
             return@LaunchedEffect
         }
         delay(200)
-        people = runCatching { account.client.suggestPeople(lookingUp) }.getOrDefault(emptyList())
+        people = quietly { account.client.suggestPeople(lookingUp) }.orEmpty()
     }
     // Put in for the word being typed.
     fun fill(text: String) = state.box.setTextAndPlaceCursorAtEnd(SearchAssist.replacingWord(state.text, text))
@@ -298,7 +297,7 @@ fun SearchCard(
         val linked = remember(typed) { Links.target(typed) }
         when {
             linked != null -> Row(
-                Modifier.fillMaxWidth().clickable { openLink(typed) }.padding(horizontal = 16.dp).height(56.dp),
+                Modifier.fillMaxWidth().clickable { openLink(typed) }.padding(horizontal = 16.dp).heightIn(min = 56.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { Icon(Icons.Go, null, Modifier.size(20.dp), tint = colors.muted) }
@@ -322,9 +321,11 @@ fun SearchCard(
                 for (who in people) FillRow(null, who.name, "@${who.handle}", who) { fill(filter + who.handle) }
             }
             // In a date: the spans looked back over most.
-            SearchAssist.date(word) != null -> for ((name, days) in listOf("The past week" to 7L, "The past month" to 30L, "The past year" to 365L)) {
-                val day = java.time.LocalDate.now().minusDays(days).toString()
-                FillRow(Icons.Date, name, day) { fill(word + day) }
+            SearchAssist.date(word) != null -> {
+                for ((name, days) in listOf("The past week" to 7L, "The past month" to 30L, "The past year" to 365L)) {
+                    val day = LocalDate.now().minusDays(days).toString()
+                    FillRow(Icons.Date, name, day) { fill(word + day) }
+                }
             }
             // In a language: those whose name or code it starts.
             Regex("-?lang:(.*)").matchEntire(word) != null -> {
@@ -361,7 +362,7 @@ fun SearchCard(
                 }
                 for (words in recent) {
                     Row(
-                        Modifier.fillMaxWidth().clickable { submit(words) }.padding(start = 18.dp, end = 4.dp).height(48.dp),
+                        Modifier.fillMaxWidth().clickable { submit(words) }.padding(start = 18.dp, end = 4.dp).heightIn(min = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(Icons.Reset, null, Modifier.size(18.dp), tint = colors.faint)
@@ -409,10 +410,10 @@ private fun PersonSuggestion(who: ProfileBasic, open: () -> Unit) {
     val colors = Parfait.colors
     val type = MaterialTheme.typography
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 16.dp).height(56.dp),
+        Modifier.fillMaxWidth().clickable(onClick = open).padding(horizontal = 16.dp).heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(who.avatar, 32, name = who.name)
+        PersonPicture(who, 32)
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(who.name, style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("@${who.handle}", style = type.bodySmall, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -433,7 +434,7 @@ private fun FillRow(icon: ImageVector?, label: String, detail: String?, who: Pro
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-            if (who != null) Avatar(who.avatar, 32, name = who.name)
+            if (who != null) PersonPicture(who, 32)
             else if (icon != null) Icon(icon, null, Modifier.size(20.dp), tint = colors.muted)
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
@@ -534,7 +535,7 @@ fun PersonRow(
         Modifier.fillMaxWidth().clickable { opening(); actions.openProfile(who) }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(who.avatar, PostSize.AVATAR, live = who.liveNow() != null, name = who.name)
+        PersonPicture(who, PostSize.AVATAR, live = who.liveNow() != null)
         Spacer(Modifier.width(PostSize.GAP.dp))
         Column(Modifier.weight(1f)) {
             Text(who.name, style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -576,7 +577,7 @@ fun FollowButton(who: ProfileBasic, actions: PostActions, interactions: Interact
                 style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
             )
         }
-        DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+        Menu(menu, { menu = false }) {
             DropdownMenuItem(
                 { MenuText("Unfollow", color = colors.live) }, { menu = false; toggle() },
                 leadingIcon = { Icon(Icons.RemovePerson, null, Modifier.size(20.dp), tint = colors.live) },

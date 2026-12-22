@@ -31,7 +31,6 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -88,6 +87,7 @@ import java.time.Duration
 import java.time.Instant
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import social.parfait.android.AppModel
 import social.parfait.android.Theme
@@ -101,7 +101,6 @@ import social.parfait.kit.ListInfo
 import social.parfait.kit.MutedWord
 import social.parfait.kit.PeopleKind
 import social.parfait.kit.PostLanguages
-import social.parfait.kit.ProfileBasic
 import social.parfait.kit.Route
 import social.parfait.kit.SettingsSection
 import social.parfait.kit.XrpcClient
@@ -109,6 +108,7 @@ import social.parfait.kit.chatDeclaration
 import social.parfait.kit.inboxUnread
 import social.parfait.kit.labelerCreators
 import social.parfait.kit.moderationLists
+import social.parfait.kit.mute
 import social.parfait.kit.mutedWords
 import social.parfait.kit.quietly
 import social.parfait.kit.reporting
@@ -116,8 +116,8 @@ import social.parfait.kit.saveHomeView
 import social.parfait.kit.setAdultContent
 import social.parfait.kit.setChatDeclaration
 import social.parfait.kit.setLabeler
-import social.parfait.kit.setMutedWords
 import social.parfait.kit.setVisibility
+import social.parfait.kit.unmute
 
 /** Opens one of the settings' parts over the page in front. */
 fun PostActions.openSettings(section: SettingsSection) = model.push(Route.SettingsPart(section), section.title)
@@ -344,7 +344,7 @@ fun SettingsField(value: String, change: (String) -> Unit, placeholder: String, 
     LaunchedEffect(value) { if (state.text.toString() != value) state.setTextAndPlaceCursorAtEnd(value) }
     BasicTextField(
         state,
-        Modifier.fillMaxWidth().padding(horizontal = SETTINGS_INSET.dp).height(48.dp).onFocusChanged { typing = it.isFocused }
+        Modifier.fillMaxWidth().padding(horizontal = SETTINGS_INSET.dp).heightIn(min = 48.dp).onFocusChanged { typing = it.isFocused }
             .drawBehind {
                 val thick = (if (typing) 2.dp else 1.dp).toPx()
                 drawLine(if (typing) colors.gold else colors.line, Offset(0f, size.height - thick / 2), Offset(size.width, size.height - thick / 2), thick)
@@ -410,7 +410,7 @@ fun <T> MenuRow(title: String, choices: List<Pair<T, String>>, picked: T, enable
                 Text(choices.firstOrNull { it.first == picked }?.second ?: "", style = MaterialTheme.typography.bodyLarge, color = colors.muted)
                 Icon(Icons.Expand, null, Modifier.padding(start = 4.dp).size(16.dp), tint = colors.muted)
             }
-            DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+            Menu(open, { open = false }) {
                 for ((value, word) in choices) {
                     DropdownMenuItem(
                         { MenuText(word) }, { open = false; if (value != picked) pick(value) },
@@ -506,12 +506,12 @@ private fun AccentHue(model: AppModel) {
     fun at(x: Float, width: Float, thumb: Float) {
         val place = ((x - thumb / 2) / (width - thumb).coerceAtLeast(1f)).coerceIn(0f, 1f)
         val chosen = (place * 360).roundToInt().toDouble()
-        model.chooseAccent(if (kotlin.math.abs(chosen - Accent.GOLD) <= 4) Accent.GOLD else minOf(chosen, 359.0), settled = false)
+        model.chooseAccent(if (abs(chosen - Accent.GOLD) <= 4) Accent.GOLD else minOf(chosen, 359.0), settled = false)
     }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = SETTINGS_INSET.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // As tall as Reset, so nothing moves as it comes and goes.
-        Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Accent", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = colors.ink)
             // While sliding, the number in Reset's place, so nothing moves.
             if (sliding) Text("$degrees°", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
@@ -619,7 +619,7 @@ private fun Languages(model: AppModel) {
                 PostLanguages.name(target), Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Change") { choosing = true },
                 style = MaterialTheme.typography.bodyMedium, color = colors.goldInk,
             )
-            DropdownMenu(choosing, { choosing = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+            Menu(choosing, { choosing = false }) {
                 for (code in reading) {
                     DropdownMenuItem(
                         { MenuText(PostLanguages.name(code)) },
@@ -643,17 +643,15 @@ private fun Languages(model: AppModel) {
  * hidden. Saved to the account, so they apply in every app it's used with.
  */
 @Composable
-private fun FollowingSettings(actions: PostActions) {
+private fun FollowingSettings(actions: PostActions) = OnceRead(actions) {
     val account = actions.account
     val view = account.homeView
     fun change(next: HomeView) {
         val was = account.preferences
         account.preferences = was?.copy(homeView = next)
         // Its Following read again by what's now shown.
-        for (key in actions.model.pageStates.keys.filter { it.startsWith(account.did) }) {
-            (actions.model.pageStates[key] as? FeedState)?.let { feed -> actions.model.act { feed.refresh(account) } }
-        }
-        saving(actions, { account.preferences = was }) { (account.pds ?: account.client).saveHomeView(next) }
+        actions.model.feedsChanged(account) { it == Route.Following }
+        saving(actions, { account.preferences = was }) { account.repo.saveHomeView(next) }
     }
     // What it shows, each named for what's kept, as on the web.
     SettingsGroup {
@@ -670,22 +668,19 @@ private fun FollowingSettings(actions: PostActions) {
 private fun ChatSettings(actions: PostActions) {
     val account = actions.account
     val did = account.viewer ?: return
-    var declaration by remember { mutableStateOf<ChatDeclaration?>(null) }
-    LaunchedEffect(did) { declaration = runCatching { (account.pds ?: account.client).chatDeclaration(did) }.getOrNull() }
-    val now = declaration ?: return Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-        Waiting(size = 32.dp)
-    }
+    val declaration = rememberFetched(did) { account.repo.chatDeclaration(did) }
     // Written back whole, so changing one keeps the other.
-    fun change(next: ChatDeclaration) {
-        val was = now
-        declaration = next
-        saving(actions, { declaration = was }) { (account.pds ?: account.client).setChatDeclaration(next, did) }
+    fun change(was: ChatDeclaration, next: ChatDeclaration) {
+        declaration.value = next
+        saving(actions, { declaration.value = was }) { account.repo.setChatDeclaration(next, did) }
     }
     // Each a choice of three, side by side, as the iOS app has them.
     val choices = listOf(Incoming.ALL to "Everyone", Incoming.FOLLOWING to "Following", Incoming.NONE to "No one")
-    SettingsGroup {
-        SegmentedChoice("Who can message you", "Chats you already have stay open.", choices, now.messages) { change(now.copy(messages = it)) }
-        SegmentedChoice("Who can add you to group chats", null, choices, now.groups) { change(now.copy(groups = it)) }
+    declaration.Shown("Couldn't load your chat settings.") { now ->
+        SettingsGroup {
+            SegmentedChoice("Who can message you", "Chats you already have stay open.", choices, now.messages) { change(now, now.copy(messages = it)) }
+            SegmentedChoice("Who can add you to group chats", null, choices, now.groups) { change(now, now.copy(groups = it)) }
+        }
     }
 }
 
@@ -710,11 +705,14 @@ private fun ModerationSettings(actions: PostActions) {
     }
 }
 
-/** Waiting for something to be read, in a page's settings. */
+/** What's kept in the account's Bluesky preferences, once they've been read: never shown, or changed, as if they were empty. */
 @Composable
-private fun Loading() {
-    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-        Waiting(size = 32.dp)
+private fun OnceRead(actions: PostActions, content: @Composable () -> Unit) {
+    val account = actions.account
+    when {
+        account.preferences != null -> content()
+        account.settingsFailures > 0 -> TryAgain("Couldn't load your settings.", Modifier.fillMaxWidth().padding(24.dp)) { actions.model.settleSettings(now = true) }
+        else -> OnItsWay()
     }
 }
 
@@ -729,9 +727,8 @@ private val filtered = listOf(
  * warning over them, or not at all. Those for adults stay hidden while adult content is off.
  */
 @Composable
-private fun ContentFilters(actions: PostActions) {
+private fun ContentFilters(actions: PostActions) = OnceRead(actions) {
     val account = actions.account
-    val colors = Parfait.colors
     val moderation = account.preferences?.moderation
     var adult by remember { mutableStateOf(moderation?.adultContentEnabled ?: false) }
     val chosen = remember { mutableStateOf(moderation?.globalLabelPreferences ?: emptyMap()) }
@@ -739,7 +736,7 @@ private fun ContentFilters(actions: PostActions) {
         Toggle("Allow adult content", null, adult) { on ->
             val was = adult
             adult = on
-            saving(actions, { adult = was }) { (account.pds ?: account.client).setAdultContent(on) }
+            saving(actions, { adult = was }) { account.repo.setAdultContent(on) }
         }
     }
     // Each a choice of three side by side, as the iOS app has them.
@@ -754,7 +751,7 @@ private fun ContentFilters(actions: PostActions) {
             ) { preference ->
                 val was = chosen.value
                 chosen.value = was + (label to preference)
-                saving(actions, { chosen.value = was }) { (account.pds ?: account.client).setVisibility(preference, label) }
+                saving(actions, { chosen.value = was }) { account.repo.setVisibility(preference, label) }
             }
         }
     }
@@ -771,24 +768,28 @@ private val durations = listOf<Pair<String, Duration?>>("Forever" to null, "24 h
 private fun MutedWords(actions: PostActions) {
     val account = actions.account
     val colors = Parfait.colors
-    val client = account.pds ?: account.client
-    var words by remember { mutableStateOf<List<MutedWord>?>(null) }
+    val client = account.repo
+    val muted = rememberFetched(account.did) { client.mutedWords() }
     var typed by remember { mutableStateOf("") }
     var tagsOnly by remember { mutableStateOf(false) }
     var notFollowing by remember { mutableStateOf(false) }
     var lasting by remember { mutableStateOf(durations.first()) }
     val locale = LocalConfiguration.current.locales[0]
-    LaunchedEffect(Unit) { words = runCatching { client.mutedWords() }.getOrDefault(emptyList()) }
-    fun save(next: List<MutedWord>) {
-        val was = words
-        words = next
-        saving(actions, { words = was }) { client.setMutedWords(next) }
+    // Each word muted or let go by itself, the others as the account has them now, whatever's known of them here.
+    fun change(next: List<MutedWord>, save: suspend () -> Unit) {
+        val was = muted.value
+        muted.value = next
+        saving(actions, { muted.value = was }) {
+            save()
+            actions.model.feedsChanged(account)
+        }
     }
     fun mute() {
         val value = typed.trim().removePrefix("#").takeIf { it.isNotEmpty() } ?: return
-        val now = words ?: emptyList()
+        val now = muted.value ?: return
         if (now.none { it.value.equals(value, true) }) {
-            save(now + MutedWord(value = value, inText = !tagsOnly, excludesFollowing = notFollowing, expiresAt = lasting.second?.let { Instant.now() + it }))
+            val word = MutedWord(value = value, inText = !tagsOnly, excludesFollowing = notFollowing, expiresAt = lasting.second?.let { Instant.now() + it })
+            change(listOf(word) + now) { client.mute(word) }
         }
         typed = ""
     }
@@ -800,32 +801,40 @@ private fun MutedWords(actions: PostActions) {
         SegmentedChoice("For", null, durations.map { it to it.first }, lasting) { lasting = it }
         Toggle("From people you follow too", null, !notFollowing) { notFollowing = !it }
     }
-    Box(Modifier.padding(top = 4.dp)) { WideButton("Mute", enabled = typed.isNotBlank() && words != null) { mute() } }
+    Box(Modifier.padding(top = 4.dp)) { WideButton("Mute", enabled = typed.isNotBlank() && muted.value != null) { mute() } }
     Heading("Muted")
-    val shown = words
-    if (shown == null) Loading() else if (shown.isEmpty()) Note("Nothing muted yet.")
-    SettingsGroup {
-    for (word in shown.orEmpty()) key(word.id) {
-        Row(Modifier.fillMaxWidth().padding(start = SETTINGS_INSET.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(word.value, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
-                val about = listOfNotNull(
-                    if (word.inText) "Text and tags" else "Tags only",
-                    "Not from people you follow".takeIf { word.excludesFollowing },
-                    word.expiresAt?.let { ends ->
-                        val left = java.time.Duration.between(Instant.now(), ends)
-                        when {
-                            left.isNegative || left.isZero -> "Ended"
-                            left < java.time.Duration.ofDays(1) -> kotlin.math.ceil(left.toMinutes() / 60.0).toInt().let { if (it == 1) "1 hour left" else "$it hours left" }
-                            else -> kotlin.math.ceil(left.toHours() / 24.0).toInt().let { if (it == 1) "1 day left" else "$it days left" }
-                        }
-                    },
-                )
-                Text(about.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+    muted.Shown("Couldn't load your muted words.") { words ->
+        if (words.isEmpty()) Note("Nothing muted yet.")
+        SettingsGroup {
+            for (word in words) key(word.id) {
+                Row(Modifier.fillMaxWidth().padding(start = SETTINGS_INSET.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(word.value, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
+                        val about = listOfNotNull(
+                            if (word.inText) "Text and tags" else "Tags only",
+                            "Not from people you follow".takeIf { word.excludesFollowing },
+                            word.expiresAt?.let(::left),
+                        )
+                        Text(about.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                    }
+                    TextButton({ change(words - word) { client.unmute(word) } }) { Text("Unmute", color = colors.muted) }
+                }
             }
-            TextButton({ save(shown.orEmpty().filter { it.id != word.id }) }) { Text("Unmute", color = colors.muted) }
         }
     }
+}
+
+/** How long until something's over, in whole hours or days, the one under way counted. */
+private fun left(ends: Instant): String {
+    val left = Duration.between(Instant.now(), ends)
+    val hours = (left.toMinutes() / 60 + 1).toInt()
+    val days = ((left.toMinutes() + 1439) / 1440).toInt()
+    return when {
+        left.isNegative || left.isZero -> "Ended"
+        hours == 1 -> "1 hour left"
+        hours < 24 -> "$hours hours left"
+        days <= 1 -> "1 day left"
+        else -> "$days days left"
     }
 }
 
@@ -834,60 +843,51 @@ private fun MutedWords(actions: PostActions) {
  * own can't be left: every account has it.
  */
 @Composable
-private fun Labelers(actions: PostActions) {
+private fun Labelers(actions: PostActions) = OnceRead(actions) {
     val account = actions.account
     val colors = Parfait.colors
-    val subscribed = account.preferences?.labelers ?: emptyList()
-    val dids = remember { (listOf(Bluesky.LABELER) + subscribed).distinct() }
+    val dids = remember { (listOf(Bluesky.LABELER) + account.preferences?.labelers.orEmpty()).distinct() }
     var gone by remember { mutableStateOf(emptySet<String>()) }
-    val people by produceState<List<ProfileBasic>?>(null, dids) { value = runCatching { account.client.labelerCreators(dids) }.getOrDefault(emptyList()) }
-    val shown = people
-    if (shown == null) Loading()
-    SettingsGroup {
-    for (who in shown.orEmpty().filter { it.did !in gone }) key(who.did) {
-        Row(
-            Modifier.fillMaxWidth().clickable { actions.openProfile(who) }.padding(start = SETTINGS_INSET.dp, end = SETTINGS_INSET.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // With no picture of its own (Bluesky's has none), its initials, as the iOS app shows it.
-            Avatar(who.avatar, PostSize.AVATAR, name = who.name)
-            Spacer(Modifier.width(PostSize.GAP.dp))
-            Column(Modifier.weight(1f)) {
-                Text(who.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("@${who.handle}", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1)
-            }
-            if (who.did != Bluesky.LABELER) {
-                TextButton({
-                    gone = gone + who.did
-                    saving(actions, { gone = gone - who.did }) { (account.pds ?: account.client).setLabeler(who.did, false) }
-                }) { Text("Unsubscribe", color = colors.live) }
-            } else {
-                Text("Always on", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+    rememberFetched(account.did) { account.client.labelerCreators(dids) }.Shown("Couldn't load your labelers.") { people ->
+        SettingsGroup {
+            for (who in people.filter { it.did !in gone }) key(who.did) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { actions.openProfile(who) }.padding(start = SETTINGS_INSET.dp, end = SETTINGS_INSET.dp, top = 10.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // With no picture of its own (Bluesky's has none), its initials, as the iOS app shows it.
+                    PersonPicture(who, PostSize.AVATAR)
+                    Spacer(Modifier.width(PostSize.GAP.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(who.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("@${who.handle}", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1)
+                    }
+                    if (who.did != Bluesky.LABELER) {
+                        TextButton({
+                            gone = gone + who.did
+                            saving(actions, { gone = gone - who.did }) { account.repo.setLabeler(who.did, false) }
+                        }) { Text("Unsubscribe", color = colors.live) }
+                    } else {
+                        Text("Always on", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                    }
+                }
             }
         }
+        // Only while there's none but Bluesky's, as the iOS app says it.
+        if (dids.size == 1) Note("Subscribe to other labelers from their profiles.")
     }
-    }
-    // Only while there's none but Bluesky's, as the iOS app says it.
-    if (shown != null && dids.size == 1) Note("Subscribe to other labelers from their profiles.")
 }
 
 /** The moderation lists the account mutes or blocks everyone on, each a way to its page, where it can be changed. */
 @Composable
 private fun ModerationLists(actions: PostActions) {
     val account = actions.account
-    val colors = Parfait.colors
-    val lists by produceState<Pair<List<ListInfo>, List<ListInfo>>?>(null, account.did) {
-        value = runCatching { account.client.moderationLists(blocking = false).first to account.client.moderationLists(blocking = true).first }
-            .getOrDefault(emptyList<ListInfo>() to emptyList())
-    }
-    val shown = lists
-    for ((title, group) in listOf("Muting everyone on" to shown?.first, "Blocking everyone on" to shown?.second)) {
+    for ((title, blocking) in listOf("Muting everyone on" to false, "Blocking everyone on" to true)) {
         Heading(title)
-        when {
-            shown == null -> Loading()
-            group.isNullOrEmpty() -> Note("No lists.")
+        rememberFetched(account.did, blocking) { account.client.moderationLists(blocking).first }.Shown("Couldn't load your lists.") { lists ->
+            if (lists.isEmpty()) Note("No lists.")
+            SettingsGroup { for (list in lists) key(list.uri) { ModerationListRow(list, actions) } }
         }
-        SettingsGroup { for (list in group.orEmpty()) key(title + list.uri) { ModerationListRow(list, actions) } }
     }
 }
 
@@ -909,5 +909,3 @@ private fun ModerationListRow(list: ListInfo, actions: PostActions) {
         }
     }
 }
-
-

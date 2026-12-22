@@ -1,6 +1,7 @@
 package social.parfait.kit
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -39,7 +40,7 @@ object Gifs {
                 (body.obj("media_formats") ?: throw Malformed("media_formats")).mapNotNull { (name, value) ->
                     val format = value.asObject() ?: return@mapNotNull null
                     val url = format.str("url") ?: return@mapNotNull null
-                    name to Format(url, format.arr("dims")?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() } ?: emptyList())
+                    name to Format(url, format.arr("dims")?.mapNotNull { (it as? JsonPrimitive)?.content?.toIntOrNull() } ?: emptyList())
                 }.toMap(),
             )
         }

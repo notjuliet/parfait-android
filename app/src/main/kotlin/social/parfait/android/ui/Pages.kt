@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,7 +37,6 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +51,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -61,11 +60,13 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
+import social.parfait.android.trouble
 import social.parfait.kit.Facet
 import social.parfait.kit.FeedInfo
 import social.parfait.kit.ListInfo
 import social.parfait.kit.PeopleKind
 import social.parfait.kit.ProfileBasic
+import social.parfait.kit.RichText
 import social.parfait.kit.Route
 import social.parfait.kit.blockList
 import social.parfait.kit.deleteRecord
@@ -74,6 +75,7 @@ import social.parfait.kit.listInfo
 import social.parfait.kit.listMembers
 import social.parfait.kit.mayTellFeeds
 import social.parfait.kit.people
+import social.parfait.kit.quietly
 import social.parfait.kit.setListMuted
 import social.parfait.kit.setPinned
 
@@ -119,10 +121,17 @@ class PeopleState(
         private set
     var failure by mutableStateOf<String?>(null)
         private set
+
+    /** Whether reading on from its end failed: tried again when asked. */
+    var stuck by mutableStateOf(false)
+        private set
     var started = false
         private set
     private var cursor: String? = null
     private var ended = false
+
+    /** Which reading of it from the top this is: what one before it finds, coming in late, isn't put under it. */
+    private var reading = 0
     val list = LazyListState()
 
     /** Read ahead, before it's shown, as the section beside the one shown: only if it never has been. */
@@ -131,34 +140,50 @@ class PeopleState(
     }
 
     suspend fun refresh(account: AccountContext) {
+        val mine = ++reading
         started = true
         refreshing = people.isNotEmpty()
         loading = true
         try {
             val (found, next) = fetch(account, null)
+            if (mine != reading) return
             people = found
             cursor = next
             ended = next == null
             failure = null
+            stuck = false
         } catch (cancelled: CancellationException) {
             // The page left the screen meanwhile: read when it's back.
             if (people.isEmpty()) started = false
             throw cancelled
         } catch (error: Exception) {
-            failure = error.message ?: "Couldn't load this."
+            if (mine == reading) failure = trouble(error, "Couldn't load this.")
         } finally {
-            loading = false
-            refreshing = false
+            if (mine == reading) {
+                loading = false
+                refreshing = false
+            }
         }
     }
 
-    /** Everyone, every page read: so whoever's already on a list is known before anyone's put on it twice. */
-    suspend fun all(account: AccountContext) {
-        if (!started) refresh(account)
-        while (!ended && failure == null) {
-            val had = people.size
+    /**
+     * Everyone, every page read: so whoever's already on a list is known before anyone's put on it twice. False if they
+     * couldn't all be.
+     */
+    suspend fun all(account: AccountContext): Boolean {
+        while (true) {
+            // One read under way elsewhere, waited for.
+            snapshotFlow { loading }.first { !it }
+            if (!started || failure != null) {
+                refresh(account)
+                if (!started || failure != null) return false
+            }
+            if (ended) return true
+            val at = cursor
             more(account)
-            if (people.size == had && !ended) break
+            if (stuck) more(account)
+            // No further than it was: it can't be read to its end just now.
+            if (stuck || (cursor == at && !ended)) return false
         }
     }
 
@@ -177,9 +202,12 @@ class PeopleState(
     suspend fun more(account: AccountContext) {
         val at = cursor ?: return
         if (loading || ended) return
+        val mine = reading
         loading = true
+        stuck = false
         try {
             val (found, next) = fetch(account, at)
+            if (mine != reading) return
             val have = people.map { it.did }.toSet()
             people = people + found.filter { it.did !in have }
             cursor = next
@@ -187,9 +215,9 @@ class PeopleState(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            // Tried again the next time the end comes into view.
+            if (mine == reading) stuck = true
         } finally {
-            loading = false
+            if (mine == reading) loading = false
         }
     }
 
@@ -229,11 +257,9 @@ fun PeopleList(
         snapshotFlow { state.loading }.first { !it }
         if (!state.started) state.refresh(account)
     }
-    val nearEnd by remember(state) {
-        derivedStateOf { (state.list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= state.list.layoutInfo.totalItemsCount - 8 }
-    }
-    LaunchedEffect(nearEnd, state.people.size) { if (nearEnd && state.people.isNotEmpty()) state.more(account) }
-    Refreshing(state.refreshing, { state.refresh(account) }, atTop = { state.list.atTop() }, toTop = { state.list.animateScrollToItem(0) }) {
+    val scrolled = remember(state) { Scrolled(state.list) }
+    ReadsOn(scrolled, 8, { state.people.size.takeIf { it > 0 && !state.loading && !state.stuck } }) { state.more(account) }
+    Refreshing(state.refreshing, { state.refresh(account) }, scrolled = scrolled) {
         LazyColumn(Modifier.fillMaxSize(), state = state.list, contentPadding = pagePadding(bottom)) {
             header?.let { item("header") { it() } }
             items(state.people, key = { it.did }) { who ->
@@ -249,15 +275,13 @@ fun PeopleList(
                         val failure = state.failure
                         when {
                             state.loading -> Waiting()
-                            failure != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(failure, style = MaterialTheme.typography.bodyMedium, color = colors.muted, textAlign = TextAlign.Center)
-                                TextButton({ scope.launch { state.refresh(account) } }) { Text("Try again") }
-                            }
+                            failure != null -> TryAgain(failure) { scope.launch { state.refresh(account) } }
                             else -> Text(state.empty, style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                         }
                     }
                 }
             }
+            if (state.stuck) item("stuck") { TryAgain("Couldn't load more.", Modifier.fillMaxWidth().padding(16.dp)) { scope.launch { state.more(account) } } }
         }
     }
 }
@@ -285,7 +309,7 @@ fun MadeHeader(
                 else Icon(
                     when {
                         kind.contains("Moderation") -> Icons.Block
-        kind.contains("List") -> Icons.List
+                        kind.contains("List") -> Icons.List
                         kind.contains("Starter") -> Icons.StarterPack
                         else -> Icons.Feed
                     },
@@ -294,7 +318,8 @@ fun MadeHeader(
             }
             Spacer(Modifier.width(PostSize.GAP.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(name, style = type.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // The whole of it, on as many lines as it takes: it's what the page is.
+                Text(name, style = type.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.ink)
                 // Whose, the handle a step darker than the words around it.
                 Text(
                     buildAnnotatedString {
@@ -306,7 +331,7 @@ fun MadeHeader(
                 )
             }
         }
-        if (!description.isNullOrBlank()) RichTextView(description, facets ?: emptyList(), actions, style = type.bodyLarge.copy(color = colors.muted))
+        if (!description.isNullOrBlank()) RichTextView(description, facets ?: RichText.detect(description), actions, style = type.bodyLarge.copy(color = colors.muted))
         note?.let { Text(it, style = type.bodyMedium, color = colors.faint) }
         // Wrapping where they don't all fit, each row's evenly apart.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
@@ -346,7 +371,7 @@ fun FollowToggle(
 ) {
     val colors = Parfait.colors
     ToggleButton(
-        checked = following, onCheckedChange = change, modifier = modifier.height(height),
+        checked = following, onCheckedChange = change, modifier = modifier.heightIn(min = height),
         shapes = ToggleButtonDefaults.shapesFor(height),
         colors = ToggleButtonDefaults.colors(
             containerColor = if (filled) colors.ink else Color.Transparent, contentColor = if (filled) colors.paper else colors.ink,
@@ -366,15 +391,16 @@ fun pinned(actions: PostActions, route: Route): Boolean =
 fun pin(actions: PostActions, type: String, uri: String, pin: Boolean, done: (Boolean) -> Unit) {
     val account = actions.account
     actions.model.act {
-        runCatching { (account.pds ?: account.client).setPinned(type, uri, pin) }
-            .onSuccess {
-                actions.model.refresh(account)
-                actions.say(if (pin) "Pinned to your tabs" else "Unpinned")
-            }
-            .onFailure {
-                done(!pin)
-                actions.say(if (pin) "Couldn't pin it" else "Couldn't unpin it")
-            }
+        try {
+            account.repo.setPinned(type, uri, pin)
+            actions.model.followPinned(account)
+            actions.say(if (pin) "Pinned to your tabs" else "Unpinned")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            done(!pin)
+            actions.say(if (pin) "Couldn't pin it" else "Couldn't unpin it")
+        }
     }
 }
 
@@ -395,7 +421,8 @@ class FeedPageState(val uri: String, langs: () -> List<String>) {
         private set
 
     suspend fun load(account: AccountContext) {
-        runCatching { account.client.feedInfo(uri) }.onSuccess { info = it }.onFailure { failed = it !is CancellationException }
+        quietly { account.client.feedInfo(uri) }?.let { info = it }
+        failed = info == null
     }
 }
 
@@ -508,7 +535,9 @@ class ListPageState(val uri: String) {
     var adding by mutableStateOf(false)
 
     suspend fun load(account: AccountContext) {
-        runCatching { account.client.listInfo(uri) }.onSuccess { info = it }.onFailure { failed = it !is CancellationException }
+        failed = false
+        quietly { account.client.listInfo(uri) }?.let { info = it }
+        failed = info == null
     }
 }
 
@@ -530,6 +559,11 @@ fun ListScreen(state: ListPageState, page: String, actions: PostActions, interac
         if (info.creator.did != account.viewer && !pinned(actions, Route.FeedList(state.uri)) && !seen) state.showsCard = true
     }
     DisposableEffect(state) { onDispose { state.showsCard = false } }
+    if (state.failed && state.info == null) {
+        val again = rememberCoroutineScope()
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) { TryAgain("Couldn't load this list") { again.launch { state.load(account) } } }
+        return
+    }
     val moderation = state.info?.isModeration == true
     val section = if (moderation) ListPageState.Section.PEOPLE else state.section
     Box(Modifier.fillMaxSize()) {
@@ -574,8 +608,6 @@ fun ListScreen(state: ListPageState, page: String, actions: PostActions, interac
         }
     }
     if (state.adding && info != null) {
-        // Its people up front, all of them, so whoever's on it already shows ticked.
-        LaunchedEffect(Unit) { state.people.all(account) }
         AddPeople(info.uri, info.name, state.people, actions) {
             state.adding = false
             // Posts from whoever came or went, once Bluesky has caught up.
@@ -597,7 +629,7 @@ fun takeOff(people: PeopleState, who: ProfileBasic, actions: PostActions) {
     people.removed(who.did)
     actions.model.act {
         try {
-            (account.pds ?: account.client).deleteRecord(item)
+            account.repo.deleteRecord(item)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -642,9 +674,16 @@ private fun ListAbout(state: ListPageState, actions: PostActions, line: Boolean 
             PageButton(if (muted) "Unmute list" else "Mute list", done = muted) {
                 state.muted = !muted
                 actions.model.act {
-                    runCatching { account.client.setListMuted(!muted, state.uri) }
-                        .onSuccess { actions.say(if (muted) "Unmuted the list" else "Muted everyone on the list") }
-                        .onFailure { state.muted = muted; actions.say("Couldn't change that") }
+                    try {
+                        account.client.setListMuted(!muted, state.uri)
+                        actions.say(if (muted) "Unmuted the list" else "Muted everyone on the list")
+                        actions.model.feedsChanged(account)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        state.muted = muted
+                        actions.say("Couldn't change that")
+                    }
                 }
             }
             // Blocking asked about first, as the iOS app asks: it's public, and seen both ways. Unblocking done at once.
@@ -657,9 +696,17 @@ private fun ListAbout(state: ListPageState, actions: PostActions, line: Boolean 
                 }
                 actions.model.act {
                     state.unblocked = true
-                    runCatching { account.client.deleteRecord(block) }
-                        .onSuccess { state.blocked = null; actions.say("Unblocked the list") }
-                        .onFailure { state.unblocked = false; actions.say("Couldn't unblock it") }
+                    try {
+                        account.client.deleteRecord(block)
+                        state.blocked = null
+                        actions.say("Unblocked the list")
+                        actions.model.feedsChanged(account)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        state.unblocked = false
+                        actions.say("Couldn't unblock it")
+                    }
                 }
             }
             if (asking) {
@@ -670,9 +717,12 @@ private fun ListAbout(state: ListPageState, actions: PostActions, line: Boolean 
                 ) {
                     val did = account.viewer ?: return@Confirm
                     actions.model.act {
-                        runCatching { account.client.blockList(state.uri, did) }
-                            .onSuccess { state.unblocked = false; state.blocked = it; actions.say("Blocked everyone on the list") }
-                            .onFailure { actions.say("Couldn't block it") }
+                        val made = quietly { account.client.blockList(state.uri, did) }
+                        if (made == null) return@act actions.say("Couldn't block it")
+                        state.unblocked = false
+                        state.blocked = made
+                        actions.say("Blocked everyone on the list")
+                        actions.model.feedsChanged(account)
                     }
                 }
             }

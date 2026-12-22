@@ -1,6 +1,7 @@
 package social.parfait.kit
 
 import java.time.Instant
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -160,6 +161,8 @@ suspend fun XrpcClient.followAll(people: List<String>, did: String): Map<String,
         try {
             val results = applyWrites(writes, did)
             batch.zip(results).forEach { (who, result) -> result.str("uri")?.let { made[who] = it } }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             failure = error
         }
@@ -226,4 +229,3 @@ suspend fun XrpcClient.sendInteractions(interactions: List<FeedInteraction>) {
 
 /** A custom feed as Bluesky describes it, by its address. */
 suspend fun XrpcClient.feedInfo(uri: String): FeedInfo = FeedInfo.read(query("app.bsky.feed.getFeedGenerator", "feed" to uri).needObject("view"))
-

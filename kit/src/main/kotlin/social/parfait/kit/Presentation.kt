@@ -72,7 +72,7 @@ data class PostModeration(
                 isFiltered = decision.restrictions(DisplayContext.CONTENT_LIST).filters.isNotEmpty(),
                 fold = own.firstOrNull()?.let { ModerationCover(it.name, !shown.noOverride) },
                 media = mediaCover(decision),
-                hidesAvatar = hidesPicture(Moderation.decide(post.author, options)),
+                hidesAvatar = Moderation.hidesPicture(post.author, options),
                 badges = all.filter { it.alert || !it.onAccount },
                 authorBadges = all.filter { !it.alert && it.onAccount },
             )
@@ -88,7 +88,7 @@ data class PostModeration(
                 isFiltered = shown.filters.isNotEmpty(),
                 fold = cause?.let { ModerationCover(it.name, !shown.noOverride) },
                 media = mediaCover(decision),
-                hidesAvatar = hidesPicture(Moderation.decide(quoted.author, options)),
+                hidesAvatar = Moderation.hidesPicture(quoted.author, options),
                 badges = emptyList(),
             )
         }
@@ -96,11 +96,6 @@ data class PostModeration(
         private fun mediaCover(decision: ModerationDecision): ModerationCover? {
             val shown = decision.restrictions(DisplayContext.CONTENT_MEDIA)
             return shown.blurs.firstOrNull()?.let { ModerationCover(it.name, !shown.noOverride) }
-        }
-
-        private fun hidesPicture(author: ModerationDecision): Boolean {
-            val shown = author.restrictions(DisplayContext.PROFILE_MEDIA)
-            return shown.blurs.isNotEmpty() || shown.filters.isNotEmpty()
         }
 
         /** The labels to point out, warnings first, each once: on the post itself, and on its author's account. */
@@ -130,10 +125,9 @@ data class ProfileModeration(val hidesPictures: Boolean, val notices: List<Strin
     companion object {
         fun of(profile: ProfileBasic, options: ModerationOptions): ProfileModeration {
             val decision = Moderation.decide(profile, options)
-            val pictures = decision.restrictions(DisplayContext.PROFILE_MEDIA)
             val shown = decision.restrictions(DisplayContext.PROFILE_VIEW)
             return ProfileModeration(
-                hidesPictures = pictures.blurs.isNotEmpty() || pictures.filters.isNotEmpty(),
+                hidesPictures = Moderation.hidesPicture(decision),
                 // A block's said in full where their posts would be, whose it is: not as a notice too.
                 notices = (shown.blurs + shown.alerts + shown.informs)
                     .filter { it.kind !is ModerationCause.Kind.Blocking && it.kind !is ModerationCause.Kind.BlockedBy }

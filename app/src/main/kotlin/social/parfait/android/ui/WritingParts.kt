@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -38,11 +37,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,11 +60,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import java.time.Instant
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import social.parfait.android.AccountContext
 import social.parfait.android.AppModel
+import social.parfait.android.trouble
 import social.parfait.kit.Draft
 import social.parfait.kit.Gifs
 import social.parfait.kit.ListInfo
@@ -77,6 +77,7 @@ import social.parfait.kit.lists
 import social.parfait.kit.of
 import social.parfait.kit.post
 import social.parfait.kit.posts
+import social.parfait.kit.quietly
 
 /**
  * Choosing a GIF, from Bluesky's own GIF service: trending ones to begin with, those matching what's typed after, more as
@@ -95,28 +96,31 @@ internal fun GifPicker(close: () -> Unit, pick: (Draft.Gif) -> Unit) {
     LaunchedEffect(query) {
         delay(if (query.isEmpty()) 0 else 350)
         failure = null
-        runCatching { Gifs.find(query, region = region) }
-            .onSuccess { page ->
-                found.clear()
-                found += page.results.mapNotNull { Draft.Gif.of(it) }
-                next = page.next
-                grid.scrollToItem(0)
-            }
-            .onFailure { failure = it.message ?: "Couldn't load GIFs." }
+        try {
+            val page = Gifs.find(query, region = region)
+            found.clear()
+            found += page.results.mapNotNull { Draft.Gif.of(it) }
+            next = page.next
+            grid.scrollToItem(0)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            failure = trouble(error, "Couldn't load GIFs.")
+        }
     }
     LaunchedEffect(grid, query) {
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.distinctUntilChanged().collect { last ->
             val after = next
             if (after != null && last >= found.size - 6) {
                 next = null
-                runCatching { Gifs.find(query, after, region) }.onSuccess { page ->
-                    found += page.results.mapNotNull { Draft.Gif.of(it) }
-                    next = page.next
-                }
+                val page = quietly { Gifs.find(query, after, region) }
+                found += page?.results.orEmpty().mapNotNull { Draft.Gif.of(it) }.filter { gif -> found.none { it.uri == gif.uri } }
+                // Couldn't be had: asked again as the end's next neared.
+                next = if (page == null) after else page.next
             }
         }
     }
-    ModalBottomSheet(onDismissRequest = close, sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)), containerColor = colors.paper) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = wholeSheet(), containerColor = colors.paper) {
         Column(Modifier.fillMaxHeight().imePadding()) {
             OutlinedTextField(
                 query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true,
@@ -126,7 +130,7 @@ internal fun GifPicker(close: () -> Unit, pick: (Draft.Gif) -> Unit) {
             LazyVerticalStaggeredGrid(
                 StaggeredGridCells.Fixed(2), Modifier.weight(1f).padding(horizontal = 12.dp), state = grid,
                 verticalItemSpacing = 6.dp, horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
+                contentPadding = PaddingValues(vertical = 12.dp),
             ) {
                 items(found, key = { it.uri }) { gif ->
                     AsyncImage(
@@ -155,7 +159,7 @@ internal fun LanguageMenu(
     val likely = remember(open) { (chosen + recent + Locale.getDefault().language + "en").distinct() }
     val shown = if (query.isBlank()) likely
     else PostLanguages.all.filter { (code, name) -> name.contains(query, true) || PostLanguages.name(code).contains(query, true) || code.equals(query, true) }.map { it.first }.take(30)
-    DropdownMenu(open, close, Modifier.width(260.dp), shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+    Menu(open, close, Modifier.width(260.dp)) {
         Text("Written in", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
         OutlinedTextField(
             query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), singleLine = true,
@@ -197,7 +201,7 @@ fun GatesMenu(
 ) {
     val colors = Parfait.colors
     val lists by produceState<List<ListInfo>>(emptyList(), account.did, open) {
-        if (open) value = runCatching { account.client.lists(account.did).first.filter { !it.isModeration } }.getOrDefault(value)
+        if (open) quietly { account.client.lists(account.did).first.filter { !it.isModeration } }?.let { value = it }
     }
     val heading: @Composable (String) -> Unit = { words ->
         Text(words, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
@@ -216,9 +220,7 @@ fun GatesMenu(
         val on = chosen.allow?.contains(rule) != true
         allowing(if (on && rest.size < PostInteraction.ReplyRule.MOST) rest + rule else rest)
     }
-    DropdownMenu(
-        open, close, Modifier.widthIn(min = 240.dp).heightIn(max = 480.dp), shape = RoundedCornerShape(18.dp), containerColor = colors.lifted,
-    ) {
+    Menu(open, close, Modifier.widthIn(min = 240.dp).heightIn(max = 480.dp)) {
         heading("Who can reply")
         tick("Anyone", chosen.allow == null) { allowing(null) }
         tick("Nobody", chosen.allow?.isEmpty() == true) { allowing(emptyList()) }
@@ -260,7 +262,7 @@ fun GatesPicker(chosen: PostInteraction, account: AccountContext, close: () -> U
     var allow by remember { mutableStateOf(chosen.allow) }
     var quotes by remember { mutableStateOf(chosen.quotes) }
     val lists by produceState<List<ListInfo>>(emptyList(), account.did) {
-        value = runCatching { account.client.lists(account.did).first.filter { !it.isModeration } }.getOrDefault(emptyList())
+        value = quietly { account.client.lists(account.did).first.filter { !it.isModeration } }.orEmpty()
     }
     AlertDialog(
         onDismissRequest = close,
@@ -341,7 +343,7 @@ private fun DraftLine(draft: Draft, posts: Int) {
             Icon(Icons.Video, "A video", Modifier.size(18.dp), tint = colors.faint)
             dot()
         }
-        Text(Ago.short(draft.updatedAt, java.time.Instant.now()), style = style, color = colors.faint, maxLines = 1)
+        Text(Ago.short(draft.updatedAt, Instant.now()), style = style, color = colors.faint, maxLines = 1)
         // Written elsewhere with pictures, which stayed on that device.
         if (draft.elsewhere != null && draft.images.isEmpty() && draft.video == null && draft.gif == null) {
             dot()
@@ -377,52 +379,52 @@ internal fun DraftsSheet(model: AppModel, account: AccountContext, current: Stri
                 refreshing = true
                 try { model.draftSyncing.refresh(account) } finally { refreshing = false }
             },
-            Modifier.fillMaxWidth(), atTop = { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0 },
+            Modifier.fillMaxWidth(),
         ) {
-        LazyColumn(Modifier.fillMaxWidth().padding(bottom = 24.dp), state = list) {
-            // None: said, as the iOS app says it.
-            if (drafts.isEmpty() && thrown.isEmpty()) {
-                item("none") {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Compose, null, Modifier.size(26.dp), tint = colors.faint)
-                        Text("No drafts", style = MaterialTheme.typography.bodyLarge, color = colors.faint)
+            LazyColumn(Modifier.fillMaxWidth().padding(bottom = 24.dp), state = list) {
+                // None: said, as the iOS app says it.
+                if (drafts.isEmpty() && thrown.isEmpty()) {
+                    item("none") {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Compose, null, Modifier.size(26.dp), tint = colors.faint)
+                            Text("No drafts", style = MaterialTheme.typography.bodyLarge, color = colors.faint)
+                        }
                     }
                 }
-            }
-            // Those thrown away, at the top under the title, a tap from coming back, as the iOS app has them: the sheet
-            // stays open past the last.
-            items(thrown, key = { "thrown " + it.first().id }) { parts ->
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Draft discarded: " + draftTitle(parts.first()), Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    TextButton({
-                        thrown = thrown - listOf(parts)
-                        model.changeDrafts { parts.forEach { restore(it) } }
-                    }) { Text("Undo") }
-                }
-            }
-            items(drafts, key = { it.id }) { draft ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { pick(draft.id) }.padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // Those thrown away, at the top under the title, a tap from coming back, as the iOS app has them: the sheet
+                // stays open past the last.
+                items(thrown, key = { "thrown " + it.first().id }) { parts ->
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            draftTitle(draft), style = MaterialTheme.typography.bodyLarge,
-                            color = if (draft.text.isBlank()) colors.faint else colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            "Draft discarded: " + draftTitle(parts.first()), Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        DraftLine(draft, model.drafts.parts(draft.id).size)
+                        TextButton({
+                            thrown = thrown - listOf(parts)
+                            model.changeDrafts { parts.forEach { restore(it) } }
+                        }) { Text("Undo") }
                     }
-                    IconButton({
-                        val parts = model.drafts.parts(draft.id)
-                        thrown = thrown + listOf(parts)
-                        model.changeDrafts { discard(draft.id) }
-                    }) { Icon(Icons.Delete, "Throw away", tint = colors.faint) }
+                }
+                items(drafts, key = { it.id }) { draft ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { pick(draft.id) }.padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                draftTitle(draft), style = MaterialTheme.typography.bodyLarge,
+                                color = if (draft.text.isBlank()) colors.faint else colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                            DraftLine(draft, model.drafts.parts(draft.id).size)
+                        }
+                        IconButton({
+                            val parts = model.drafts.parts(draft.id)
+                            thrown = thrown + listOf(parts)
+                            model.changeDrafts { discard(draft.id) }
+                        }) { Icon(Icons.Delete, "Throw away", tint = colors.faint) }
+                    }
                 }
             }
-        }
         }
     }
 }

@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -120,7 +119,7 @@ private fun LabelDetails(open: Boolean, badges: List<LabelBadge>, onPost: Boolea
     // read all of it; few, all of it.
     val compact = badges.size > 3
     var unfolded by remember(badges) { mutableStateOf(emptySet<String>()) }
-    DropdownMenu(open, close, Modifier.width(300.dp).heightIn(max = 420.dp), shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+    Menu(open, close, Modifier.width(300.dp).heightIn(max = 420.dp)) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             for (group in byLabeler(badges)) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

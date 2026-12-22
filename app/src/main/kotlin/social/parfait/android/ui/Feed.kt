@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,11 +37,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -56,7 +56,6 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
@@ -70,6 +69,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
 import social.parfait.android.AppModel
+import social.parfait.android.trouble
 import social.parfait.kit.FeedPage
 import social.parfait.kit.FeedSlice
 import social.parfait.kit.FeedSlices
@@ -117,7 +117,15 @@ class FeedState(
     var tellsTo by mutableStateOf<String?>(null)
     private var cursor: String? = null
     /** Loaded at least once: until then there's nothing to add a post above. */
-    private var started = false
+    var started by mutableStateOf(false)
+        private set
+
+    /** When it was last read from the top: what's been saved since goes over it (see SavedScreen). */
+    var readAt: Instant = Instant.EPOCH
+        private set
+
+    /** Which reading of it from the top this is: what one before it finds, coming in late, isn't put under it. */
+    private var reading = 0
     var ended by mutableStateOf(false)
         private set
     val list = LazyListState()
@@ -158,27 +166,54 @@ class FeedState(
 
     suspend fun refresh(account: AccountContext) {
         if (refreshing) return
+        val mine = ++reading
         refreshing = slices.isNotEmpty()
         loading = true
         error = null
         try {
             val page = load(account, null)
-            items = page.feed
-            cursor = page.cursor
-            ended = page.cursor == null || page.feed.isEmpty()
-            slices = group(account, emptyList())
-            started = true
-            news = emptyList()
-            waiting = null
-            lastLooked = Instant.now()
+            if (mine != reading) return
+            startOver(page, account)
+            if (slices.isEmpty()) readOn(account, mine)
         } catch (cancelled: CancellationException) {
             // The page left the screen meanwhile: not a failure, and loaded when it's back.
             throw cancelled
         } catch (failure: Exception) {
-            error = failure.message ?: "Couldn't load this."
+            if (mine == reading) error = trouble(failure, "Couldn't load this.")
         } finally {
-            loading = false
-            refreshing = false
+            if (mine == reading) {
+                loading = false
+                refreshing = false
+            }
+        }
+    }
+
+    /** Its first page, in place of all that's been read. */
+    private fun startOver(page: FeedPage, account: AccountContext) {
+        items = page.feed
+        cursor = page.cursor
+        ended = page.cursor == null
+        slices = group(account, emptyList())
+        started = true
+        news = emptyList()
+        waiting = null
+        lastLooked = Instant.now()
+        readAt = lastLooked
+    }
+
+    /** The next page; and, with nothing in it to show (all of it muted, or none there), those after, up to a few. */
+    private suspend fun readOn(account: AccountContext, mine: Int) {
+        val had = slices.size
+        repeat(MOST_EMPTY) {
+            if (ended || slices.size > had) return
+            val at = cursor
+            val page = load(account, at)
+            if (mine != reading) return
+            items = items + page.feed
+            cursor = page.cursor
+            ended = page.cursor == null || (page.feed.isEmpty() && page.cursor == at)
+            // Rows already shown keep their shape: nothing grows above what's being read.
+            slices = group(account, slices)
         }
     }
 
@@ -188,11 +223,8 @@ class FeedState(
      */
     fun prepend(post: PostView, account: AccountContext) {
         if (!started || items.any { it.post.uri == post.uri }) return
-        // Read from the very top: kept there, so the post shows over what was first; read further down, left be.
-        val atTop = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
         items = listOf(FeedViewPost(post)) + items
         slices = group(account, slices)
-        if (atTop) list.requestScrollToItem(0)
     }
 
     /**
@@ -230,13 +262,8 @@ class FeedState(
     suspend fun showNew(account: AccountContext) {
         val page = waiting?.first
         if (page == null || !newsReady) return refresh(account)
-        items = page.feed
-        cursor = page.cursor
-        ended = page.cursor == null || page.feed.isEmpty()
-        slices = group(account, emptyList())
-        news = emptyList()
-        waiting = null
-        lastLooked = Instant.now()
+        reading++
+        startOver(page, account)
     }
 
     /** Who an entry is from: who reposted it, or who wrote it. */
@@ -247,25 +274,25 @@ class FeedState(
 
     suspend fun more(account: AccountContext) {
         if (loading || ended || cursor == null) return
+        val mine = reading
         loading = true
+        error = null
         try {
-            val page = load(account, cursor)
-            items = items + page.feed
-            cursor = page.cursor
-            ended = page.cursor == null || page.feed.isEmpty()
-            // Rows already shown keep their shape: nothing grows above what's being read.
-            slices = group(account, slices)
+            readOn(account, mine)
         } catch (cancelled: CancellationException) {
             // The page left the screen meanwhile: not a failure, and loaded when it's back.
             throw cancelled
         } catch (failure: Exception) {
-            error = failure.message ?: "Couldn't load more."
+            if (mine == reading) error = trouble(failure, "Couldn't load more.")
         } finally {
-            loading = false
+            if (mine == reading) loading = false
         }
     }
 
     companion object {
+        /** How many pages with nothing to show are read past at a time. */
+        private const val MOST_EMPTY = 6
+
         fun following() = FeedState(FeedTuning.FOLLOWING, offersNew = true) { account, cursor -> account.client.timeline(cursor) }
         /** A custom feed, told the languages its reader reads (`langs`, as they are when it's asked). */
         fun feed(uri: String, langs: () -> List<String>) =
@@ -285,7 +312,12 @@ class FeedState(
 /** A feed's rows: each reply under what it answers, joined by the thread's line, a long chain folded in the middle. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FeedList(state: FeedState, actions: PostActions, interactions: Interactions, header: (@Composable () -> Unit)? = null, bottom: Int = 0) {
+fun FeedList(
+    state: FeedState, actions: PostActions, interactions: Interactions, header: (@Composable () -> Unit)? = null, bottom: Int = 0,
+    /** Its rows as they stand now, changed here since it was read: one let go of, or pinned at its top. */
+    asLeft: (List<FeedSlice>) -> List<FeedSlice> = { it },
+) {
+    val slices = asLeft(state.slices)
     val scope = rememberCoroutineScope()
     val account = actions.account
     // Read once it's shown. Already being read for the first time (made ready ahead, as the section beside the one shown),
@@ -295,13 +327,16 @@ fun FeedList(state: FeedState, actions: PostActions, interactions: Interactions,
         snapshotFlow { state.loading }.first { !it }
         if (state.slices.isEmpty()) state.refresh(account)
     }
-    val nearEnd by remember(state) {
-        derivedStateOf {
-            val info = state.list.layoutInfo
-            info.totalItemsCount > 0 && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 6
-        }
+    val scrolled = remember(state) { Scrolled(state.list) }
+    // Read from the very top, it's kept there as something's put over what was first (a post just made, or pinned); read
+    // further down, left be. Before the list's laid out again, so it's never seen to move.
+    val first = slices.firstOrNull()?.id
+    val was = remember(state) { arrayOf(first) }
+    SideEffect {
+        if (first != was[0] && scrolled.atTop) state.list.requestScrollToItem(0)
+        was[0] = first
     }
-    LaunchedEffect(nearEnd) { if (nearEnd) state.more(account) }
+    ReadsOn(scrolled, 6, { state.slices.size.takeIf { !state.loading && state.error == null } }) { state.more(account) }
     // Newer posts looked for every so often while it's on screen and the app's in front, as on the web.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     if (state.offersNew) {
@@ -315,17 +350,14 @@ fun FeedList(state: FeedState, actions: PostActions, interactions: Interactions,
         }
     }
     Box(Modifier.fillMaxSize()) {
-        Refreshing(state.refreshing, { state.refresh(account) }, atTop = { state.list.atTop() }, toTop = { state.list.animateScrollToItem(0) }) {
+        Refreshing(state.refreshing, { state.refresh(account) }, scrolled = scrolled) {
             // The first page, outside the list: a row kept by its key would hold the list where it was as the
             // posts come in above it, and open it scrolled down to the end.
-            if (state.slices.isEmpty() && header == null) {
+            if (slices.isEmpty() && header == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     when {
-                        state.error != null -> Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(state.error ?: "", style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.muted, textAlign = TextAlign.Center)
-                            TextButton({ scope.launch { state.refresh(account) } }) { Text("Try again") }
-                        }
-                        state.ended -> Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.faint)
+                        state.error != null -> TryAgain(state.error ?: "", Modifier.padding(24.dp)) { scope.launch { state.refresh(account) } }
+                        state.started && !state.loading -> Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.faint)
                         else -> PostsLoading(Modifier.align(Alignment.TopCenter).padding(top = LocalPageTop.current))
                     }
                 }
@@ -333,7 +365,7 @@ fun FeedList(state: FeedState, actions: PostActions, interactions: Interactions,
             }
             LazyColumn(state = state.list, modifier = Modifier.fillMaxSize(), contentPadding = pagePadding(bottom)) {
                 header?.let { item("header") { it() } }
-                items(state.slices, key = { it.id }) { slice ->
+                items(slices, key = { it.id }) { slice ->
                     val service = state.tellsTo
                     if (service == null) SliceView(slice, actions, interactions)
                     else {
@@ -343,15 +375,12 @@ fun FeedList(state: FeedState, actions: PostActions, interactions: Interactions,
                         CompositionLocalProvider(LocalFeedTell provides tell) { SliceView(slice, actions, interactions) }
                     }
                 }
-                item("end ${state.slices.isEmpty()}") {
+                item("end ${slices.isEmpty()}") {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         when {
                             state.loading && !state.refreshing -> Waiting()
-                            state.error != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(state.error ?: "", style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.muted, textAlign = TextAlign.Center)
-                                TextButton({ scope.launch { if (state.slices.isEmpty()) state.refresh(account) else state.more(account) } }) { Text("Try again") }
-                            }
-                            state.ended && state.slices.isEmpty() -> Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.faint)
+                            state.error != null -> TryAgain(state.error ?: "") { scope.launch { if (state.slices.isEmpty()) state.refresh(account) else state.more(account) } }
+                            state.started && slices.isEmpty() -> Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.faint)
                         }
                     }
                 }
@@ -377,7 +406,7 @@ private fun NewPosts(state: FeedState, account: AccountContext, modifier: Modifi
         enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut() + scaleOut(targetScale = 0.9f),
     ) {
         Row(
-            Modifier.height(40.dp).liftedButton()
+            Modifier.heightIn(min = 40.dp).liftedButton()
                 .clickable(enabled = !reloading, onClickLabel = "Show new posts") {
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     scope.launch {
@@ -399,9 +428,9 @@ private fun NewPosts(state: FeedState, account: AccountContext, modifier: Modifi
             } else {
                 Box {
                     state.news.forEachIndexed { index, who ->
-                        Avatar(
-                            who.avatar, 26, name = who.name,
-                            modifier = Modifier.padding(start = (18 * index).dp).zIndex((state.news.size - index).toFloat())
+                        PersonPicture(
+                            who, 26,
+                            Modifier.padding(start = (18 * index).dp).zIndex((state.news.size - index).toFloat())
                                 .border(2.dp, colors.lifted, CircleShape),
                         )
                     }
@@ -460,7 +489,8 @@ private fun ReadThread(post: PostView, check: Boolean, actions: PostActions) {
     val colors = Parfait.colors
     val sure by produceState(if (check) longThreads[post.uri] else true, post.uri) {
         if (value != null) return@produceState
-        val found = quietly { actions.account.client.isLongOwnThread(post.uri) } ?: false
+        // Not found out, it's asked again the next time the row comes on screen.
+        val found = quietly { actions.account.client.isLongOwnThread(post.uri) } ?: return@produceState
         longThreads[post.uri] = found
         value = found
     }

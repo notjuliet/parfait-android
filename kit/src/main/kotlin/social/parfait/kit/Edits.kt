@@ -1,16 +1,15 @@
 package social.parfait.kit
 
+import java.time.Duration
+import java.time.Instant
+import kotlin.math.ceil
+import kotlin.math.max
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonPrimitive
-import java.time.Duration
-import java.time.Instant
-import kotlin.math.ceil
-import kotlin.math.max
 
 /**
  * Editing a post after it's sent, as Bluesky has it (in beta): once, within five minutes of Bluesky first taking it in, by
@@ -118,7 +117,7 @@ suspend fun XrpcClient.edit(
     var record = found.value
     if (text != null) {
         val (words, facets) = Compose.richText(Compose.tidied(text)) { handle ->
-            runCatching { resolver.query("com.atproto.identity.resolveHandle", "handle" to handle).str("did") }.getOrNull()
+            quietly { resolver.didOf(handle) }
         }
         record = JsonObject(record - "facets" + ("text" to JsonPrimitive(words)) + (if (facets.isEmpty()) emptyMap() else mapOf("facets" to JsonArray(facets.map { it.json }))))
     }

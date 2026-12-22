@@ -5,15 +5,20 @@ import android.content.pm.PackageManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import android.util.Log
 import java.io.File
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.serialization.KSerializer
 import social.parfait.kit.DPoPKey
 import social.parfait.kit.Keeping
@@ -121,21 +126,48 @@ class SealedSessionStore(context: Context) : SessionStore {
     override fun save(session: OAuthSessionData) =
         files.write(session.did, ParfaitJson.encodeToString(OAuthSessionData.serializer(), session).encodeToByteArray())
 
-    override fun delete(did: String) {
-        runCatching { load(did) }.getOrNull()?.let { KeystoreKeys.delete(it.key) }
-        files.delete(did)
-    }
+    override fun delete(did: String) = files.delete(did)
+
+    override fun letGo(session: OAuthSessionData) = KeystoreKeys.delete(session.key)
 
     override fun accounts(): List<String> = files.names().map { it.replace('_', ':') }.filter { it.startsWith("did:") }
 }
 
 /** Something kept as JSON in the app's own files: its tabs, its drafts. */
-class JsonFile<T>(context: Context, name: String, private val serializer: KSerializer<T>) {
+class JsonFile<T : Any>(context: Context, name: String, private val serializer: KSerializer<T>) {
     private val file = File(context.filesDir, name)
 
-    fun read(): T? = runCatching { ParfaitJson.decodeFromString(serializer, file.readText()) }.getOrNull()
+    /** Where one that couldn't be read is put aside, rather than written over. */
+    private val aside = File(context.filesDir, "$name.unread")
 
-    fun write(value: T) {
+    /** Whether there's one put aside: what it held isn't known, nor then what of it is still wanted. */
+    val hasUnread: Boolean get() = aside.exists()
+
+    /** The latest asked to be kept, until it's written. */
+    private val latest = AtomicReference<T?>()
+
+    /** What's kept; none if there's nothing yet, or if it can't be read. */
+    fun read(): T? {
+        if (!file.exists()) return null
+        return runCatching { ParfaitJson.decodeFromString(serializer, file.readText()) }.getOrElse { trouble ->
+            Log.e("parfait", "${file.name} not read", trouble)
+            file.renameTo(aside)
+            null
+        }
+    }
+
+    /**
+     * Keeps a value, off the main thread. One write at a time, each of the latest there is: kept as fast as it's typed, an
+     * older one is never written after a newer, nor two over each other.
+     */
+    fun keep(value: T, scope: CoroutineScope) {
+        latest.set(value)
+        scope.launch(Dispatchers.IO) { write() }
+    }
+
+    @Synchronized
+    private fun write() {
+        val value = latest.getAndSet(null) ?: return
         val temporary = File(file.parentFile, "${file.name}.new")
         temporary.writeText(ParfaitJson.encodeToString(serializer, value))
         temporary.renameTo(file)

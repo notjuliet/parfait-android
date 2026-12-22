@@ -22,10 +22,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -37,24 +35,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +63,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -81,6 +71,7 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -94,6 +85,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import java.io.ByteArrayOutputStream
@@ -105,6 +98,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import social.parfait.android.trouble
 import social.parfait.kit.Draft
 import social.parfait.kit.ImageFitting
 import social.parfait.kit.LinkRow
@@ -118,6 +112,7 @@ import social.parfait.kit.ProfileLinks
 import social.parfait.kit.ProfilePicture
 import social.parfait.kit.SiteLinks
 import social.parfait.kit.StoredProfile
+import social.parfait.kit.quietly
 import social.parfait.kit.saveProfile
 import social.parfait.kit.storedLinks
 import social.parfait.kit.storedProfile
@@ -143,10 +138,10 @@ private val Changing.picture: Picture
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: Boolean) -> Unit) {
+fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: ProfileEdits?) -> Unit) {
     val account = actions.account
     val did = account.viewer ?: return
-    val client = account.pds ?: account.client
+    val client = account.repo
     val colors = Parfait.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -162,7 +157,6 @@ fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: B
     var cropping by remember { mutableStateOf<Pair<ProfilePicture.Kind, Bitmap>?>(null) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var leaving by remember { mutableStateOf(false) }
 
     suspend fun load() {
         failed = false
@@ -193,7 +187,7 @@ fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: B
     var picking by remember { mutableStateOf(ProfilePicture.Kind.AVATAR) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
-            val bitmap = runCatching { decode(context, uri) }.getOrNull()
+            val bitmap = quietly { decode(context, uri) }
             if (bitmap == null) error = "Couldn't read that picture." else cropping = picking to bitmap
         }
     }
@@ -210,91 +204,63 @@ fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: B
             try {
                 client.saveProfile(did, from, edits)
                 actions.say("Profile saved")
-                close(true)
+                close(edits)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (changedElsewhere: ProfileChangedElsewhere) {
                 error = changedElsewhere.message
             } catch (failure: Exception) {
-                error = failure.message ?: "Couldn't save your profile."
+                error = trouble(failure, "Couldn't save your profile.")
             } finally {
                 saving = false
             }
         }
     }
 
-    fun cancel() {
-        if (changed) leaving = true else close(false)
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = { cancel() },
-        sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
-        containerColor = colors.paper,
-        dragHandle = null,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false, shouldDismissOnClickOutside = false),
-    ) {
-        BackHandler { cancel() }
-        Column(Modifier.fillMaxHeight().imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(::cancel) { Text("Cancel") }
-                Text("Edit profile", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                Button(
-                    ::save, enabled = changed && fits && !saving,
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
-                    shapes = ButtonDefaults.shapes(),
+    EditorSheet("Edit profile", "Save", changed && fits, saving, { close(null) }, ::save, changed = changed) {
+        if (read == null) {
+            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                if (!failed) Waiting()
+                else TryAgain("Couldn't read your profile") { scope.launch { load() } }
+            }
+            return@EditorSheet
+        }
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+            error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = colors.live, style = MaterialTheme.typography.bodyMedium) }
+            // The banner, three wide to one high, and the picture, round, over its foot: each tapped to change, ✕ to take away.
+            Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().aspectRatio(3f).background(colors.raised).clickable { choose(ProfilePicture.Kind.BANNER) }) {
+                    when (val shown = banner) {
+                        is Changing.New -> Image(shown.shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Changing.Same -> profile.banner?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                        Changing.Gone -> Unit
+                    }
+                    PictureSign(Icons.Camera, "Change banner", Modifier.align(Alignment.Center))
+                    val hasBanner = banner is Changing.New || (banner == Changing.Same && profile.banner != null)
+                    if (hasBanner) PictureSign(Icons.Close, "Remove banner", Modifier.align(Alignment.TopEnd).padding(8.dp)) { banner = Changing.Gone }
+                }
+                Box(
+                    Modifier.padding(start = 16.dp, top = 80.dp).size(88.dp).clip(CircleShape).background(colors.raised)
+                        .border(3.dp, colors.paper, CircleShape).clickable { choose(ProfilePicture.Kind.AVATAR) },
                 ) {
-                    if (saving) CircularProgressIndicator(Modifier.size(16.dp), color = colors.paper, strokeWidth = 2.dp) else Text("Save")
+                    when (val shown = avatar) {
+                        is Changing.New -> Image(shown.shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Changing.Same -> profile.basic.avatar?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                        Changing.Gone -> Unit
+                    }
+                    PictureSign(Icons.Camera, "Change picture", Modifier.align(Alignment.Center))
+                }
+                val hasAvatar = avatar is Changing.New || (avatar == Changing.Same && profile.basic.avatar != null)
+                if (hasAvatar) {
+                    PictureSign(Icons.Close, "Remove picture", Modifier.padding(start = 84.dp, top = 80.dp)) { avatar = Changing.Gone }
                 }
             }
-            HorizontalDivider(color = colors.line)
-            if (read == null) {
-                Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                    if (!failed) Waiting()
-                    else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Couldn't read your profile", color = colors.muted)
-                        TextButton({ scope.launch { load() } }) { Text("Try again") }
-                    }
-                }
-                return@Column
-            }
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = colors.live, style = MaterialTheme.typography.bodyMedium) }
-                // The banner, three wide to one high, and the picture, round, over its foot: each tapped to change, ✕ to take away.
-                Box(Modifier.fillMaxWidth()) {
-                    Box(Modifier.fillMaxWidth().aspectRatio(3f).background(colors.raised).clickable { choose(ProfilePicture.Kind.BANNER) }) {
-                        when (val shown = banner) {
-                            is Changing.New -> Image(shown.shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            Changing.Same -> profile.banner?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                            Changing.Gone -> Unit
-                        }
-                        PictureSign(Icons.Camera, "Change banner", Modifier.align(Alignment.Center))
-                        val hasBanner = banner is Changing.New || (banner == Changing.Same && profile.banner != null)
-                        if (hasBanner) PictureSign(Icons.Close, "Remove banner", Modifier.align(Alignment.TopEnd).padding(8.dp)) { banner = Changing.Gone }
-                    }
-                    Box(
-                        Modifier.padding(start = 16.dp, top = 80.dp).size(88.dp).clip(CircleShape).background(colors.raised)
-                            .border(3.dp, colors.paper, CircleShape).clickable { choose(ProfilePicture.Kind.AVATAR) },
-                    ) {
-                        when (val shown = avatar) {
-                            is Changing.New -> Image(shown.shown.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                            Changing.Same -> profile.basic.avatar?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-                            Changing.Gone -> Unit
-                        }
-                        PictureSign(Icons.Camera, "Change picture", Modifier.align(Alignment.Center))
-                    }
-                    val hasAvatar = avatar is Changing.New || (avatar == Changing.Same && profile.basic.avatar != null)
-                    if (hasAvatar) {
-                        PictureSign(Icons.Close, "Remove picture", Modifier.padding(start = 84.dp, top = 80.dp)) { avatar = Changing.Gone }
-                    }
-                }
-                Spacer(Modifier.size(12.dp))
-                Field("Display name", name, ProfileLimits.NAME) { name = it }
-                Field("Pronouns", pronouns, ProfileLimits.PRONOUNS) { pronouns = it }
-                Field("Bio", bio, ProfileLimits.BIO, lines = 5) { bio = it }
-                LinksEditor(links, did) { links = it }
-                Spacer(Modifier.size(32.dp))
-            }
+            Spacer(Modifier.size(12.dp))
+            Field("Display name", name, ProfileLimits.NAME) { name = it }
+            Field("Pronouns", pronouns, ProfileLimits.PRONOUNS) { pronouns = it }
+            Field("Bio", bio, ProfileLimits.BIO, lines = 5) { bio = it }
+            LinksEditor(links, did) { links = it }
+            Spacer(Modifier.size(32.dp))
         }
     }
 
@@ -304,20 +270,11 @@ fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: B
             if (kind == ProfilePicture.Kind.AVATAR) avatar = Changing.New(image, shown) else banner = Changing.New(image, shown)
         }
     }
-    if (leaving) {
-        AlertDialog(
-            onDismissRequest = { leaving = false },
-            title = { Text("Discard your changes?") },
-            confirmButton = { TextButton({ leaving = false; close(false) }) { Text("Discard", color = colors.live) } },
-            dismissButton = { TextButton({ leaving = false }) { Text("Keep editing") } },
-            containerColor = colors.paper,
-        )
-    }
 }
 
 /** A small dark disc with a sign on it, over a picture: what tapping there does. */
 @Composable
-private fun PictureSign(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier = Modifier, action: (() -> Unit)? = null) {
+private fun PictureSign(icon: ImageVector, label: String, modifier: Modifier = Modifier, action: (() -> Unit)? = null) {
     Box(
         modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f))
             .then(if (action != null) Modifier.clickable(onClickLabel = label, onClick = action) else Modifier),
@@ -446,7 +403,7 @@ private fun LinksEditor(rows: List<LinkRow>, did: String, change: (List<LinkRow>
             Box {
                 var menu by remember { mutableStateOf(false) }
                 IconButton({ menu = true }) { Icon(Icons.More, "Link options", tint = colors.muted) }
-                DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                Menu(menu, { menu = false }) {
                     if (index > 0) DropdownMenuItem({ MenuText("Move up") }, { menu = false; moved(-1) }, leadingIcon = { Icon(Icons.Expand, null, Modifier.size(20.dp).rotate(180f), tint = Parfait.colors.muted) })
                     if (index < rows.lastIndex) DropdownMenuItem({ MenuText("Move down") }, { menu = false; moved(1) }, leadingIcon = { Icon(Icons.Expand, null, Modifier.size(20.dp), tint = Parfait.colors.muted) })
                     DropdownMenuItem(
@@ -491,7 +448,7 @@ private fun LinkIconButton(row: LinkRow, did: String, choose: () -> Unit, useSit
                 else -> Icon(Icons.Link, "Choose an icon", Modifier.size(20.dp), tint = colors.faint)
             }
         }
-        DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+        Menu(menu, { menu = false }) {
             DropdownMenuItem({ MenuText("Choose an image…") }, { menu = false; choose() }, leadingIcon = { Icon(Icons.Picture, null, Modifier.size(20.dp), tint = Parfait.colors.muted) })
             DropdownMenuItem({ MenuText("Use the site's icon") }, { menu = false; useSite() }, leadingIcon = { Icon(Icons.Reset, null, Modifier.size(20.dp), tint = Parfait.colors.muted) })
         }
@@ -562,7 +519,7 @@ internal fun PictureCropper(bitmap: Bitmap, kind: ProfilePicture.Kind, cancel: (
     val scope = rememberCoroutineScope()
     var working by remember { mutableStateOf(false) }
     BackHandler { cancel() }
-    androidx.compose.ui.window.Dialog(cancel, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    Dialog(cancel, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
             val density = LocalDensity.current
             val screenW = constraints.maxWidth.toFloat()
@@ -571,7 +528,7 @@ internal fun PictureCropper(bitmap: Bitmap, kind: ProfilePicture.Kind, cancel: (
             val inset = with(density) { 16.dp.toPx() }
             val frameW = screenW - inset * 2
             val frameH = (frameW / kind.shape).toFloat()
-            val frame = Rect(Offset(inset, (screenH - frameH) / 2), androidx.compose.ui.geometry.Size(frameW, frameH))
+            val frame = Rect(Offset(inset, (screenH - frameH) / 2), Size(frameW, frameH))
             val picW = bitmap.width.toFloat()
             val picH = bitmap.height.toFloat()
             // Never smaller than the frame: the least scale that fills it.

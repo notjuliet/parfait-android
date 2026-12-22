@@ -2,6 +2,8 @@ package social.parfait.kit
 
 import java.time.Instant
 import java.util.UUID
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -81,10 +83,10 @@ object ProfilePicture {
     /** Fractions of a picture as whole pixels, kept inside it. */
     fun pixels(fraction: Draft.Crop, width: Int, height: Int): PixelRect {
         // Out to whole pixels, as a rectangle's integral is, then kept inside the picture.
-        val left = kotlin.math.floor(fraction.x * width)
-        val top = kotlin.math.floor(fraction.y * height)
-        val right = kotlin.math.ceil((fraction.x + fraction.width) * width)
-        val bottom = kotlin.math.ceil((fraction.y + fraction.height) * height)
+        val left = floor(fraction.x * width)
+        val top = floor(fraction.y * height)
+        val right = ceil((fraction.x + fraction.width) * width)
+        val bottom = ceil((fraction.y + fraction.height) * height)
         val x = left.coerceIn(0.0, width.toDouble()).toInt()
         val y = top.coerceIn(0.0, height.toDouble()).toInt()
         return PixelRect(x, y, right.coerceIn(0.0, width.toDouble()).toInt() - x, bottom.coerceIn(0.0, height.toDouble()).toInt() - y)
@@ -303,15 +305,21 @@ object ProfileLinks {
     }
 }
 
-/** A profile's links, in order, read from their records. One whose record has gone is left out; a profile from before links has its website as its first. */
+/**
+ * A profile's links, in order, read from their records. One whose record has gone is left out; one that can't be read just
+ * now fails them all, as links saved without it would lose it. A profile from before links has its website as its first.
+ */
 suspend fun XrpcClient.storedLinks(did: String, profile: StoredProfile): List<LinkRow> = coroutineScope {
     val refs = profile.record.arr("links").lenient { it.need("uri") }
     if (refs.isEmpty()) return@coroutineScope listOfNotNull(profile.record.str("website")?.let { LinkRow(url = it) })
     refs.map { uri ->
         async {
             val address = RecordAddress.parse(uri) ?: return@async null
-            val found = runCatching { query("com.atproto.repo.getRecord", "repo" to did, "collection" to "app.bsky.actor.link", "rkey" to address.rkey) }.getOrNull()
-                ?: return@async null
+            val found = try {
+                query("com.atproto.repo.getRecord", "repo" to did, "collection" to "app.bsky.actor.link", "rkey" to address.rkey)
+            } catch (error: XrpcError) {
+                if (error.isGone) return@async null else throw error
+            }
             val saved = SavedLink(found.str("uri") ?: uri, found.str("cid") ?: return@async null, found.obj("value") ?: return@async null)
             LinkRow(saved.url, saved.title, saved)
         }

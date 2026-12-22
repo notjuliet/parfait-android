@@ -1,6 +1,8 @@
 package social.parfait.kit
 
 import java.time.Instant
+import java.util.regex.Pattern
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -248,7 +250,7 @@ object Compose {
             val links = markdownLinkInText.matches(current).map { it.start() until it.end() }.toList()
             fun free(at: Int) = links.none { at > it.first && at < it.last + 1 }
             // Where it could end, latest first: just after what the pattern found.
-            fun ends(pattern: java.util.regex.Pattern) =
+            fun ends(pattern: Pattern) =
                 pattern.matches(current).map { it.end() }.filter { free(it) && fits(current.substring(0, it)) }.toList().reversed()
             val words = ends(wordEnd)
             val longest = words.firstOrNull() ?: 0
@@ -354,7 +356,7 @@ object Compose {
         return marks
     }
 
-    private val typingMention = pattern("(?:^|[\\s(])@([a-z0-9.-]*)$", java.util.regex.Pattern.CASE_INSENSITIVE)
+    private val typingMention = pattern("(?:^|[\\s(])@([a-z0-9.-]*)$", Pattern.CASE_INSENSITIVE)
 
     /** The @handle being typed just before the caret, if any: what mention suggestions look for. */
     fun mentionBeingTyped(text: String, caret: Int): Pair<String, Int>? {
@@ -476,7 +478,7 @@ internal sealed interface NewEmbed {
 /** A post's record, as it's sent: its words with their links, mentions and tags, what it answers, carries and is written in, and its warnings. */
 internal suspend fun newPost(part: ThreadPart, reply: ReplyRefs?, createdAt: String, resolver: XrpcClient): JsonObject {
     val (text, facets) = Compose.richText(Compose.tidied(part.text)) { handle ->
-        runCatching { resolver.query("com.atproto.identity.resolveHandle", "handle" to handle).str("did") }.getOrNull()
+        quietly { resolver.didOf(handle) }
     }
     return newPostRecord(text, facets, reply, NewEmbed.of(part.images, part.video, part.card, part.quote), part.langs, part.labels, createdAt)
 }
@@ -503,25 +505,31 @@ internal fun newPostRecord(
     "via" to Compose.VIA,
 )
 
-/** Posts words as an account, answering or quoting a post if it does, with pictures already handed to its server if it has any. */
-suspend fun XrpcClient.post(part: ThreadPart, reply: ReplyRefs? = null, did: String, resolver: XrpcClient = XrpcClient.guest): RecordRef {
+/**
+ * Posts words as an account, answering or quoting a post if it does, with pictures already handed to its server if it has
+ * any. Under `key`, if it's been chosen: known beforehand, it can be looked for if no answer comes back (see [posted]).
+ */
+suspend fun XrpcClient.post(
+    part: ThreadPart, reply: ReplyRefs? = null, did: String, resolver: XrpcClient = XrpcClient.guest, key: String? = null,
+): RecordRef {
     val record = newPost(part, reply, Instant.now().atproto, resolver)
     val interaction = part.interaction
     if (interaction == null || interaction == PostInteraction.ANYONE) {
-        return createRecord(did, "app.bsky.feed.post", record)
+        return createRecord(did, "app.bsky.feed.post", record, key)
     }
     // With its rules, all in one write, under one key: a post never goes out without the rules asked for it.
-    return write(listOf(record to interaction), did).first()
+    return write(listOf(record to interaction), did, key?.let(::listOf)).first()
 }
 
 /**
  * Posts a thread as an account, each post after the first answering the one before, the first answering `reply`
  * if it's given: all in one write, so it goes out whole or not at all. A reply names the post it answers by
  * address and version, and the version is the record's own hash, so each is worked out here before anything is
- * sent (see [RecordCid]), as Bluesky's app and the web do. Where each went, in order.
+ * sent (see [RecordCid]), as Bluesky's app and the web do. Under `keys`, one each, if they've been chosen (see
+ * [posted]). Where each went, in order.
  */
 suspend fun XrpcClient.postThread(
-    parts: List<ThreadPart>, reply: ReplyRefs? = null, did: String, resolver: XrpcClient = XrpcClient.guest,
+    parts: List<ThreadPart>, reply: ReplyRefs? = null, did: String, resolver: XrpcClient = XrpcClient.guest, keys: List<String>? = null,
 ): List<RecordRef> {
     val records = mutableListOf<Pair<JsonObject, PostInteraction?>>()
     val refs = mutableListOf<RecordRef>()
@@ -533,11 +541,45 @@ suspend fun XrpcClient.postThread(
         val record = newPost(part, answering, start.plusMillis(index.toLong()).atproto, resolver)
         records += record to part.interaction
         // Its address and version as they'll be: the next post answers it by them.
-        val ref = RecordRef("at://$did/app.bsky.feed.post/${RecordKey.new()}", RecordCid.of(record))
+        val ref = RecordRef("at://$did/app.bsky.feed.post/${keys?.get(index) ?: RecordKey.new()}", RecordCid.of(record))
         refs += ref
         root = root ?: ref
     }
     return write(records, did, refs.map { it.uri.split("/").last() })
+}
+
+/**
+ * Posts sent under keys chosen beforehand, if they were made after all though no answer came back: where each went, in
+ * order. Null if they weren't: a thread goes out in one write, all of it or none.
+ */
+suspend fun XrpcClient.posted(keys: List<String>, did: String): List<RecordRef>? = keys.map { key ->
+    val found = try {
+        ownRecord("app.bsky.feed.post", key, did)
+    } catch (error: XrpcError) {
+        // Said another way by some servers.
+        if (error.isGone) null else throw error
+    }
+    RecordRef("at://$did/app.bsky.feed.post/$key", found?.cid ?: return null)
+}
+
+/**
+ * Posts one post, or a thread, under keys chosen beforehand, so it goes out once: when no answer comes back it may have gone
+ * all the same, so it's looked for under them, then and before it's sent `again`. Where each went, in order.
+ */
+suspend fun XrpcClient.postOnce(
+    parts: List<ThreadPart>, reply: ReplyRefs?, did: String, keys: List<String>, again: Boolean, resolver: XrpcClient = XrpcClient.guest,
+): List<RecordRef> {
+    // Not found out, it's sent all the same: under the same keys, it can't be made twice.
+    if (again) quietly { posted(keys, did) }?.let { return it }
+    return try {
+        if (parts.size == 1) listOf(post(parts[0], reply, did, resolver, keys[0])) else postThread(parts, reply, did, resolver, keys)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        // Refused outright: it didn't go. Unless that's for being there already.
+        if (!again && failure is XrpcError && failure.status in 400..499) throw failure
+        quietly { posted(keys, did) } ?: throw failure
+    }
 }
 
 /** Posts, each with its rules for who may reply and quote, in one write: each under a key of its own, its rules under the same. */
@@ -582,21 +624,23 @@ data class LinkCard(val uri: String, val title: String, val description: String,
     companion object {
         /**
          * A link to a Bluesky post, on bsky.app, another client or parfait: its author and the post's key. A link
-         * like that quotes the post, as Bluesky's composer has it, rather than getting a card.
+         * like that quotes the post, as Bluesky's composer has it, rather than getting a card. Only where it would open
+         * here as one: another site's /name/post/id is a page of its own.
          */
         fun postLink(uri: String): Pair<String, String>? {
-            val url = uri.toHttpUrlOrNull() ?: return null
-            var path = url.pathSegments.filter { it.isNotEmpty() }
-            if (path.firstOrNull() == "profile") path = path.drop(1)
-            if (path.size != 3 || path[1] != "post" || path[0].isEmpty() || path[2].isEmpty()) return null
-            return path[0] to path[2]
+            if (uri.toHttpUrlOrNull() == null) return null
+            return when (val target = Links.target(uri)) {
+                is Links.Target.Thread -> target.actor to target.rkey
+                is Links.Target.EditHistory -> target.actor to target.rkey
+                else -> null
+            }
         }
 
         /** Reads a page's card. Nothing if the page can't be read. */
         suspend fun fetch(uri: String, http: OkHttpClient = Http.client): LinkCard? {
             val link = uri.toHttpUrlOrNull() ?: return null
             val service = "https://cardyb.bsky.app/v1/extract".toHttpUrlOrNull()!!.newBuilder().addQueryParameter("url", uri).build()
-            val answer = runCatching { http.send(Request.Builder().url(service).build()) }.getOrNull() ?: return null
+            val answer = quietly { http.send(Request.Builder().url(service).build()) } ?: return null
             if (answer.status != 200) return null
             val page = runCatching { ParfaitJson.parseToJsonElement(answer.text) as? JsonObject }.getOrNull() ?: return null
             val title = page.str("title") ?: ""
@@ -608,6 +652,12 @@ data class LinkCard(val uri: String, val title: String, val description: String,
                 description = page.str("description") ?: "",
                 image = page.str("image")?.takeIf { it.isNotEmpty() },
             )
+        }
+
+        /** A card's picture, to be sent with it; nothing if it can't be read. */
+        suspend fun picture(address: String, http: OkHttpClient = Http.client): ByteArray? {
+            val link = address.toHttpUrlOrNull() ?: return null
+            return quietly { http.send(Request.Builder().url(link).build()) }?.takeIf { it.status == 200 }?.body?.takeIf { it.isNotEmpty() }
         }
     }
 }

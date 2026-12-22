@@ -12,7 +12,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.setValue
-import java.io.IOException
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -32,11 +33,16 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import social.parfait.android.ui.ChatsState
 import social.parfait.android.ui.GeneratedAlt
+import social.parfait.android.ui.Interactions
+import social.parfait.android.ui.TopAsk
 import social.parfait.android.ui.Translations
+import social.parfait.android.ui.Writer
 import social.parfait.kit.Accent
 import social.parfait.kit.AccountPreferences
 import social.parfait.kit.Bluesky
+import social.parfait.kit.Draft
 import social.parfait.kit.DraftList
 import social.parfait.kit.HomeView
 import social.parfait.kit.ModerationOptions
@@ -45,18 +51,21 @@ import social.parfait.kit.OAuthClient
 import social.parfait.kit.OAuthError
 import social.parfait.kit.OAuthFlow
 import social.parfait.kit.OAuthSession
+import social.parfait.kit.OAuthSessionData
 import social.parfait.kit.Page
 import social.parfait.kit.ParfaitJson
 import social.parfait.kit.PendingAuthorization
 import social.parfait.kit.PinnedFeed
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
+import social.parfait.kit.RecordRef
 import social.parfait.kit.ReplySort
 import social.parfait.kit.Route
 import social.parfait.kit.Tab
 import social.parfait.kit.TabList
 import social.parfait.kit.XrpcClient
 import social.parfait.kit.chat
+import social.parfait.kit.markNotificationsSeen
 import social.parfait.kit.moderation
 import social.parfait.kit.notifications
 import social.parfait.kit.pinnedFeeds
@@ -80,8 +89,17 @@ class AccountContext(
     val pds: XrpcClient?,
     val session: OAuthSession?,
 ) {
+    /** Where what's its own is kept and changed: its server. */
+    val repo: XrpcClient get() = pds ?: client
+
     var profile by mutableStateOf<ProfileBasic?>(null)
     var preferences by mutableStateOf<AccountPreferences?>(null)
+
+    /** What's been done here as it, ahead of Bluesky's copy catching up: kept for as long as it's signed in and the app runs. */
+    val interactions = Interactions()
+
+    /** Its own work, carried through whatever on screen asked for it goes: a message on its way, what's been seen told. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Telling the custom feeds that ask what's done with their posts, where it's signed in (see [FeedTelling]). */
     val telling: FeedTelling? by lazy { session?.let(::FeedTelling) }
@@ -90,9 +108,12 @@ class AccountContext(
      * How many times in a row its settings couldn't be read, when they're next asked, and whether they're being read
      * just now (see [AppModel.settleSettings]).
      */
-    var settingsFailures = 0
+    var settingsFailures by mutableIntStateOf(0)
     var settingsNextTry = 0L
     var readingSettings = false
+
+    /** Whether they're still to be read: at all, or what its labelers mean by their labels, last time's standing in meanwhile. */
+    val settingsMissing: Boolean get() = !isGuest && (preferences == null || moderation.definitionsStale)
 
     /** Its conversations loaded lately and on their way: one opened again shown at once from there. */
     val threadPages = ThreadPages()
@@ -108,30 +129,46 @@ class AccountContext(
     /** The last count Bluesky gave, which [unread] was worked out from: the list's asked for again only when it changes. */
     private var lastCounted = 0
 
+    /**
+     * How many times the full list's been read here, and whether Bluesky's being told so just now: a count asked for
+     * before then still has in it what's been read since.
+     */
+    private var reads = 0
+    private var marking = false
+
     /** Asks whether there's anything new, counted as the list would show it, as the web and iOS apps do. */
     suspend fun checkUnread() {
         val viewer = viewer ?: return
+        if (marking) return
+        val read = reads
         val count = client.unreadNotifications()
+        if (read != reads || marking) return
         if (count == 0) {
             unread = 0
             lastCounted = 0
         } else if (count != lastCounted) {
-            lastCounted = count
+            val page = quietly { client.notifications(NotificationFilter.ALL, null, viewer, moderation) }
+            if (read != reads) return
+            if (page != null) lastCounted = count
             // Not known better, Bluesky's own count.
-            unread = try {
-                client.notifications(NotificationFilter.ALL, null, viewer, moderation).unread
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                count
-            }
+            unread = page?.unread ?: count
         }
     }
 
-    /** The list's been read from the top and marked seen: nothing's new. */
-    fun readNotifications() {
+    /**
+     * The list's been read from the top: nothing's new, and Bluesky's told it's been seen. Up to the newest listed, a
+     * millisecond past it, and no further: one counted as new a moment before it's in the list would never show as new.
+     */
+    fun readNotifications(newest: Instant?) {
+        reads++
         unread = 0
         lastCounted = 0
+        newest ?: return
+        marking = true
+        scope.launch {
+            quietly { client.markNotificationsSeen(newest.plusMillis(1)) }
+            marking = false
+        }
     }
 
     /** Chat as it, through its own server to Bluesky's chat service; none for a guest. */
@@ -140,8 +177,11 @@ class AccountContext(
     /** What's happened in its chats, as Bluesky's chat log tells it: followed while something's looking. */
     val following: ChatFollowing? = chat?.let(::ChatFollowing)
 
+    /** Its conversations; none for a guest. */
+    val chats: ChatsState? = chat?.let { ChatsState(it, did) }
+
     /** How many conversations have something unread: a gold dot on the chats button while there are any. */
-    var chatUnread by mutableIntStateOf(0)
+    val chatUnread: Int get() = chats?.unread ?: 0
 
     /** Whether its sign-in has run out: nothing can be asked as it until it's signed in again. */
     var expired by mutableStateOf(false)
@@ -166,6 +206,12 @@ sealed interface Arrival {
 
     data class Words(val text: String) : Arrival
 }
+
+/**
+ * A post that's been on its way: where it went, or not at all; from what it was written in, seen as `page`; what it quoted,
+ * by address.
+ */
+class Sending(val writer: Writer, val page: AccountContext, val quoted: String?, val ref: RecordRef?)
 
 /** What the activity is asked to open for a sign-in: the server's own page, in Auth Tab (or a Custom Tab, in a browser without it). */
 data class SignInPage(val url: String)
@@ -368,12 +414,12 @@ class AppModel(private val context: Context) {
     fun context(did: String?): AccountContext = accounts.firstOrNull { it.did == did } ?: guest
 
     /** The last ask, from a tap on the tab or place already in front, for its page to go back to its top. */
-    var toTop by mutableStateOf(social.parfait.android.ui.TopAsk())
+    var toTop by mutableStateOf(TopAsk())
         private set
 
     /** Takes the page in view in a tab back to its top; there already, refreshes it. */
     fun scrollToTop(tab: String) {
-        toTop = social.parfait.android.ui.TopAsk(tab, toTop.count + 1)
+        toTop = TopAsk(tab, toTop.count + 1)
     }
 
     /**
@@ -387,6 +433,11 @@ class AppModel(private val context: Context) {
             return
         }
         changeTabs { openPlace(place, page, account) }
+    }
+
+    /** Back a page in a tab; from the first page of one of the account's places, to the tab it was come to from. */
+    fun goBack(tab: Tab) = changeTabs {
+        if (tab.path.isNotEmpty()) setPath(tab.path.dropLast(1), tab.id) else cameFrom(tab.id)?.let { activate(it.id) }
     }
 
     /** The accounts to switch between: the guest among them while it's in use, or no one's signed in. */
@@ -425,11 +476,11 @@ class AppModel(private val context: Context) {
             tabs = (withContext(Dispatchers.IO) { tabsFile.read() } ?: TabList()).apply { dropRetired() }
             // Those started and left empty let go of: nothing to come back to.
             drafts = (withContext(Dispatchers.IO) { draftsFile.read() } ?: DraftList()).apply { prune() }
-            val pruned = drafts
-            launch(Dispatchers.IO) { draftsFile.write(pruned) }
-            // Files of drafts sent or thrown away since: let go of.
-            val held = drafts.pictures.toSet()
-            launch(Dispatchers.IO) { draftFiles.keepOnly(held) }
+            draftsFile.keep(drafts, this)
+            // Files of drafts sent or thrown away since: let go of. Not while some couldn't be read: theirs aren't to be
+            // taken for left over.
+            val held = drafts.files.toSet()
+            launch(Dispatchers.IO) { if (!draftsFile.hasUnread) draftFiles.keepOnly(held) }
             recentSearches = withContext(Dispatchers.IO) { recentFile.read() } ?: emptyMap()
             recentPeople = withContext(Dispatchers.IO) { recentPeopleFile.read() } ?: emptyMap()
             seenPages = withContext(Dispatchers.IO) { seenFile.read() } ?: emptyMap()
@@ -446,7 +497,7 @@ class AppModel(private val context: Context) {
         }
     }
 
-    private fun contextFor(data: social.parfait.kit.OAuthSessionData): AccountContext {
+    private fun contextFor(data: OAuthSessionData): AccountContext {
         val did = data.did
         val session = OAuthSession(data, flow, store, expired = { scope.launch(Dispatchers.Main) { expired(did) } })
         return AccountContext(did, XrpcClient.bluesky(session), XrpcClient.pds(session), session)
@@ -456,13 +507,13 @@ class AppModel(private val context: Context) {
      * Who someone is as they were last seen here (beside a post, in a list), by DID: their profile opens with their name
      * and picture at once, rather than waiting for the rest, as on the web.
      */
-    val seen = java.util.concurrent.ConcurrentHashMap<String, ProfileBasic>()
+    val seen = ConcurrentHashMap<String, ProfileBasic>()
 
     /** Posts just tapped to open their thread, by address: shown at once, at the top, while their thread comes. Taken as it opens. */
-    val opening = java.util.concurrent.ConcurrentHashMap<String, PostView>()
+    val opening = ConcurrentHashMap<String, PostView>()
 
     /** What a reply opened from a feed answers, as the feed brought it, by the reply's address: shown above it at once too. */
-    val answering = java.util.concurrent.ConcurrentHashMap<String, PostView>()
+    val answering = ConcurrentHashMap<String, PostView>()
 
     /** An account whose sign-in has run out, while it's asked to be signed in again. */
     var signInAgain by mutableStateOf<AccountContext?>(null)
@@ -496,23 +547,52 @@ class AppModel(private val context: Context) {
         if (account.readingSettings) return
         account.readingSettings = true
         try {
-            val preferences = runCatching { account.pds!!.preferences() }.onFailure { Log.w(TAG, "preferences", it) }.getOrNull()
-            if (preferences == null) {
+            val preferences = quietly { account.pds?.preferences() }
+            if (preferences != null) {
+                account.preferences = preferences
+                scope.launch { quietly { showPinned(preferences, account) } }
+                account.moderation = account.client.moderation(preferences, account.did, keeping)
+                account.client.acceptedLabelers?.dids = Bluesky.labelers(preferences.labelers)
+            }
+            if (account.settingsMissing) {
                 account.settingsFailures++
                 val wait = (45_000L shl (account.settingsFailures - 1).coerceAtMost(6)).coerceAtMost(30 * 60_000L)
                 account.settingsNextTry = SystemClock.elapsedRealtime() + wait
-                return
+            } else {
+                account.settingsFailures = 0
+                account.settingsNextTry = 0L
             }
-            account.settingsFailures = 0
-            account.settingsNextTry = 0L
-            account.preferences = preferences
-            val pinned = scope.async { runCatching { account.client.pinnedFeeds(preferences) }.getOrNull() }
-            val moderation = scope.async { account.client.moderation(preferences, account.did, keeping) }
-            account.moderation = moderation.await()
-            account.client.acceptedLabelers?.dids = social.parfait.kit.Bluesky.labelers(preferences.labelers)
-            pinned.await()?.let { feeds -> changeTabs { setPinned(feeds, account.did) } }
         } finally {
             account.readingSettings = false
+        }
+    }
+
+    /** An account's tabs brought in line with the feeds pinned in its preferences: one that can't be read just now stays as it was. */
+    private suspend fun showPinned(preferences: AccountPreferences, account: AccountContext) {
+        val had = tabs.ordered(account.did).filter { it.pinned }.map { PinnedFeed(it.root.route, it.root.title, it.root.image) }
+        val pinned = account.client.pinnedFeeds(preferences, had)
+        // Signed out meanwhile: no tabs of its.
+        if (accounts.any { it === account }) changeTabs { setPinned(pinned, account.did) }
+    }
+
+    /**
+     * The same, from its preferences read afresh, once they've been changed from here. The change is made whether or not
+     * they can be: tabs that couldn't follow it do the next time.
+     */
+    suspend fun followPinned(account: AccountContext) {
+        val preferences = quietly { account.pds?.preferences() } ?: return
+        if (account.preferences != null) account.preferences = preferences
+        quietly { showPinned(preferences, account) }
+    }
+
+    /**
+     * What an account's feeds leave out has changed (a word or a list muted, what its Following shows): those open, but the
+     * page in front, let go of, to be read again as they're next looked at.
+     */
+    fun feedsChanged(account: AccountContext, which: (Route) -> Boolean = { it == Route.Following || it is Route.Feed || it is Route.FeedList }) {
+        val front = tabs.activeTab?.current?.id
+        for (tab in tabs.tabs.filter { it.account == account.did }) {
+            for (page in listOf(tab.root) + tab.path) if (page.id != front && which(page.route)) pageStates.remove("${account.did} ${page.id}")
         }
     }
 
@@ -527,7 +607,7 @@ class AppModel(private val context: Context) {
     fun settleSettings(now: Boolean = false) {
         if (!ready) return
         for (account in accounts) {
-            if (account.preferences != null || account.readingSettings || account.expired || account.session == null) continue
+            if (!account.settingsMissing || account.readingSettings || account.expired || account.session == null) continue
             if (!now && (!online || SystemClock.elapsedRealtime() < account.settingsNextTry)) continue
             scope.launch { readSettings(account) }
         }
@@ -575,10 +655,15 @@ class AppModel(private val context: Context) {
         val pds = account.pds ?: return
         val routes = tabs.ordered(account.did).filter { it.pinned }.map { it.root.route }
         scope.launch {
-            runCatching { savingOrder.withLock { pds.setPinnedOrder(routes) } }.onFailure {
-                Log.w(TAG, "feed order not saved", it)
+            try {
+                savingOrder.withLock { pds.setPinnedOrder(routes) }
+                quietly { pds.preferences() }?.let { if (account.preferences != null) account.preferences = it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "feed order not saved", failure)
                 say("Couldn't save the order")
-                refresh(account)
+                followPinned(account)
             }
         }
     }
@@ -590,7 +675,7 @@ class AppModel(private val context: Context) {
         next.change()
         if (next == tabs) return
         tabs = next
-        scope.launch(Dispatchers.IO) { tabsFile.write(next) }
+        tabsFile.keep(next, scope)
     }
 
     fun changeDrafts(change: DraftList.() -> Unit) {
@@ -599,18 +684,43 @@ class AppModel(private val context: Context) {
         next.change()
         if (next == old) return
         drafts = next
-        scope.launch(Dispatchers.IO) { draftsFile.write(next) }
+        draftsFile.keep(next, scope)
         draftSyncing.noticeChanges(old, next)
+        // Sent, or thrown away: nothing more is done for it.
+        letGoOfWriters { next.drafts[it.id] == null }
     }
 
-    /** A draft's pictures and video let go of: it's gone. */
-    fun forgetFiles(draft: social.parfait.kit.Draft) {
-        for (image in draft.images) {
-            draftFiles.delete(image.id)
-            draftFiles.delete(image.original)
-        }
-        draft.video?.let { draftFiles.delete(it.id) }
+    /** What's being written lately, by draft and account: kept past its bar, so what's on its way (a post, a video) carries on. */
+    private val writers = mutableMapOf<Pair<String, String>, Writer>()
+
+    /** A draft's writer: the one it has already, or a new one; one it had as another account let go of. */
+    fun writer(id: String, account: AccountContext, replyTo: PostView?): Writer {
+        letGoOfWriters { it.id == id && it.account !== account && !it.sending }
+        return writers.getOrPut(id to account.did) { Writer(this, account, id, replyTo) }.apply { sync() }
     }
+
+    private fun letGoOfWriters(which: (Writer) -> Boolean) {
+        val gone = writers.filterValues(which)
+        writers.keys.removeAll(gone.keys)
+        gone.values.forEach(Writer::letGo)
+    }
+
+    /** Whether there's something in a draft to keep, pictures still being made ready for it included. */
+    fun hasSomething(id: String): Boolean = drafts.worthKeeping(id) || writers.values.any { it.id == id && it.preparingAny }
+
+    /** Whether a draft's on its way out. */
+    fun isSending(id: String): Boolean = writers.values.any { it.id == id && it.sending }
+
+    /** Drafts with nothing in them let go of, but for one whose pictures are still being made ready. */
+    fun pruneDrafts() {
+        if (writers.values.none { it.preparingAny }) changeDrafts { prune() }
+    }
+
+    /** Told how a post went, from wherever it was sent: what's on screen (see ParfaitRoot) says so. */
+    var whenSent: (Sending) -> Unit = {}
+
+    /** A draft's pictures and video let go of: it's gone. */
+    fun forgetFiles(draft: Draft) = draft.files.forEach(draftFiles::delete)
 
     /** Keeps a search among the account's recent ones: at the top, once, the oldest let go past six. */
     fun searched(account: String, words: String) {
@@ -640,7 +750,7 @@ class AppModel(private val context: Context) {
 
     private fun keepRecentPeople(next: Map<String, List<RecentPerson>>) {
         recentPeople = next
-        scope.launch(Dispatchers.IO) { recentPeopleFile.write(next) }
+        recentPeopleFile.keep(next, scope)
     }
 
     /**
@@ -651,13 +761,13 @@ class AppModel(private val context: Context) {
         val ids = seenPages[account].orEmpty()
         val next = seenPages + (account to (ids.filter { it != id } + id).takeLast(MOST_SEEN))
         seenPages = next
-        scope.launch(Dispatchers.IO) { seenFile.write(next) }
+        seenFile.keep(next, scope)
         return id in ids
     }
 
     private fun keepRecent(next: Map<String, List<String>>) {
         recentSearches = next
-        scope.launch(Dispatchers.IO) { recentFile.write(next) }
+        recentFile.keep(next, scope)
     }
 
     /**
@@ -673,6 +783,11 @@ class AppModel(private val context: Context) {
 
     /** Opens a page over the one in front, in its tab. */
     fun push(route: Route, title: String, image: String? = null) = changeTabs { push(Page(route, title, image)) }
+
+    /** The same, once something's been asked first: not if another account's come to the front meanwhile, as it'd open as that one. */
+    fun pushAs(account: AccountContext, route: Route, title: String, image: String? = null) {
+        if (front === account) push(route, title, image)
+    }
 
     /** Something thrown away here, a list or a starter pack: each tab back to before its page, or closed if it began there. */
     fun gone(route: Route) = changeTabs {
@@ -701,16 +816,10 @@ class AppModel(private val context: Context) {
                 pages.emit(SignInPage(pending.url))
             } catch (error: Exception) {
                 Log.w(TAG, "sign-in: $error", error)
-                signInError = trouble(error)
+                signInError = trouble(error, "Couldn't sign in.")
                 signingIn = false
             }
         }
-    }
-
-    /** What went wrong signing in, in words: the network's own errors name hosts and sockets. */
-    private fun trouble(error: Exception): String = when (error) {
-        is IOException -> "Couldn't reach the server. Check the connection and try again."
-        else -> error.message ?: "Couldn't sign in."
     }
 
     /** Finishes a sign-in with the address the person was sent back to. */
@@ -745,14 +854,15 @@ class AppModel(private val context: Context) {
                 changeTabs {
                     // The guest's tabs go once someone's signed in: Discover is a feed of theirs to pin.
                     if (accounts.size == 1) removeAccount(TabList.GUEST)
-                    setPinned(listOf(PinnedFeed.FOLLOWING), data.did)
+                    // Until its own pinned feeds are read; one signed in again keeps the tabs it had.
+                    if (ordered(data.did).isEmpty()) setPinned(listOf(PinnedFeed.FOLLOWING), data.did)
                     activateLast(data.did)
                 }
                 arrivals.emit(data.did)
                 refresh(account)
             } catch (error: Exception) {
                 Log.w(TAG, "sign-in: $error", error)
-                signInError = trouble(error)
+                signInError = trouble(error, "Couldn't sign in.")
                 // Refused, or untrustworthy: that sign-in's over, and its key goes. An answer to another sign-in, or
                 // one lost on the way, leaves it to be finished still.
                 if (error is OAuthError && error !is OAuthError.OtherSignIn) withContext(NonCancellable + Dispatchers.IO) { dropPending() }
@@ -786,16 +896,17 @@ class AppModel(private val context: Context) {
 
     private fun keepAccountOrder() = keeping.set(ACCOUNT_ORDER_KEY, accounts.joinToString(",") { it.did })
 
+    /** Signs an account out: off this phone at once, whatever the network does; then the servers are told, as it. */
     fun signOut(account: AccountContext) {
-        scope.launch {
-            account.session?.signOut()
-            accounts = accounts.filter { it.did != account.did }
-            keepAccountOrder()
-            changeTabs {
-                removeAccount(account.did)
-                if (accounts.isEmpty()) setPinned(listOf(PinnedFeed.DISCOVER), TabList.GUEST)
-            }
+        account.session?.leave()
+        accounts = accounts.filter { it.did != account.did }
+        keepAccountOrder()
+        pageStates.keys.filter { it.startsWith("${account.did} ") }.forEach(pageStates::remove)
+        changeTabs {
+            removeAccount(account.did)
+            if (accounts.isEmpty()) setPinned(listOf(PinnedFeed.DISCOVER), TabList.GUEST)
         }
+        scope.launch { quietly { account.session?.signOut() } }
     }
 
     companion object {

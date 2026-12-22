@@ -52,7 +52,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -337,7 +336,6 @@ internal fun BoxScope.TabsPanel(
     }
 }
 
-
 /** What the panel does with a pinned feed's tab held and slid: lifted, moved by a finger, let go; or a step up or down. */
 private interface PinnedMoves {
     fun lift(tab: Tab)
@@ -400,13 +398,19 @@ private fun TabRow(
         is Route.FeedList -> "list" to route.uri
         else -> null
     }?.takeIf { tab.pinned && !owner.isGuest }
-    val scope = rememberCoroutineScope()
     fun unpin() {
         val (kind, uri) = savedAs ?: return
-        scope.launch {
-            runCatching { (owner.pds ?: owner.client).setPinned(kind, uri, false) }
-                .onSuccess { model.refresh(owner); say("Unpinned") }
-                .onFailure { say("Couldn't unpin it") }
+        // Carried through as the panel goes.
+        model.act {
+            try {
+                owner.repo.setPinned(kind, uri, false)
+                model.followPinned(owner)
+                say("Unpinned")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                say("Couldn't unpin it")
+            }
         }
     }
     // Two side by side only when asked for, by holding the one to have beside; either of the two, held, to have it alone
@@ -492,7 +496,7 @@ private fun TabRow(
         if (!tab.pinned && !model.leftHanded) {
             IconButton({ model.changeTabs { close(tab.id) } }) { Icon(Icons.Close, "Close tab", Modifier.size(20.dp), tint = colors.faint) }
         }
-        DropdownMenu(holding, { holding = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+        Menu(holding, { holding = false }) {
             if (!sideways) Unit
             else if (two && (active || beside)) {
                 DropdownMenuItem(
@@ -619,10 +623,7 @@ private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> 
                         )
                         if (news) {
                             // On the ring's corner, as the iOS app has it, rimmed in the panel's colour.
-                            Box(
-                                Modifier.align(Alignment.TopEnd).offset(x = (-1).dp, y = 1.dp).size(12.dp).background(colors.lifted, CircleShape)
-                                    .padding(1.5.dp).background(colors.gold, CircleShape),
-                            )
+                            NewsDot(Modifier.align(Alignment.TopEnd).offset(x = (-1).dp, y = 1.dp), 12.dp)
                         }
                     }
                 }
@@ -638,7 +639,7 @@ private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> 
         }
         if (!account.isGuest) {
             Row(
-                Modifier.padding(start = 8.dp).height(44.dp).clip(CircleShape).background(colors.ink.copy(alpha = 0.06f))
+                Modifier.padding(start = 8.dp).heightIn(min = 44.dp).clip(CircleShape).background(colors.ink.copy(alpha = 0.06f))
                     .clickable(onClickLabel = "Settings", onClick = settings).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -648,7 +649,6 @@ private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> 
         }
     }
 }
-
 
 /**
  * A page by its picture, or by its sign in muted where it has none, as the iOS app's tab rows show it: someone's picture

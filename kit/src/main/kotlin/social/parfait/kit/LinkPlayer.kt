@@ -44,13 +44,14 @@ data class LinkPlayer(val src: String, val site: String, val shape: Shape) {
         private val digits = Regex("[0-9]+")
         private val clock = Regex("(?:([0-9]+)h)?(?:([0-9]+)m)?(?:([0-9]+)s)?")
 
-        /** "90", "90s", "1m30s", "1h2m3s": seconds. */
+        /** "90", "90s", "1m30s", "1h2m3s": seconds. Numbers no video is as long as count as none: a link can say anything. */
         fun seconds(time: String?): Int {
-            if (time.isNullOrEmpty()) return 0
+            if (time.isNullOrEmpty() || time.length > 15) return 0
             if (digits.matches(time)) return time.toIntOrNull() ?: 0
             val match = clock.matchEntire(time) ?: return 0
             val (h, m, s) = match.destructured
-            return (h.toIntOrNull() ?: 0) * 3600 + (m.toIntOrNull() ?: 0) * 60 + (s.toIntOrNull() ?: 0)
+            val seconds = (h.toLongOrNull() ?: 0) * 3600 + (m.toLongOrNull() ?: 0) * 60 + (s.toLongOrNull() ?: 0)
+            return if (seconds in 0..Int.MAX_VALUE) seconds.toInt() else 0
         }
 
         /** A YouTube video, from youtube-nocookie.com, which leaves no cookies until it plays. */

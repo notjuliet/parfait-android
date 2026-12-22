@@ -64,25 +64,6 @@ data class MediaTile(
     }
 }
 
-object Masonry {
-    /**
-     * Items in columns, as a wall: each in turn into the shortest column so far, so they read about left to right,
-     * in order; more added go under, and none above moves.
-     */
-    fun <T> columns(items: List<T>, count: Int, height: (T) -> Double): List<List<T>> {
-        val columns = List(maxOf(1, count)) { mutableListOf<T>() }
-        val heights = DoubleArray(columns.size)
-        for (item in items) {
-            // The shortest, the first of any as short (to a hair: heights add up unevenly).
-            var at = 0
-            for (index in 1 until heights.size) if (heights[index] < heights[at] - 0.001) at = index
-            columns[at] += item
-            heights[at] += height(item)
-        }
-        return columns
-    }
-}
-
 /**
  * How several pictures are laid out as a strip that unrolls sideways: each at its own shape, all the same height,
  * the next one peeking in at the edge. When they all fit side by side, there's nothing to scroll; when they nearly

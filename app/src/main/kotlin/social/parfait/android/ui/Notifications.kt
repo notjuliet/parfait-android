@@ -26,10 +26,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +61,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
+import social.parfait.android.trouble
+import social.parfait.kit.Embed
 import social.parfait.kit.MediaTile
 import social.parfait.kit.NotificationFilter
 import social.parfait.kit.NotificationRow
@@ -70,15 +70,15 @@ import social.parfait.kit.PostModeration
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
 import social.parfait.kit.RichText
-import social.parfait.kit.markNotificationsSeen
 import social.parfait.kit.notifications
-import social.parfait.kit.quietly
 
 /** The account's notifications, a list for each kind, as they were left; the full one read is seen, and the dot goes out. */
 class NotificationsState {
     class Listing {
         var rows by mutableStateOf<List<NotificationRow>>(emptyList())
         var failure by mutableStateOf<String?>(null)
+        /** Whether reading on from its end failed: tried again when asked. */
+        var stuck by mutableStateOf(false)
         var started by mutableStateOf(false)
         /** Being read ahead, before it's shown (see prepare). */
         var preparing by mutableStateOf(false)
@@ -118,7 +118,7 @@ class NotificationsState {
             listing.started = false
             throw cancelled
         } catch (failure: Exception) {
-            listing.failure = failure.message ?: "Couldn't load notifications."
+            listing.failure = trouble(failure, "Couldn't load notifications.")
         } finally {
             listing.preparing = false
         }
@@ -144,16 +144,13 @@ class NotificationsState {
                 listing.ended = page.cursor == null
             }
             if (filter != NotificationFilter.ALL) return
-            account.readNotifications()
-            // Seen up to the newest listed, a millisecond past it, and no further: one counted as new a moment before
-            // it's in the list would never show as new.
-            page.newest?.let { newest -> quietly { account.client.markNotificationsSeen(newest.plusMillis(1)) } }
+            account.readNotifications(page.newest)
         } catch (cancelled: CancellationException) {
             // The page left the screen meanwhile: not a failure, and read again when it's back.
             listing.started = false
             throw cancelled
         } catch (failure: Exception) {
-            listing.failure = failure.message ?: "Couldn't load notifications."
+            listing.failure = trouble(failure, "Couldn't load notifications.")
         } finally {
             loading = false
         }
@@ -166,13 +163,19 @@ class NotificationsState {
         val cursor = listing.cursor ?: return
         if (loading || loadingMore || listing.ended) return
         loadingMore = true
+        listing.stuck = false
         try {
             val page = account.client.notifications(filter, cursor, did, account.moderation)
+            // Read again from the top meanwhile: this isn't what comes after it.
+            if (listing.cursor != cursor) return
             val have = listing.rows.map { it.id }.toSet()
             listing.rows = listing.rows + page.rows.filter { it.id !in have }
             listing.cursor = page.cursor
             listing.ended = page.cursor == null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
+            listing.stuck = true
         } finally {
             loadingMore = false
         }
@@ -206,7 +209,7 @@ private val NotificationRow.Reason.symbol: ImageVector
         NotificationRow.Reason.REPOST, NotificationRow.Reason.REPOST_VIA_REPOST, NotificationRow.Reason.MANY_REPOST -> Icons.Repost
         NotificationRow.Reason.FOLLOW, NotificationRow.Reason.FOLLOW_BACK -> Icons.Followed
         NotificationRow.Reason.CONTACT_MATCH -> Icons.Contact
-            NotificationRow.Reason.STARTER_PACK_JOINED -> Icons.StarterPack
+        NotificationRow.Reason.STARTER_PACK_JOINED -> Icons.StarterPack
         NotificationRow.Reason.REPLY, NotificationRow.Reason.THREAD_REPLY -> Icons.Reply
         NotificationRow.Reason.MENTION -> Icons.Mention
         NotificationRow.Reason.QUOTE -> Icons.Quote
@@ -263,26 +266,19 @@ fun NotificationsScreen(state: NotificationsState, actions: PostActions, interac
         snapshotFlow { state.loading || listing.preparing }.first { !it }
         if (!listing.started || (state.filter == NotificationFilter.ALL && account.unread > 0)) state.refresh(account)
     }
-    val nearEnd by remember(listing) {
-        derivedStateOf {
-            val info = listing.list.layoutInfo
-            info.totalItemsCount > 0 && (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 5
-        }
-    }
-    LaunchedEffect(nearEnd, listing) { if (nearEnd) state.more(account) }
+    val scrolled = remember(listing) { Scrolled(listing.list) }
+    ReadsOn(scrolled, 5, { listing.rows.size.takeIf { !state.loading && !state.loadingMore && !listing.stuck } }) { state.more(account) }
     Box(Modifier.fillMaxSize()) {
         Refreshing(
             state.loading && listing.rows.isNotEmpty(), { state.refresh(account) },
-            atTop = { listing.list.atTop() }, toTop = { listing.list.animateScrollToItem(0) },
+            scrolled = scrolled,
+            hasNew = { state.filter == NotificationFilter.ALL && account.unread > 0 },
         ) {
             if (listing.rows.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     val failure = listing.failure
                     when {
-                        failure != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(failure, style = MaterialTheme.typography.bodyMedium, color = colors.muted, textAlign = TextAlign.Center)
-                            TextButton({ scope.launch { state.refresh(account) } }) { Text("Try again") }
-                        }
+                        failure != null -> TryAgain(failure) { scope.launch { state.refresh(account) } }
                         state.loading || listing.preparing || !listing.started -> Waiting()
                         else -> Text(state.filter.empty, style = MaterialTheme.typography.bodyLarge, color = colors.faint, textAlign = TextAlign.Center)
                     }
@@ -304,10 +300,9 @@ fun NotificationsScreen(state: NotificationsState, actions: PostActions, interac
                         }
                     }
                 }
-                if (state.loadingMore) {
-                    item("more") {
-                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { Waiting() }
-                    }
+                if (state.loadingMore) item("more") { OnItsWay() }
+                if (listing.stuck) {
+                    item("stuck") { TryAgain("Couldn't load more.", Modifier.fillMaxWidth().padding(16.dp)) { scope.launch { state.more(account) } } }
                 }
             }
         }
@@ -430,9 +425,9 @@ private fun shown(post: PostView): Line? {
     val words = RichText.plainLine(post.record.text, post.record.facets)
     if (words.isNotEmpty()) return Line(null, words)
     if (MediaTile.of(post) != null) return null
-    val link = post.embed?.media as? social.parfait.kit.Embed.Link
+    val link = post.embed?.media as? Embed.Link
     if (link != null) return Line(Icons.Link, link.external.title.ifEmpty { link.external.host ?: link.external.uri })
-    val quoted = (post.embed?.quote as? social.parfait.kit.Embed.Quote.Post)?.post ?: return null
+    val quoted = (post.embed?.quote as? Embed.Quote.Post)?.post ?: return null
     val theirs = RichText.plainLine(quoted.record.text, quoted.record.facets)
     return Line(Icons.SectionQuotes, quoted.author.name + if (theirs.isEmpty()) "" else ": $theirs")
 }
@@ -479,11 +474,10 @@ private fun Faces(authors: List<ProfileBasic>, actions: PostActions, modifier: M
     val paper = Parfait.colors.paper
     Box(modifier.height(31.dp)) {
         authors.take(7).forEachIndexed { index, who ->
-            Avatar(
-                who.avatar, 28,
-                modifier = Modifier.padding(start = (24 * index).dp).border(1.5.dp, paper, CircleShape)
-                    .roundClickable(28) { actions.openProfile(who) },
-                live = who.liveNow() != null, name = who.name,
+            PersonPicture(
+                who, 28,
+                Modifier.padding(start = (24 * index).dp).border(1.5.dp, paper, CircleShape).roundClickable(28, who.name) { actions.openProfile(who) },
+                live = who.liveNow() != null,
             )
         }
     }

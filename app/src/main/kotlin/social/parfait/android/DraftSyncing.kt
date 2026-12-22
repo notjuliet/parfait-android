@@ -30,7 +30,7 @@ import social.parfait.kit.updateDraft
 /**
  * Drafts kept on Bluesky as well as here, as the web and the iOS app keep them (see [DraftSync]), so they follow the
  * account to Bluesky's app and back. Each new post or quote changed here is sent once it rests; one sent or thrown away is
- * taken off Bluesky too; one put back goes there again. Brought together with Bluesky's as the app starts and as the
+ * taken off Bluesky too; one put back is made there again. Brought together with Bluesky's as the app starts and as the
  * drafts are looked at. Replies stay here alone.
  *
  * Used from the main thread alone.
@@ -85,42 +85,38 @@ class DraftSyncing(private val model: AppModel, private val keeping: Keeping, pr
             if (carriedFrom != null) {
                 val had = was.first().remoteId
                 if (had != null && client(carriedFrom) != null) forget(carriedFrom, had)
-                if (client(then.first().account) != null) schedule(id, fresh = true)
+                if (client(then.first().account) != null) schedule(id)
                 continue
             }
             val account = (then.firstOrNull() ?: was.first()).account
             if (client(account) == null) continue
-            val remoteId = then.firstOrNull()?.remoteId
-            when {
-                then.isEmpty() -> {
-                    resting.remove(id)?.cancel()
-                    val had = was.firstOrNull()?.remoteId
-                    if (had != null && had !in droppedThere) forget(account, had)
-                }
-                // Put back by Undo after being taken off there: made there again.
-                was.isEmpty() && remoteId != null && remoteId in gone(account) -> schedule(id, fresh = true)
-                now.changedHere(id, device) -> schedule(id)
+            if (then.isEmpty()) {
+                resting.remove(id)?.cancel()
+                val had = was.firstOrNull()?.remoteId
+                if (had != null && had !in droppedThere) forget(account, had)
+            } else if (now.changedHere(id, device)) {
+                schedule(id)
             }
         }
     }
 
-    private fun schedule(id: String, fresh: Boolean = false) {
+    private fun schedule(id: String) {
         resting.remove(id)?.cancel()
         resting[id] = scope.launch {
             delay(1_500)
             resting.remove(id)
-            sending.getOrPut(id) { Mutex() }.withLock { send(id, fresh) }
+            sending.getOrPut(id) { Mutex() }.withLock { send(id) }
         }
     }
 
     /** Sends a draft as it is now: made on Bluesky, changed there, or taken off once there's nothing in it. */
-    private suspend fun send(id: String, fresh: Boolean) {
+    private suspend fun send(id: String) {
         val drafts = model.drafts
         val draft = drafts[id] ?: return
         val client = client(draft.account) ?: return
         val remote = DraftSync.remote(id, drafts, device) ?: return
         val sent = DraftSync.fingerprint(remote)
-        if (!fresh && sent == draft.syncedAs) return
+        if (sent == draft.syncedAs) return
         try {
             if (!drafts.worthKeeping(id)) {
                 val remoteId = draft.remoteId ?: return
@@ -130,7 +126,7 @@ class DraftSyncing(private val model: AppModel, private val keeping: Keeping, pr
                 Log.d(TAG, "empty draft taken off Bluesky")
                 return
             }
-            var remoteId = if (fresh) null else draft.remoteId
+            var remoteId = draft.remoteId
             if (remoteId != null) {
                 try {
                     client.updateDraft(remoteId, remote)
@@ -160,6 +156,11 @@ class DraftSyncing(private val model: AppModel, private val keeping: Keeping, pr
                 keepGone(draft.account, gone(draft.account) + remoteId)
                 quietly { client.deleteDraft(remoteId) }
                 return
+            }
+            // Thrown away and put back while it went: that copy's been taken off, so another's made.
+            if (remoteId in gone(draft.account)) {
+                model.changeDrafts { update(id) { it.copy(remoteId = null, syncedAt = null, syncedAs = null) } }
+                return schedule(id)
             }
             model.changeDrafts { update(id) { it.copy(remoteId = remoteId, syncedAt = Instant.now(), syncedAs = sent) } }
             Log.d(TAG, "draft kept on Bluesky: $remoteId")
@@ -202,6 +203,8 @@ class DraftSyncing(private val model: AppModel, private val keeping: Keeping, pr
     suspend fun refresh(account: AccountContext) {
         if (account.isGuest) return
         val client = account.client
+        // Those there already: one that gets there while it's asked won't be in the answer.
+        val before = model.drafts.drafts.values.mapNotNull { it.remoteId }.toSet()
         val views = try {
             client.remoteDrafts()
         } catch (cancelled: CancellationException) {
@@ -220,7 +223,7 @@ class DraftSyncing(private val model: AppModel, private val keeping: Keeping, pr
         val quotes = if (uris.isEmpty()) emptyMap() else (quietly { client.posts(uris) } ?: emptyList()).associate { it.uri to Draft.Quoted.of(it) }
         var outcome = DraftSync.Outcome()
         model.changeDrafts {
-            outcome = merge(views, account.did, gone, device, quotes)
+            outcome = merge(views, account.did, gone, device, before, quotes)
             // Gone from Bluesky already: nothing to take off there as they go here.
             droppedThere += outcome.dropped.mapNotNull { it.remoteId }
         }

@@ -1,5 +1,6 @@
 package social.parfait.android.ui
 
+import android.content.ClipData
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -8,13 +9,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,8 +32,12 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -65,6 +71,21 @@ import social.parfait.kit.Times
 import social.parfait.kit.block
 import social.parfait.kit.like
 
+/** Words to be picked out and copied, as they were written: without the marks put among them to keep a few on one line. */
+@Composable
+fun Copyable(words: @Composable () -> Unit) {
+    val clipboard = LocalClipboard.current
+    val plain = remember(clipboard) {
+        object : Clipboard by clipboard {
+            override suspend fun setClipEntry(clipEntry: ClipEntry?) {
+                val copied = clipEntry?.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.text
+                clipboard.setClipEntry(if (copied == null) clipEntry else ClipEntry(ClipData.newPlainText("Post", RichText.rebroken(copied.toString()))))
+            }
+        }
+    }
+    CompositionLocalProvider(LocalClipboard provides plain) { SelectionContainer(content = words) }
+}
+
 /** A post's words as they're shown: links, mentions and tags tappable, formatting as it's meant, spoilers covered until tapped. */
 @Composable
 fun RichTextView(
@@ -92,8 +113,10 @@ fun RichTextView(
                 is RichTextChunk.Words -> {
                     // Times written with their zone, where they are in what's shown: underlined, dotted, and tapped, when
                     // each is on the reader's own clocks.
-                    val times = mutableListOf<Pair<IntRange, java.time.Instant>>()
-                    val shown = buildAnnotatedString {
+                    val times = mutableListOf<Pair<IntRange, Instant>>()
+                    // As it's shown; or, `aloud`, as TalkBack reads it: a covered spoiler said to be one, not read out.
+                    fun words(aloud: Boolean) = buildAnnotatedString {
+                        var timed = 0
                         for (piece in chunk.pieces) {
                             val style = SpanStyle(
                                 fontWeight = if (FormatKind.BOLD in piece.kinds) FontWeight.SemiBold else null,
@@ -114,7 +137,7 @@ fun RichTextView(
                             if (spoiler != null && spoiler !in shownSpoilers) {
                                 // Covered: its words the colour of what's over them, until tapped.
                                 withLink(LinkAnnotation.Clickable("spoiler$spoiler") { shownSpoilers = shownSpoilers + spoiler }) {
-                                    withStyle(style.merge(SpanStyle(color = colors.line, background = colors.line))) { append(piece.text) }
+                                    withStyle(style.merge(SpanStyle(color = colors.line, background = colors.line))) { append(if (aloud) "Spoiler" else piece.text) }
                                 }
                                 continue
                             }
@@ -125,12 +148,12 @@ fun RichTextView(
                             }
                             if (feature is Facet.Feature.Time) {
                                 // In the post's ink, not a link's gold: words like the rest, with more to them.
-                                val at = times.size
+                                val at = timed++
                                 val start = length
                                 withLink(LinkAnnotation.Clickable("time$at", TextLinkStyles(SpanStyle(color = colors.ink))) { shownTime = at }) {
                                     withStyle(style) { append(piece.text) }
                                 }
-                                times += (start until length) to feature.moment
+                                if (!aloud) times += (start until length) to feature.moment
                                 continue
                             }
                             val link = LinkAnnotation.Clickable(feature.toString(), TextLinkStyles(SpanStyle(color = colors.goldInk))) {
@@ -148,10 +171,13 @@ fun RichTextView(
                             }
                         }
                     }
+                    val shown = words(aloud = false)
+                    val covered = chunk.pieces.any { piece -> piece.spoiler.let { it != null && it !in shownSpoilers } }
+                    val said = if (covered) words(aloud = true).let { spoken -> Modifier.semantics { this.text = spoken } } else Modifier
                     if (times.isEmpty()) {
-                        Text(shown, style = style, color = style.color.takeOrElse { colors.ink }, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+                        Text(shown, said, style = style, color = style.color.takeOrElse { colors.ink }, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
                     } else {
-                        TimedWords(shown, times, shownTime, { shownTime = it }, style, maxLines)
+                        TimedWords(shown, times, shownTime, { shownTime = it }, style, maxLines, said)
                     }
                 }
             }
@@ -166,14 +192,15 @@ fun RichTextView(
  */
 @Composable
 private fun TimedWords(
-    shown: AnnotatedString, times: List<Pair<IntRange, java.time.Instant>>, open: Int?, choose: (Int?) -> Unit, style: TextStyle, maxLines: Int,
+    shown: AnnotatedString, times: List<Pair<IntRange, Instant>>, open: Int?, choose: (Int?) -> Unit, style: TextStyle, maxLines: Int,
+    modifier: Modifier,
 ) {
     val colors = Parfait.colors
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     Box {
         Text(
             shown,
-            Modifier.drawBehind {
+            modifier.drawBehind {
                 val laid = layout ?: return@drawBehind
                 for ((range, _) in times) dottedUnderline(laid, range, colors.muted)
             },
@@ -221,7 +248,7 @@ private class AboveOrBelow(private val words: Rect) : PopupPositionProvider {
 
 /** When a moment is on the reader's own clocks, and how far off it is from now. */
 @Composable
-private fun LocalTimeCard(moment: java.time.Instant) {
+private fun LocalTimeCard(moment: Instant) {
     val colors = Parfait.colors
     val (whenItIs, howFar) = remember(moment) { Times.local(moment) }
     Column(

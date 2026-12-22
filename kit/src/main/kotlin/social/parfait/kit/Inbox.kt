@@ -1,5 +1,6 @@
 package social.parfait.kit
 
+import java.nio.ByteBuffer
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -62,7 +63,7 @@ object Translation {
             val start = facet.index.byteStart
             val end = facet.index.byteEnd
             if (start < 0 || end > bytes.size || start >= end) return@mapNotNull null
-            val text = runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes, start, end - start)).toString() }.getOrNull()
+            val text = runCatching { Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, start, end - start)).toString() }.getOrNull()
                 ?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             Triple(index, facet, text)
         }

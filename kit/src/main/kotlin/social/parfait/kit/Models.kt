@@ -59,7 +59,7 @@ data class ProfileBasic(
     val live: LiveStatus.Stream? get() = liveStatus?.stream()
 
     /** Their stream at a moment: gone once it's past the time it was set to end. */
-    fun live(now: java.time.Instant): LiveStatus.Stream? = liveStatus?.stream(now)
+    fun live(now: Instant): LiveStatus.Stream? = liveStatus?.stream(now)
 
     /**
      * Whether they take messages from an account: from everyone, or from those they follow (Bluesky's default,
@@ -193,7 +193,6 @@ data class PostSubscription(val post: Boolean, val reply: Boolean) {
     companion object {
         val NONE = PostSubscription(post = false, reply = false)
         val POSTS = PostSubscription(post = true, reply = false)
-        val POSTS_AND_REPLIES = PostSubscription(post = true, reply = true)
     }
 }
 

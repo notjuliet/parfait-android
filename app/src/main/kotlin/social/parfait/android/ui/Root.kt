@@ -5,6 +5,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.animation.core.Spring
@@ -84,7 +86,9 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -94,8 +98,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -132,14 +138,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
+import java.time.Instant
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
 import social.parfait.android.AppModel
 import social.parfait.android.Arrival
+import social.parfait.android.Sending
 import social.parfait.kit.Bluesky
 import social.parfait.kit.Compose
 import social.parfait.kit.Draft
@@ -152,7 +162,6 @@ import social.parfait.kit.Route
 import social.parfait.kit.Tab
 import social.parfait.kit.TabList
 import social.parfait.kit.arrived
-import social.parfait.kit.conversations
 import social.parfait.kit.post
 import social.parfait.kit.quietly
 import social.parfait.kit.whyCantReply
@@ -166,11 +175,9 @@ fun ParfaitRoot(model: AppModel) {
     }
     val tab = model.tabs.activeTab
     val account = model.front
-    // What's been done here as each account, kept as long as the app's open: shared by its panes, its menus and its writing.
-    val interactionsBy = remember { mutableMapOf<String, Interactions>() }
-    fun interactionsFor(did: String): Interactions = interactionsBy.getOrPut(did) { Interactions() }
-    val interactions = interactionsFor(account.did)
     var tabsOpen by remember { mutableStateOf(false) }
+    // The accounts, risen in the bar's place: put away by Back, a tap on the page, or picking one.
+    var accountsUp by remember { mutableStateOf(false) }
     var signInOpen by remember { mutableStateOf(false) }
     // Signed in: the sheet asking for a handle goes too. (Turned down or gone wrong, it stays, to try again.)
     LaunchedEffect(model) { model.signedIn.collect { signInOpen = false } }
@@ -188,6 +195,11 @@ fun ParfaitRoot(model: AppModel) {
     val stage = remember { Stage() }
     stage.autoplay = model.autoplay
     stage.generatedAlt = model.generatedAlt
+
+    val farDown = remember { FarDown() }
+
+    // How far up what's said stands, in dp: over the bar and what's over it (its row, the new post button), covering neither.
+    var noticeFoot by remember { mutableIntStateOf(0) }
 
     /** Said briefly at the foot of the screen; with View, which opens it, where there's a post to go to. */
     fun tell(words: String, view: PostView? = null, action: Pair<String, () -> Unit>? = null, otherwise: (() -> Unit)? = null) {
@@ -254,11 +266,21 @@ fun ParfaitRoot(model: AppModel) {
         writing = if (open.draft == null && open.replyTo == null) open.copy(draft = UUID.randomUUID().toString()) else open
     }
 
+    /** What the round button writes: on a thread, a reply to the post it's open on, where it takes any; else a new post. */
+    fun writeFrom(thread: PostView?) {
+        when {
+            thread == null -> write(Writing())
+            thread.viewer?.replyDisabled == true -> tell("Replies are limited on this post")
+            else -> replying = thread
+        }
+    }
+
     /** Put away: what's written kept in Drafts, said so, with a way to throw it away. */
     fun putAwayWriting() {
         val id = writing?.draft ?: return
         writing = null
-        if (model.drafts.worthKeeping(id)) tell("Saved to drafts", action = "Discard" to { throwAwayDraft(id) })
+        // On its way, it isn't put away for later: how it went is said.
+        if (!model.isSending(id) && model.hasSomething(id)) tell("Saved to drafts", action = "Discard" to { throwAwayDraft(id) })
     }
 
     /** Put away: what's written kept for the post, said so, with a way to throw it away. */
@@ -266,7 +288,7 @@ fun ParfaitRoot(model: AppModel) {
         val post = replying ?: return
         replying = null
         val id = Draft.replyId(post.uri)
-        if (model.drafts.worthKeeping(id)) {
+        if (!model.isSending(id) && model.hasSomething(id)) {
             tell("Reply saved", action = "Discard" to { throwAwayDraft(id) })
         }
     }
@@ -279,7 +301,7 @@ fun ParfaitRoot(model: AppModel) {
         // The count it's liked against, as it's seen here.
         val base = post.likeCount
         model.act {
-            val done = interactionsFor(other.did).toggleLikeSeenElsewhere(post, other)
+            val done = other.interactions.toggleLikeSeenElsewhere(post, other)
             if (done == null) {
                 tell("Couldn't like as $name")
                 return@act
@@ -313,6 +335,11 @@ fun ParfaitRoot(model: AppModel) {
     LaunchedEffect(model.arriving) {
         val arrival = model.arriving ?: return@LaunchedEffect
         model.arriving = null
+        // Whatever's over the page put away: what it opens is on it.
+        tabsOpen = false
+        accountsUp = false
+        typingSearch = null
+        stage.opened = null
         when (arrival) {
             is Arrival.Link -> {
                 val host = Uri.parse(arrival.url).host?.lowercase()?.removePrefix("www.")
@@ -330,16 +357,11 @@ fun ParfaitRoot(model: AppModel) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             // Chats follow their log, a small question that says when to read the list again; notifications are asked for.
             for (each in model.accounts) {
-                val chat = each.chat ?: continue
+                val chats = each.chats ?: continue
                 val following = each.following ?: continue
                 launch {
-                    suspend fun check() = quietly {
-                        val (chats, _) = chat.conversations(false)
-                        val (requests, _) = chat.conversations(true)
-                        each.chatUnread = unreadChats(chats + requests, each.did)
-                    }
-                    check()
-                    following.follow(30_000) { logs -> if (following.changesList(logs)) launch { check() } }
+                    chats.check()
+                    following.follow(30_000) { logs -> if (following.changesList(logs)) launch { chats.check() } }
                 }
             }
             while (true) {
@@ -350,26 +372,59 @@ fun ParfaitRoot(model: AppModel) {
     }
 
     /** Something sent: a reply counted on the post it answers at once; then said once Bluesky has it. */
-    fun afterSending(answered: PostView?, sent: RecordRef, carriedTo: AccountContext? = null, quoted: String? = null) {
-        val from = carriedTo ?: account
-        val noted = interactions
+    fun afterSending(sending: Sending, sent: RecordRef) {
+        val from = sending.writer.account
+        val page = sending.page
+        // Sent as another of yours than the page's: said whose it went as, as the iOS app does.
+        val carried = from.did != page.did
+        val answered = sending.writer.replyTo
+        val noted = page.interactions
         if (answered != null) noted.noteReply(sent.uri, answered.uri, had = noted.replyCount(answered))
         // Answered or quoted, a post from a feed that asks: told, as the account it was seen as.
-        answered?.let { account.telling?.interacted(it.uri, FeedEvent.REPLY) }
-        quoted?.let { account.telling?.interacted(it, FeedEvent.QUOTE) }
+        answered?.let { page.telling?.interacted(it.uri, FeedEvent.REPLY) }
+        sending.quoted?.let { page.telling?.interacted(it, FeedEvent.QUOTE) }
         // Said once Bluesky has it, as the iOS app does: a new post's then at the top of Following, a reply under the
         // post it answers, and View opens it. Said without View if it's slow to come.
         model.act {
             val made = from.client.arrived(sent.uri)
-            // Sent as another of yours than the page's: said whose it went as, as the iOS app does.
             if (answered == null) {
                 made?.let { model.posted(it, from) }
-                tell(if (carriedTo == null) "Posted" else "Posted as ${carriedTo.name}", made)
+                tell(if (carried) "Posted as ${from.name}" else "Posted", made)
             } else {
                 made?.let { noted.noteSent(it, under = answered.uri) }
-                tell(if (carriedTo == null) "Reply sent" else "Replied as ${carriedTo.name}", made)
+                tell(if (carried) "Replied as ${from.name}" else "Reply sent", made)
             }
         }
+    }
+
+    // A post on its way carries on whatever's open: its bar goes once it's sent, if it's still the one there; not sent, with
+    // its bar gone, that's said, with a way back to it.
+    val whenSent by rememberUpdatedState { sending: Sending ->
+        val writer = sending.writer
+        val replyHere = replying?.let { Draft.replyId(it.uri) } == writer.id
+        val postHere = writing?.draft == writer.id
+        if (sending.ref != null) {
+            if (replyHere) replying = null
+            if (postHere) writing = null
+            afterSending(sending, sending.ref)
+        } else if (!replyHere && !postHere) {
+            val answered = writer.replyTo
+            tell(
+                if (answered != null) "Couldn't send your reply" else "Couldn't post",
+                action = "Open" to {
+                    if (answered == null) write(Writing(draft = writer.id))
+                    else {
+                        writing = null
+                        replying = answered
+                    }
+                },
+            )
+        }
+    }
+    DisposableEffect(model) {
+        val told: (Sending) -> Unit = { whenSent(it) }
+        model.whenSent = told
+        onDispose { if (model.whenSent === told) model.whenSent = {} }
     }
 
     // Room for two side by side: a tablet, or a phone that opens out.
@@ -379,15 +434,12 @@ fun ParfaitRoot(model: AppModel) {
     // apart by, as the iOS app has them.
     val aside = windowWidth >= 600.dp && !(roomy && model.tabs.sideBySide)
 
-    // The accounts, risen in the bar's place: put away by Back, a tap on the page, or picking one.
-    var accountsUp by remember { mutableStateOf(false) }
     BackHandler(enabled = accountsUp) { accountsUp = false }
 
     // Back from one of the account's places, at its first page: to the tab it was come to from. A page back within a tab
     // is the page stack's (see PageStack), followed as it's drawn.
     BackHandler(enabled = tab != null && tab.path.isEmpty() && tab.place != null) {
-        val current = model.tabs.activeTab ?: return@BackHandler
-        model.tabs.cameFrom(current.id)?.let { back -> model.changeTabs { activate(back.id) } }
+        model.tabs.activeTab?.let(model::goBack)
     }
 
     fun openSearch() {
@@ -403,7 +455,7 @@ fun ParfaitRoot(model: AppModel) {
     /** A tap on the page with nothing written: put away, so one opened by mistake goes as easily as it came. */
     fun putAwayIfEmpty() {
         val id = replying?.let { Draft.replyId(it.uri) } ?: writing?.draft ?: return
-        if (model.drafts.worthKeeping(id)) return
+        if (model.hasSomething(id)) return
         if (replying != null) putAwayReply() else putAwayWriting()
     }
 
@@ -440,7 +492,12 @@ fun ParfaitRoot(model: AppModel) {
                 else -> search?.stopEditing()
             }
         }
-        CompositionLocalProvider(LocalToTop provides TopAskHere(model.toTop.count, shown != null && model.toTop.tab == shown.id)) {
+        CompositionLocalProvider(
+            LocalModeration provides here.moderation,
+            LocalToTop provides TopAskHere(model.toTop.count, shown != null && model.toTop.tab == shown.id),
+            // What's over the bar out of the way while the tabs or the accounts rise out of it.
+            LocalOverBarAway provides ((tabsOpen || accountsUp) && front),
+        ) {
             Box(
                 modifier.pointerInput(side, two) {
                     if (!two) return@pointerInput
@@ -450,11 +507,9 @@ fun ParfaitRoot(model: AppModel) {
                     }
                 },
             ) {
-                // What's over the bar out of the way while the tabs or the accounts rise out of it.
-                CompositionLocalProvider(LocalOverBarAway provides ((tabsOpen || accountsUp) && front)) {
                 Scaffold(
                     bottomBar = {
-                        val conversation = (page?.route as? Route.Conversation)?.let { model.pageStates.getOrPut(pageKey!!) { ConversationState(it.id) } as ConversationState }
+                        val conversation = (page?.route as? Route.Conversation)?.let { model.pageStates.getOrPut(pageKey!!) { ConversationState(it.id, here) } as ConversationState }
                         val answering = replying
                         val composing = writing
                         if (answering != null && front) {
@@ -463,17 +518,13 @@ fun ParfaitRoot(model: AppModel) {
                             // Kept as whom it goes: one written as an account no longer signed in goes as the page's.
                             LaunchedEffect(id, from.did) { carryIfElsewhere(id, from) }
                             WritingBar(
-                                model, from, remember(answering) { Writing(replyTo = answering) },
+                                model, from, here, remember(answering) { Writing(replyTo = answering) },
                                 // Back to it: where it's shown, brought into sight; elsewhere, its own page opened.
                                 showPost = {
                                     if (replyRows.intValue > 0) bringBack++
                                     else model.push(Route.Thread(answering.uri), answering.pageTitle, answering.author.avatar)
                                 },
                                 putAway = ::putAwayReply,
-                                sent = { ref ->
-                                    replying = null
-                                    afterSending(answering, ref, from.takeIf { it.did != here.did })
-                                },
                                 others = writeAsOthers(here, from),
                                 carryTo = { other -> model.changeDrafts { carry(id, other.did) } },
                                 cantReply = cantReply(answering, from, here),
@@ -483,13 +534,9 @@ fun ParfaitRoot(model: AppModel) {
                             val from = id?.let { writingFrom(it, here) } ?: here
                             if (id != null) LaunchedEffect(id, from.did) { carryIfElsewhere(id, from) }
                             WritingBar(
-                                model, from, composing,
+                                model, from, here, composing,
                                 showPost = { quoted -> model.push(Route.Thread(quoted.uri), quoted.pageTitle, quoted.author.avatar) },
                                 putAway = ::putAwayWriting,
-                                sent = { ref ->
-                                    writing = null
-                                    afterSending(null, ref, from.takeIf { it.did != here.did }, quoted = composing.quote?.uri)
-                                },
                                 open = { writing = it },
                                 others = if (id != null) writeAsOthers(here, from) else emptyList(),
                                 carryTo = { other -> if (id != null) model.changeDrafts { carry(id, other.did) } },
@@ -499,11 +546,7 @@ fun ParfaitRoot(model: AppModel) {
                         } else if (search != null) {
                             SearchBar(search, submit = { submitSearch(search, it, model, here, page) }, close = { closeSearch(model, page) }, fade = !search.editing)
                         } else if (conversation != null) {
-                            ChatBar(conversation, hereActions) {
-                                val current = model.tabs.activeTab
-                                if (current != null && current.path.isNotEmpty()) model.changeTabs { pop() }
-                                else current?.let { model.tabs.cameFrom(it.id) }?.let { back -> model.changeTabs { activate(back.id) } }
-                            }
+                            ChatBar(conversation, hereActions) { model.tabs.activeTab?.let(model::goBack) }
                         } else if (up) {
                             AccountsBar(
                                 model, here,
@@ -518,24 +561,27 @@ fun ParfaitRoot(model: AppModel) {
                                 if (tabsOpen && front) 0f else 1f, if (tabsOpen && front) tween(140) else tween(200, delayMillis = 60), label = "bar",
                             )
                             Box(Modifier.graphicsLayer { alpha = barShown }) {
-                            Bar(
-                                model, here, shown,
-                                openTabs = { tabsOpen = true },
-                                openAccounts = { accountsUp = true },
-                                openProfile = { if (here.isGuest) accountsUp = true else openProfile(model, here) },
-                                openChats = { model.openPlace(Tab.Place.CHATS, Page(Route.Chats, "Chats"), here.did) },
-                                openNotifications = { model.openPlace(Tab.Place.NOTIFICATIONS, Page(Route.Notifications, "Notifications"), here.did) },
-                                openSearch = ::openSearch,
-                                signIn = { signInOpen = true },
-                                // Two side by side: back to this one alone, the other kept among the tabs.
-                                showAlone = if (two && shown != null) ({ model.changeTabs { showAlone(shown.id) } }) else null,
-                            )
+                                Bar(
+                                    model, here, shown,
+                                    openTabs = { tabsOpen = true },
+                                    openAccounts = { accountsUp = true },
+                                    openProfile = { if (here.isGuest) accountsUp = true else openProfile(model, here) },
+                                    openChats = { openChats(model, here) },
+                                    openNotifications = { openNotifications(model, here) },
+                                    openSearch = ::openSearch,
+                                    signIn = { signInOpen = true },
+                                    // Two side by side: back to this one alone, the other kept among the tabs.
+                                    showAlone = if (two && shown != null) ({ model.changeTabs { showAlone(shown.id) } }) else null,
+                                )
                             }
                         }
                     },
                     containerColor = Parfait.colors.paper,
                 ) { padding ->
                     val bottom = padding.calculateBottomPadding().value.toInt()
+                    // Something being written, there's nothing over its bar to clear.
+                    val clear = if (replying != null || writing != null) bottom else overBarFoot(bottom) + OVER_BAR
+                    SideEffect { if (front) noticeFoot = clear }
                     // The page the screen's whole height, under the status bar as it scrolls, as under the bar at the foot.
                     val statusBar = padding.calculateTopPadding()
                     val barOpen = (replying != null || writing != null) && front
@@ -582,7 +628,7 @@ fun ParfaitRoot(model: AppModel) {
                                 // Leaning after a swipe across it, the whole page or (see leansWithSection) what shows its section.
                                 Box(Modifier.fillMaxSize().graphicsLayer { if (swipe.whole) translationX = swipe.lean.value }) {
                                     PageStack(shown, page, backFree, pop = { model.changeTabs { pop() } }) { each ->
-                                        PageView(model, each, hereActions, interactionsFor(here.did), bottom)
+                                        PageView(model, each, hereActions, bottom)
                                     }
                                 }
                             }
@@ -657,38 +703,33 @@ fun ParfaitRoot(model: AppModel) {
                                 NewPostButton(
                                     reply = thread != null,
                                     modifier = Modifier,
-                                    write = {
-                                        when {
-                                            thread == null -> write(Writing())
-                                            thread.viewer?.replyDisabled == true -> hereActions.say("Replies are limited on this post")
-                                            else -> replying = thread
-                                        }
-                                    },
+                                    write = { writeFrom(thread) },
                                     newPost = { write(Writing()) },
                                 )
                             }
                         }
                     }
                 }
-                }
             }
         }
     }
 
     // The time, a minute at a time: what's over by now (a live stream set to end) goes without anything reloading.
-    var now by remember { mutableStateOf(java.time.Instant.now()) }
+    var now by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(60_000)
-            now = java.time.Instant.now()
+            now = Instant.now()
         }
     }
     CompositionLocalProvider(
         LocalStage provides stage,
+        LocalModeration provides account.moderation,
         LocalSignIn provides { signInOpen = true },
         LocalLeftHanded provides model.leftHanded,
         LocalNow provides now,
         LocalBarAside provides aside,
+        LocalFarDown provides farDown,
     ) {
         Box(
             Modifier.fillMaxSize().background(Parfait.colors.paper).pointerInput(Unit) {
@@ -718,21 +759,15 @@ fun ParfaitRoot(model: AppModel) {
                         openTabs = { tabsOpen = true },
                         openAccounts = { accountsUp = true },
                         openProfile = { if (here.isGuest) accountsUp = true else openProfile(model, here) },
-                        openChats = { model.openPlace(Tab.Place.CHATS, Page(Route.Chats, "Chats"), here.did) },
-                        openNotifications = { model.openPlace(Tab.Place.NOTIFICATIONS, Page(Route.Notifications, "Notifications"), here.did) },
+                        openChats = { openChats(model, here) },
+                        openNotifications = { openNotifications(model, here) },
                         openSearch = ::openSearch,
                         signIn = { signInOpen = true },
                         compose = if (here.isGuest || page == null || writingHere) null else ({
                             // On a thread, a reply to the post it's open on, and held, a new post, as over the bar's end.
                             NewPostButton(
                                 reply = thread != null, modifier = Modifier,
-                                write = {
-                                    when {
-                                        thread == null -> write(Writing())
-                                        thread.viewer?.replyDisabled == true -> actionsFor(here).say("Replies are limited on this post")
-                                        else -> replying = thread
-                                    }
-                                },
+                                write = { writeFrom(thread) },
                                 newPost = { write(Writing()) },
                             )
                         }),
@@ -747,19 +782,23 @@ fun ParfaitRoot(model: AppModel) {
             // Over the pages, and under what's opened from it: a post's menu from the conversation under a picture, what's
             // said meanwhile.
             StageView(stage)
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 80.dp))
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -noticeFoot.dp.roundToPx()) })
             TabsPanel(
                 tabsOpen, model, account, roomy, close = { tabsOpen = false }, say = { tell(it) },
                 signIn = { tabsOpen = false; signInOpen = true },
                 search = { tabsOpen = false; openSearch() },
             )
             menuFor?.let { (post, tell) ->
-                Box(Modifier.offset { menuAt.round() }.size(1.dp)) { PostMenu(post, actions, interactions, tell, close = { menuFor = null }) }
+                Box(Modifier.offset { menuAt.round() }.size(1.dp)) { PostMenu(post, actions, account.interactions, tell, close = { menuFor = null }) }
             }
             // A post of one of your accounts being edited, from its menu or its pencil: as that account.
             for (each in model.accounts) {
-                val theirs = interactionsFor(each.did)
+                val theirs = each.interactions
                 theirs.editing?.let { post -> EditPostSheet(post, actionsFor(each), theirs) { theirs.editing = null } }
+                // Who may reply to one of them and quote it, changed the same way.
+                theirs.gating?.let { (post, now) ->
+                    GatesPicker(now, each, close = { theirs.gating = null }) { chosen -> model.act { theirs.setGates(post, chosen, each, actions.say) } }
+                }
             }
         }
     }
@@ -773,10 +812,16 @@ fun ParfaitRoot(model: AppModel) {
     }
 }
 
-/** Puts a search away: back to the page under it, or, where it's a tab of its own, the tab closed. */
+/** An account's own profile, in its place. */
 private fun openProfile(model: AppModel, account: AccountContext) {
     model.openPlace(Tab.Place.PROFILE, Page(Route.Profile(account.did), account.name, account.profile?.avatar), account.did)
 }
+
+private fun openChats(model: AppModel, account: AccountContext) =
+    model.openPlace(Tab.Place.CHATS, Page(Route.Chats, "Chats"), account.did)
+
+private fun openNotifications(model: AppModel, account: AccountContext) =
+    model.openPlace(Tab.Place.NOTIFICATIONS, Page(Route.Notifications, "Notifications"), account.did)
 
 /** Puts a search away: back to the page under it, or, where it's a tab of its own, the tab closed. */
 private fun closeSearch(model: AppModel, page: Page) {
@@ -785,20 +830,68 @@ private fun closeSearch(model: AppModel, page: Page) {
     if (at >= 0) model.changeTabs { setPath(tab.path.take(at), tab.id) } else model.changeTabs { close(tab.id) }
 }
 
-
-/** The page in front, as its route says, with its state kept as it was left. */
-/** How long a page takes to come in, or go, as Material has them: in a little slower, settling; out quicker. */
+/** How long a page takes to come in or go, and how it eases, as Material has them. */
 private const val PAGE_IN = 300
-private const val PAGE_OUT = 200
 private val settling = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
 private val leaving = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 
+/** How far through its move a finger draws a page back: held, it's still whole, and only fades once let go. */
+private const val HELD = 0.6f
+
+/** The most of a page's move one frame counts for, in nanoseconds: two of a 60 Hz screen's. */
+private const val LONGEST_STEP = 33_000_000L
+
 /**
- * A tab's pages, moved between as Android's own apps move between screens. One opened comes in on Material's shared axis:
- * the last sliding a little away as it fades, then the new one sliding in after it as it fades in, so the two barely
- * show at once. Gone back from, the one under it is there at once, whole, and the one left shrinks, drifts toward the
- * edge and fades, as Android's predictive back has it, following the finger as back is drawn and going or coming back
- * as it's let go. Another tab is simply there, as is a page whose tab changed under it.
+ * Moves to a page, a frame at a time: once it's been drawn where it starts from, and no frame counting for more than
+ * [LONGEST_STEP]. A new page can take as long to draw the first time as the whole of its move, on an older phone above
+ * all: timed by the clock alone, it would be there before it was seen to come. One it was on its way from, it goes back
+ * to as it came.
+ */
+private suspend fun SeekableTransitionState<String>.moveTo(page: String) {
+    // As fast as the phone's animations are set to go: with none, simply there.
+    val scale = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+    if (scale == 0f) return snapTo(page)
+    val returning = currentState == page && targetState != page
+    val toward = if (returning) targetState else page
+    // On from where a finger drawing back had it, if it's that page it was drawn to.
+    var moved = if (targetState == toward) fraction else 0f
+    seekTo(moved, toward)
+    var last = withFrameNanos { it }
+    while (if (returning) moved > 0f else moved < 1f) {
+        val now = withFrameNanos { it }
+        val step = (now - last).coerceAtMost(LONGEST_STEP) / (PAGE_IN * 1_000_000f * scale)
+        moved = (if (returning) moved - step else moved + step).coerceIn(0f, 1f)
+        last = now
+        seekTo(moved, toward)
+    }
+    snapTo(page)
+}
+
+/**
+ * Material's shared axis: the last page sliding a little away as it fades, then the new one sliding in after it as it
+ * fades in, so the two barely show at once. From the right going deeper, from the left coming back.
+ */
+private fun alongside(deeper: Boolean): ContentTransform {
+    val way = if (deeper) 1 else -1
+    // Still sliding as it fades in, so it's seen to come: eased at both ends, not nearly there before it shows.
+    return (slideInHorizontally(tween(PAGE_IN)) { way * it / 10 } + fadeIn(tween(PAGE_IN * 7 / 10, delayMillis = PAGE_IN * 3 / 10)))
+        .togetherWith(slideOutHorizontally(tween(PAGE_IN)) { -way * it / 10 } + fadeOut(tween(PAGE_IN * 3 / 10, easing = leaving)))
+}
+
+/** A page drawn back by a finger, as Android's own are: a card, shrinking over the one under it, gone once let go. */
+private fun drawnBack(): ContentTransform {
+    val held = (PAGE_IN * HELD).toInt()
+    return scaleIn(tween(PAGE_IN, easing = settling), initialScale = 0.97f).togetherWith(
+        scaleOut(tween(PAGE_IN, easing = settling), targetScale = 0.9f) +
+            slideOutHorizontally(tween(PAGE_IN, easing = settling)) { it / 32 } +
+            fadeOut(tween(PAGE_IN - held, delayMillis = held)),
+    )
+}
+
+/**
+ * A tab's pages, moved between as Android's own apps move between screens: along an axis (see [alongside]), one way
+ * opening a page and the other going back, or following the finger as back is drawn (see [drawnBack]), going or coming
+ * back as it's let go. Another tab is simply there, as is a page whose tab changed under it.
  */
 @Composable
 private fun PageStack(tab: Tab, page: Page, back: Boolean, pop: () -> Unit, content: @Composable (Page) -> Unit) {
@@ -809,16 +902,34 @@ private fun PageStack(tab: Tab, page: Page, back: Boolean, pop: () -> Unit, cont
     val order by rememberUpdatedState(stack.map { it.id })
     val state = remember(tab.id) { SeekableTransitionState(page.id) }
     val scope = rememberCoroutineScope()
+    // Moving by itself, till a finger takes hold of it; and whether one has, or had till it's there.
+    val moving = remember(tab.id) { arrayOfNulls<Job>(1) }
+    var drawn by remember(tab.id) { mutableStateOf(false) }
     // Opened, gone back from, or put back to its first page: there, from wherever back had drawn it.
-    LaunchedEffect(page.id) { if (state.currentState != page.id || state.targetState != page.id) state.animateTo(page.id) }
+    LaunchedEffect(page.id) {
+        moving[0]?.cancel()
+        moving[0] = launch {
+            if (state.currentState != page.id || state.targetState != page.id) state.moveTo(page.id)
+            drawn = false
+        }
+    }
     PredictiveBackHandler(back && tab.path.isNotEmpty()) { progress ->
         val previous = stack[stack.lastIndex - 1].id
         val here = page.id
         try {
-            progress.collect { event -> state.seekTo(event.progress, previous) }
+            progress.collect { event ->
+                // A press of back is no finger drawing it.
+                if (event.progress == 0f && !drawn) return@collect
+                moving[0]?.cancel()
+                drawn = true
+                state.seekTo(event.progress * HELD, previous)
+            }
             pop()
         } catch (cancelled: CancellationException) {
-            scope.launch { state.animateTo(here) }
+            moving[0] = scope.launch {
+                state.moveTo(here)
+                drawn = false
+            }
             throw cancelled
         }
     }
@@ -828,31 +939,30 @@ private fun PageStack(tab: Tab, page: Page, back: Boolean, pop: () -> Unit, cont
             val to = order.indexOf(targetState)
             // Deeper: the one left was under the one opened. Otherwise it's gone back from, or out of the tab now.
             val deeper = from in 0 until to
-            if (deeper) {
-                (slideInHorizontally(tween(PAGE_IN, easing = settling)) { it / 10 } + fadeIn(tween(PAGE_IN * 7 / 10, delayMillis = PAGE_IN * 3 / 10)))
-                    .togetherWith(slideOutHorizontally(tween(PAGE_IN, easing = settling)) { -it / 10 } + fadeOut(tween(PAGE_IN * 3 / 10, easing = leaving)))
-                    .apply { targetContentZIndex = 1f }
-            } else {
-                scaleIn(tween(PAGE_IN, easing = settling), initialScale = 0.97f)
-                    .togetherWith(
-                        scaleOut(tween(PAGE_IN, easing = settling), targetScale = 0.9f) +
-                            slideOutHorizontally(tween(PAGE_IN, easing = settling)) { it / 6 } +
-                            fadeOut(tween(PAGE_OUT, delayMillis = PAGE_IN - PAGE_OUT, easing = leaving)),
-                    )
-                    .apply { targetContentZIndex = -1f }
+            (if (deeper || !drawn) alongside(deeper) else drawnBack()).apply {
+                // Each over the ones it was opened from, the one the app came back on too.
+                targetContentZIndex = to.toFloat()
             }
         },
         contentKey = { it },
     ) { id ->
+        val card = drawn && transition.targetState == EnterExitState.PostExit
+        val shape = RoundedCornerShape(28.dp)
         // Whole, so the one under it doesn't show through as one goes over it.
-        Box(Modifier.fillMaxSize().background(Parfait.colors.paper)) {
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (card) Modifier.clip(shape).border(1.dp, Parfait.colors.edge, shape) else Modifier)
+                .background(Parfait.colors.paper),
+        ) {
             known[id]?.let { CompositionLocalProvider(LocalPageId provides id) { content(it) } }
         }
     }
 }
 
+/** A page, as its route says, with its state kept as it was left. */
 @Composable
-private fun PageView(model: AppModel, page: Page, actions: PostActions, interactions: Interactions, bottom: Int) {
+private fun PageView(model: AppModel, page: Page, actions: PostActions, bottom: Int) {
+    val interactions = actions.account.interactions
     val key = "${actions.account.did} ${page.id}"
     when (val route = page.route) {
         Route.Following -> FeedList(model.pageStates.getOrPut(key) { FeedState.following() } as FeedState, actions, interactions, bottom = bottom)
@@ -864,8 +974,8 @@ private fun PageView(model: AppModel, page: Page, actions: PostActions, interact
         is Route.FeedList -> ListScreen(model.pageStates.getOrPut(key) { ListPageState(route.uri) } as ListPageState, page.id, actions, interactions, bottom)
         Route.Saved -> SavedScreen(model.pageStates.getOrPut(key) { SavedState() } as SavedState, actions, interactions, bottom)
         is Route.StarterPack -> StarterPackScreen(model.pageStates.getOrPut(key) { StarterPackState(route.uri) } as StarterPackState, page.id, actions, interactions, bottom)
-        Route.Chats -> ChatsScreen(model.pageStates.getOrPut(key) { ChatsState() } as ChatsState, actions, bottom)
-        is Route.Conversation -> ConversationScreen(model.pageStates.getOrPut(key) { ConversationState(route.id) } as ConversationState, actions, interactions, bottom)
+        Route.Chats -> ChatsScreen(actions, bottom)
+        is Route.Conversation -> ConversationScreen(model.pageStates.getOrPut(key) { ConversationState(route.id, actions.account) } as ConversationState, actions, interactions, bottom)
         Route.Settings -> SettingsScreen(actions, bottom)
         is Route.SettingsPart -> SettingsPartScreen(route.section, actions, bottom)
         is Route.People -> PeopleList(model.pageStates.getOrPut(key) { PeopleState.of(route.actor, route.kind) } as PeopleState, actions, interactions, bottom = bottom)
@@ -940,10 +1050,7 @@ private fun InboxPill(halves: List<InboxHalf>, vertical: Boolean = false) {
                 Box(Modifier.size(20.dp)) {
                     Icon(half.icon, half.label, Modifier.size(20.dp), tint = lerp(colors.ink, colors.goldInk, lit))
                     if (half.dot) {
-                        Box(
-                            Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp).size(11.dp).background(colors.lifted, CircleShape)
-                                .padding(1.5.dp).background(colors.gold, CircleShape)
-                        )
+                        NewsDot(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp))
                     }
                 }
             }
@@ -983,11 +1090,15 @@ private fun SideBar(
             if (canGoBack) {
                 Box(
                     Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).clickable(onClickLabel = "Back") {
-                        if (tab.path.isNotEmpty()) model.changeTabs { pop() }
-                        else model.tabs.cameFrom(tab.id)?.let { back -> model.changeTabs { activate(back.id) } }
+                        model.goBack(tab)
                     },
                     contentAlignment = Alignment.Center,
                 ) { Icon(Icons.Back, "Back", Modifier.size(20.dp), tint = colors.ink) }
+            } else if (tab != null && tab.current.id in LocalFarDown.current.pages) {
+                Box(
+                    Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).clickable(onClickLabel = "Back to top") { model.scrollToTop(tab.id) },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.ToTop, "Back to top", Modifier.size(20.dp), tint = colors.ink) }
             }
             // Whose these tabs are: round in the pill's round end, as in a round button.
             if (!alone) {
@@ -998,7 +1109,7 @@ private fun SideBar(
                             // Up or down, the next account, as the bar's pill takes it.
                             var moved = 0f
                             detectVerticalDragGestures(onDragStart = { moved = 0f }, onDragEnd = {
-                                if (kotlin.math.abs(moved) > 24) model.account(if (moved < 0) 1 else -1, account.did)?.let { next -> felt.performHapticFeedback(HapticFeedbackType.SegmentTick); model.switchAccount(next) }
+                                if (abs(moved) > 24) model.account(if (moved < 0) 1 else -1, account.did)?.let { next -> felt.performHapticFeedback(HapticFeedbackType.SegmentTick); model.switchAccount(next) }
                             }) { change, amount ->
                                 moved += amount
                                 change.consume()
@@ -1021,10 +1132,7 @@ private fun SideBar(
                     TabSign(tab)
                     // Another account with something new: its tabs are a tap away, as the pill at the foot shows them.
                     if (model.withNews(account.did).isNotEmpty()) {
-                        Box(
-                            Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp).size(11.dp).background(colors.lifted, CircleShape)
-                                .padding(1.5.dp).background(colors.gold, CircleShape),
-                        )
+                        NewsDot(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp))
                     }
                 }
             }
@@ -1086,7 +1194,7 @@ private val BAR_SPRING_DP = spring<Dp>(dampingRatio = 0.85f, stiffness = Spring.
 private fun Bar(
     model: AppModel,
     account: AccountContext,
-    tab: Tab?,
+    shown: Tab?,
     openTabs: () -> Unit,
     openAccounts: () -> Unit,
     openProfile: () -> Unit,
@@ -1097,6 +1205,11 @@ private fun Bar(
     /** Two side by side: this one alone again, at the end of its pill. */
     showAlone: (() -> Unit)? = null,
 ) {
+    // It moves as the page does, once that's been drawn (see moveTo): on a slow phone, that takes as long as the bar's move.
+    val tab = produceState(shown, shown) {
+        repeat(2) { withFrameNanos { } }
+        value = shown
+    }.value
     // Felt, as the iOS app has it: holding for the accounts, and stepping to the next one.
     val felt = LocalHapticFeedback.current
     val colors = Parfait.colors
@@ -1104,6 +1217,8 @@ private fun Bar(
     val leftHanded = LocalLeftHanded.current
     val alone = account.isGuest && model.accounts.isEmpty()
     val canGoBack = tab != null && (tab.path.isNotEmpty() || tab.place != null)
+    // Nowhere back to, and well down the page: the way back up, where back would be, as the iOS app has it.
+    val farUp = tab != null && !canGoBack && tab.current.id in LocalFarDown.current.pages
     Row(
         Modifier
             .fillMaxWidth()
@@ -1154,16 +1269,16 @@ private fun Bar(
                         onDragEnd = {
                             if (sideways == true) {
                                 val active = model.tabs.active
-                                if (active != null && kotlin.math.abs(moved.x) > 80) {
+                                if (active != null && abs(moved.x) > 80) {
                                     model.tabs.neighbour(active, if (moved.x < 0) 1 else -1)?.let { next -> model.changeTabs { activate(next.id) } }
                                 }
-                            } else if (sideways == false && kotlin.math.abs(moved.y) > 24) {
+                            } else if (sideways == false && abs(moved.y) > 24) {
                                 model.account(if (moved.y < 0) 1 else -1, account.did)?.let { next -> felt.performHapticFeedback(HapticFeedbackType.SegmentTick); model.switchAccount(next) }
                             }
                         },
                         onDrag = { change, amount ->
                             moved += amount
-                            if (sideways == null) sideways = kotlin.math.abs(moved.x) >= kotlin.math.abs(moved.y)
+                            if (sideways == null) sideways = abs(moved.x) >= abs(moved.y)
                             change.consume()
                         },
                     )
@@ -1177,18 +1292,20 @@ private fun Bar(
             // Lit in a circle that end's own shape, a little in from it. Sliding in from that end as it comes, what's beside
             // it making room, and back out the same way, as the iOS app's.
             AnimatedVisibility(
-                canGoBack,
+                canGoBack || farUp,
                 enter = expandHorizontally(BAR_SPRING_SIZE, Alignment.Start) + slideInHorizontally(BAR_SPRING_OFFSET) { -it } + fadeIn(tween(160)),
                 exit = shrinkHorizontally(BAR_SPRING_SIZE, Alignment.Start) + slideOutHorizontally(BAR_SPRING_OFFSET) { -it } + fadeOut(tween(120)),
             ) {
-                PillButton("Back", 46.dp, Alignment.CenterStart, ring = 6.dp, onClick = {
-                    val shown = tab ?: return@PillButton
-                    if (shown.path.isNotEmpty()) model.changeTabs { pop() }
-                    else model.tabs.cameFrom(shown.id)?.let { back -> model.changeTabs { activate(back.id) } }
-                }) { Icon(Icons.Back, "Back", Modifier.size(20.dp), tint = colors.ink) }
+                // Which it is as it's shown: kept as it goes, rather than turning into the other on its way out.
+                var up by remember { mutableStateOf(!canGoBack) }
+                if (canGoBack || farUp) up = !canGoBack
+                PillButton(if (up) "Back to top" else "Back", 46.dp, Alignment.CenterStart, ring = 6.dp, onClick = {
+                    val on = shown ?: return@PillButton
+                    if (up) model.scrollToTop(on.id) else model.goBack(on)
+                }) { Icon(if (up) Icons.ToTop else Icons.Back, if (up) "Back to top" else "Back", Modifier.size(20.dp), tint = colors.ink) }
             }
             // Whose these tabs are, always in sight.
-            val pictureStart by animateDpAsState(if (canGoBack) 4.dp else 8.dp, BAR_SPRING_DP, label = "picture")
+            val pictureStart by animateDpAsState(if (canGoBack || farUp) 4.dp else 8.dp, BAR_SPRING_DP, label = "picture")
             if (!alone) {
                 Avatar(
                     account.profile?.avatar, 36,
@@ -1201,7 +1318,7 @@ private fun Bar(
             AnimatedContent(
                 Triple(tab?.id, depth, tab?.current?.title),
                 // Kept to its own room, so the name going out never passes under the picture beside it.
-                Modifier.weight(1f).padding(start = if (alone && !canGoBack) 20.dp else 10.dp, end = 8.dp).clipToBounds(),
+                Modifier.weight(1f).padding(start = if (alone && !canGoBack && !farUp) 20.dp else 10.dp, end = 8.dp).clipToBounds(),
                 transitionSpec = {
                     val sameTab = initialState.first == targetState.first
                     val inward = targetState.second >= initialState.second
@@ -1216,8 +1333,9 @@ private fun Bar(
                 label = "title",
             ) { (_, inside, title) ->
                 Column(Modifier.fillMaxWidth()) {
-                    // Inside a feed: the feed it's in, small over the page's name.
-                    if (tab != null && inside > 0) {
+                    // Inside a feed: the feed it's in, small over the page's name. Not with the phone's text much larger: the
+                    // two lines wouldn't fit in the pill.
+                    if (tab != null && inside > 0 && LocalDensity.current.fontScale <= 1.3f) {
                         Text(tab.root.title, style = type.labelMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(title ?: "parfait", style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1282,10 +1400,7 @@ private fun AccountsBar(model: AppModel, account: AccountContext, close: () -> U
                         },
                         over = {
                             if (news) {
-                                Box(
-                                    Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 3.dp).size(12.dp).clip(CircleShape).background(colors.paper)
-                                        .padding(1.5.dp).clip(CircleShape).background(colors.gold),
-                                )
+                                NewsDot(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 3.dp), 12.dp, colors.paper)
                             }
                         },
                     ) {

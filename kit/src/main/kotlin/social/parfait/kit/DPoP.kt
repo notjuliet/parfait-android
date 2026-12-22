@@ -14,7 +14,9 @@ import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.time.Instant
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
@@ -57,17 +59,14 @@ class DPoPKey private constructor(
     sealed interface Stored {
         /** An ordinary key: its private half as PKCS #8, its public half as X.509, base64url. */
         @Serializable
-        @kotlinx.serialization.SerialName("software")
+        @SerialName("software")
         data class Software(val pkcs8: String, val spki: String) : Stored
 
         /** A key in the Android Keystore, by its alias there. */
         @Serializable
-        @kotlinx.serialization.SerialName("keystore")
+        @SerialName("keystore")
         data class Keystore(val alias: String) : Stored
     }
-
-    /** Whether it's held in the Android Keystore. */
-    val inKeystore: Boolean get() = stored is Stored.Keystore
 
     /** Its public half, as a proof names it. */
     val jwk: Map<String, String>
@@ -140,7 +139,6 @@ class DPoPKey private constructor(
             is Stored.Keystore -> keystore(stored.alias)
         }
 
-
         private fun coordinate(value: BigInteger): ByteArray {
             val bytes = value.toByteArray().dropWhile { it == 0.toByte() }.toByteArray()
             return ByteArray(32 - bytes.size) + bytes
@@ -168,7 +166,6 @@ class DPoPKey private constructor(
     }
 }
 
-
 /** A refusal as OAuth words it. */
 internal class OAuthErrorBody(val error: String, val description: String?) {
     companion object {
@@ -192,7 +189,7 @@ class DPoPSender(val key: DPoPKey, private val http: OkHttpClient = Http.client)
         RESOURCE,
     }
 
-    private val nonces = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val nonces = ConcurrentHashMap<String, String>()
 
     suspend fun send(request: Request, accessToken: String? = null, server: Server): HttpAnswer {
         val url = request.url

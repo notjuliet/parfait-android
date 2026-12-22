@@ -8,6 +8,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -252,13 +255,23 @@ class PreferenceWritingTest {
         val unknown = pref("\$type" to "app.bsky.actor.defs#somethingNew", "keep" to "me")
         val repo = FakeRepo(listOf(unknown))
         val word = MutedWord(value = "spoilers", excludesFollowing = true)
-        repo.client.setMutedWords(listOf(word, MutedWord(value = "#tag", inText = false)))
+        val tag = MutedWord(value = "#tag", inText = false)
+        repo.client.mute(tag)
+        repo.client.mute(word)
         val words = repo.client.mutedWords()
         assertEquals(listOf("spoilers", "#tag"), words.map { it.value })
         assertTrue(words[0].inText && words[0].excludesFollowing && !words[1].inText)
         // Read back as a filter: a word muted in text, and not from people followed.
         val read = AccountPreferences.read(json("preferences" to repo.preferences)).moderation.keywordFilters
         assertTrue(read[0].appliesToContent && read[0].excludesFollowing && !read[1].appliesToContent && read[1].appliesToTags)
+        // One taken away leaves the others, by its id, or, kept without one, by what it says.
+        repo.client.unmute(tag)
+        assertEquals(listOf("spoilers"), repo.client.mutedWords().map { it.value })
+        repo.preferences = repo.preferences.map { pref ->
+            if (pref.lexiconType != "app.bsky.actor.defs#mutedWordsPref") pref else pref.with("items" to toJson(listOf(json("value" to "old"), word.stored)))
+        }
+        repo.client.unmute(MutedWord(value = "old"))
+        assertEquals(listOf("spoilers"), repo.client.mutedWords().map { it.value })
 
         repo.client.setAdultContent(true)
         repo.client.setVisibility(LabelPreference.HIDE, "nudity")
@@ -274,6 +287,40 @@ class PreferenceWritingTest {
         repo.client.setLabeler("did:plc:lab", subscribed = false)
         assertEquals(emptyList(), AccountPreferences.read(json("preferences" to repo.preferences)).labelers)
         assertTrue(unknown in repo.preferences)
+    }
+
+    @Test
+    fun changesToPreferencesMadeTogetherEachStay() = runTest {
+        val repo = FakeRepo()
+        // Each answer takes a moment, as a server's does: made at once, both would read them before either wrote.
+        val slow = XrpcClient(XrpcTransport { request -> repo.transport.send(request).also { delay(10) } })
+        listOf(async { slow.setAdultContent(true) }, async { slow.saveReplySort(ReplySort.NEWEST) }, async { slow.mute(MutedWord(value = "a")) }).awaitAll()
+        assertEquals(3, repo.preferences.size)
+    }
+
+    @Test
+    fun aPinnedListThatCantBeReadJustNowStaysAsItWas() = runTest {
+        val kept = "at://did:plc:a/app.bsky.graph.list/kept"
+        val gone = "at://did:plc:a/app.bsky.graph.list/gone"
+        val preferences = AccountPreferences.read(
+            json("preferences" to listOf(json("\$type" to "app.bsky.actor.defs#savedFeedsPrefV2", "items" to listOf(kept, gone).map { json("type" to "list", "value" to it, "pinned" to true) }))),
+        )
+        val had = listOf(PinnedFeed(Route.FeedList(kept), "Kept"), PinnedFeed(Route.FeedList(gone), "Gone"))
+        val server = Recorder { request ->
+            if (request.query.toMap()["list"] == gone) 400 to """{"error":"InvalidRequest","message":"List not found"}""" else 503 to "{}"
+        }
+        assertEquals(listOf("Kept"), XrpcClient(server).pinnedFeeds(preferences, had).map { it.title })
+    }
+
+    @Test
+    fun aLinkThatCantBeReadJustNowIsntTakenForGone() = runTest {
+        val profile = StoredProfile(json("links" to listOf("1", "2").map { json("uri" to "at://did:plc:me/app.bsky.actor.link/$it") }), "c")
+        fun answer(request: XrpcRequest, second: Pair<Int, String>) =
+            if (request.query.toMap()["rkey"] == "1") 200 to """{"uri":"at://did:plc:me/app.bsky.actor.link/1","cid":"c","value":{"url":"https://a.example"}}""" else second
+        val gone = XrpcClient(Recorder { answer(it, 400 to """{"error":"RecordNotFound"}""") }).storedLinks("did:plc:me", profile)
+        assertEquals(listOf("https://a.example"), gone.map { it.url })
+        val failed = runCatching { XrpcClient(Recorder { answer(it, 503 to "{}") }).storedLinks("did:plc:me", profile) }
+        assertIs<XrpcError>(failed.exceptionOrNull())
     }
 
     @Test
@@ -388,4 +435,3 @@ class ThreadsReadTest {
         assertTrue(list.name == "Friends" && list.isModeration)
     }
 }
-

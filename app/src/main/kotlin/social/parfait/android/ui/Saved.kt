@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,19 +37,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import java.text.NumberFormat
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
 import social.parfait.kit.FeedTuning
 import social.parfait.kit.ListInfo
 import social.parfait.kit.PackLimits
+import social.parfait.kit.PostView
 import social.parfait.kit.Route
 import social.parfait.kit.SavedFeed
 import social.parfait.kit.StarterPack
 import social.parfait.kit.StarterPackInfo
+import social.parfait.kit.XrpcError
 import social.parfait.kit.bookmarks
 import social.parfait.kit.everyone
 import social.parfait.kit.followAll
@@ -87,24 +90,36 @@ class SavedState {
     val likes = FeedState(FeedTuning.NONE, asked = true) { account, cursor -> account.client.ownLikes(account.did, cursor) }
 
     /** The saved feeds and lists as the account's preferences have them now, read afresh. */
-    var saved by mutableStateOf<List<SavedFeed>?>(null)
+    val saved = Fetched<List<SavedFeed>>()
 
     /** The lists and starter packs the account made itself. */
-    var ownLists by mutableStateOf<List<ListInfo>?>(null)
-    var packs by mutableStateOf<List<StarterPackInfo>?>(null)
+    val ownLists = Fetched<List<ListInfo>>()
+    val packs = Fetched<List<StarterPackInfo>>()
 
     suspend fun loadSaved(account: AccountContext) {
-        val preferences = account.preferences ?: return
-        quietly { saved = account.client.savedFeeds(preferences) }
+        val preferences = account.preferences
+        // Its preferences still on their way, or not to be had: they're asked for again by themselves.
+        if (preferences != null || account.settingsFailures > 0) saved.read { preferences?.let { account.client.savedFeeds(it) } }
     }
 
-    suspend fun loadLists(account: AccountContext) {
-        quietly { ownLists = account.client.lists(account.did).first }
-    }
+    suspend fun loadLists(account: AccountContext) = ownLists.read { account.client.lists(account.did).first }
 
-    suspend fun loadPacks(account: AccountContext) {
-        quietly { packs = account.client.starterPacks(account.did).first }
+    suspend fun loadPacks(account: AccountContext) = packs.read { account.client.starterPacks(account.did).first }
+}
+
+/**
+ * Posts bookmarked or liked here since a list of them was read, put at its top, where they'd be if it were read again; and
+ * those let go of since, gone from it.
+ */
+@Composable
+fun KeptPosts(state: FeedState, kept: List<Interactions.Kept>, gone: (PostView) -> Boolean, actions: PostActions, interactions: Interactions, bottom: Int) {
+    val ready = state.started && !state.loading
+    fun stays(post: PostView) = !gone(post) && interactions.gone(post) != Interactions.Gone.DELETED
+    LaunchedEffect(state, kept, ready) {
+        // Bluesky can take a moment to list one: those from just before are looked for too.
+        if (ready) for (each in kept.filter { it.at.isAfter(state.readAt.minusSeconds(30)) && stays(it.post) }.reversed()) state.prepend(each.post, actions.account)
     }
+    FeedList(state, actions, interactions, bottom = bottom) { slices -> slices.filter { stays(it.item.post) } }
 }
 
 @Composable
@@ -113,11 +128,17 @@ fun SavedScreen(state: SavedState, actions: PostActions, interactions: Interacti
     // A new list or starter pack being made, from its section.
     var making by remember { mutableStateOf<SavedState.Section?>(null) }
     when (making) {
-        SavedState.Section.LISTS -> ListEditor(null, actions) { making = null }
-        SavedState.Section.PACKS -> PackEditor(null, actions) { making = null }
+        SavedState.Section.LISTS -> ListEditor(null, actions) { made ->
+            making = null
+            if (made) actions.model.act { state.loadLists(account) }
+        }
+        SavedState.Section.PACKS -> PackEditor(null, actions) { made ->
+            making = null
+            if (made) actions.model.act { state.loadPacks(account) }
+        }
         else -> Unit
     }
-    LaunchedEffect(state.section, account.did, account.preferences) {
+    LaunchedEffect(state.section, account.did, account.preferences, account.settingsFailures) {
         when (state.section) {
             SavedState.Section.FEEDS -> state.loadSaved(account)
             SavedState.Section.LISTS -> {
@@ -130,8 +151,8 @@ fun SavedScreen(state: SavedState, actions: PostActions, interactions: Interacti
     }
     Box(Modifier.fillMaxSize()) {
         when (state.section) {
-            SavedState.Section.BOOKMARKS -> FeedList(state.bookmarks, actions, interactions, bottom = bottom)
-            SavedState.Section.LIKES -> FeedList(state.likes, actions, interactions, bottom = bottom)
+            SavedState.Section.BOOKMARKS -> KeptPosts(state.bookmarks, interactions.bookmarkedHere, interactions::isUnsaved, actions, interactions, bottom)
+            SavedState.Section.LIKES -> KeptPosts(state.likes, interactions.likedHere, interactions::isUnliked, actions, interactions, bottom)
             SavedState.Section.FEEDS -> SavedFeeds(state, actions, bottom)
             SavedState.Section.LISTS -> SavedLists(state, actions, bottom) { making = SavedState.Section.LISTS }
             SavedState.Section.PACKS -> OwnPacks(state, actions, bottom) { making = SavedState.Section.PACKS }
@@ -143,12 +164,12 @@ fun SavedScreen(state: SavedState, actions: PostActions, interactions: Interacti
                 when (SavedState.Section.entries[at]) {
                     SavedState.Section.BOOKMARKS -> state.bookmarks.prepare(account)
                     SavedState.Section.LIKES -> state.likes.prepare(account)
-                    SavedState.Section.FEEDS -> if (state.saved == null) state.loadSaved(account)
-                    SavedState.Section.LISTS -> if (state.ownLists == null) {
-                        if (state.saved == null) state.loadSaved(account)
+                    SavedState.Section.FEEDS -> if (state.saved.value == null) state.loadSaved(account)
+                    SavedState.Section.LISTS -> if (state.ownLists.value == null) {
+                        if (state.saved.value == null) state.loadSaved(account)
                         state.loadLists(account)
                     }
-                    SavedState.Section.PACKS -> if (state.packs == null) state.loadPacks(account)
+                    SavedState.Section.PACKS -> if (state.packs.value == null) state.loadPacks(account)
                 }
             },
         )
@@ -168,18 +189,30 @@ internal fun NewRow(label: String, make: () -> Unit) {
     }
 }
 
-/** Something still being read, or a word where there's nothing. */
+/** A word where there's nothing. */
 @Composable
-private fun Waiting(empty: String?) {
-    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-        if (empty == null) Waiting(size = 32.dp)
-        else Text(empty, style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.faint)
+private fun Nothing(what: String) {
+    Text(
+        what, Modifier.fillMaxWidth().padding(32.dp), style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.faint,
+        textAlign = TextAlign.Center,
+    )
+}
+
+/** What's not here yet: on its way, or not to be had, with a way to try again. */
+@Composable
+private fun NotYet(failed: Boolean, actions: PostActions, load: suspend (AccountContext) -> Unit) {
+    if (!failed) return OnItsWay()
+    TryAgain("Couldn't load them.", Modifier.fillMaxWidth().padding(24.dp)) {
+        actions.model.act {
+            if (actions.account.preferences == null) actions.model.settleSettings(now = true)
+            load(actions.account)
+        }
     }
 }
 
 /** A feed's or list's picture, or a sign for its kind. */
 @Composable
-private fun Picture(url: String?, sign: androidx.compose.ui.graphics.vector.ImageVector) {
+private fun Picture(url: String?, sign: ImageVector) {
     Box(Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Parfait.colors.raised), contentAlignment = Alignment.Center) {
         if (url != null) AsyncImage(url, null, Modifier.fillMaxSize())
         else Icon(sign, null, Modifier.size(20.dp), tint = Parfait.colors.muted)
@@ -193,7 +226,7 @@ private fun Picture(url: String?, sign: androidx.compose.ui.graphics.vector.Imag
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SavedRow(
-    picture: String?, sign: androidx.compose.ui.graphics.vector.ImageVector, name: String, about: String?,
+    picture: String?, sign: ImageVector, name: String, about: String?,
     pinned: Boolean?, open: () -> Unit, togglePin: (() -> Unit)?, remove: (() -> Unit)?,
 ) {
     val colors = Parfait.colors
@@ -217,7 +250,7 @@ private fun SavedRow(
                 }
             }
         }
-        DropdownMenu(holding, { holding = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+        Menu(holding, { holding = false }) {
             DropdownMenuItem({ MenuText("Remove from saved", color = colors.live) }, { holding = false; remove?.invoke() })
         }
     }
@@ -226,9 +259,9 @@ private fun SavedRow(
 /** Every feed the account has saved, in its order, each with its pin: pinned, it's among the account's tabs. */
 @Composable
 private fun SavedFeeds(state: SavedState, actions: PostActions, bottom: Int) {
-    val saved = state.saved?.filter { it !is SavedFeed.OfList }
+    val saved = state.saved.value?.filter { it !is SavedFeed.OfList }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom, top = 8.dp)) {
-        if (saved == null) item("waiting") { Waiting(null) }
+        if (saved == null) item("waiting") { NotYet(state.saved.failed, actions, state::loadSaved) }
         items(saved.orEmpty(), key = { it.id }) { item ->
             when (item) {
                 is SavedFeed.Following -> SavedRow(
@@ -252,16 +285,21 @@ private fun SavedFeeds(state: SavedState, actions: PostActions, bottom: Int) {
 /** Lists: the ones the account made, then others' it's saved, as on the web; each to read with its pin. */
 @Composable
 private fun SavedLists(state: SavedState, actions: PostActions, bottom: Int, make: () -> Unit) {
-    val own = state.ownLists
-    val savedLists = state.saved?.filterIsInstance<SavedFeed.OfList>()
+    val own = state.ownLists.value
+    val savedLists = state.saved.value?.filterIsInstance<SavedFeed.OfList>()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom, top = 8.dp)) {
         if (!actions.account.isGuest) item("new") { NewRow("New list", make) }
         if (own == null || savedLists == null) {
-            item("waiting") { Waiting(null) }
+            item("waiting") {
+                NotYet(state.ownLists.failed || state.saved.failed, actions) {
+                    state.loadSaved(it)
+                    state.loadLists(it)
+                }
+            }
             return@LazyColumn
         }
         val others = savedLists.filter { saved -> own.none { it.uri == saved.list.uri } }
-        if (own.isEmpty() && others.isEmpty()) item("none") { Waiting("No lists yet.") }
+        if (own.isEmpty() && others.isEmpty()) item("none") { Nothing("No lists yet.") }
         items(own, key = { "own" + it.uri }) { list ->
             val saved = savedLists.firstOrNull { it.list.uri == list.uri }
             ListRow(list, saved, state, actions)
@@ -287,30 +325,30 @@ private fun ListRow(list: ListInfo, saved: SavedFeed.OfList?, state: SavedState,
 
 /** Pinned among the tabs, or unpinned: shown so at once, saved behind; a list not saved yet, saved as it's pinned. */
 private fun changePin(state: SavedState, actions: PostActions, type: String, uri: String?, item: SavedFeed) {
-    val was = state.saved
+    val was = state.saved.value
     val now = !item.pinned
     val changed: SavedFeed = when (item) {
         is SavedFeed.Following -> item.copy(pinned = now)
         is SavedFeed.Feed -> item.copy(pinned = now)
         is SavedFeed.OfList -> item.copy(pinned = now)
     }
-    state.saved = if (was.orEmpty().any { it.id == item.id }) was.orEmpty().map { if (it.id == item.id) changed else it } else was.orEmpty() + changed
-    pin(actions, type, uri ?: "following", now) { state.saved = was }
+    state.saved.value = if (was.orEmpty().any { it.id == item.id }) was.orEmpty().map { if (it.id == item.id) changed else it } else was.orEmpty() + changed
+    pin(actions, type, uri ?: "following", now) { state.saved.value = was }
 }
 
 /** Taken out of the saved ones at once; back if Bluesky won't have it. */
 private fun removeSaved(state: SavedState, actions: PostActions, type: String, uri: String, item: SavedFeed) {
-    val was = state.saved
-    state.saved = was?.filter { it.id != item.id }
+    val was = state.saved.value
+    state.saved.value = was?.filter { it.id != item.id }
     val account = actions.account
     actions.model.act {
         try {
-            (account.pds ?: account.client).unsave(type, uri)
-            actions.model.refresh(account)
+            account.repo.unsave(type, uri)
+            actions.model.followPinned(account)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            state.saved = was
+            state.saved.value = was
             actions.say("Couldn't remove it")
         }
     }
@@ -319,12 +357,12 @@ private fun removeSaved(state: SavedState, actions: PostActions, type: String, u
 /** The account's own starter packs, as on its profile: Bluesky has no saving anyone else's. */
 @Composable
 private fun OwnPacks(state: SavedState, actions: PostActions, bottom: Int, make: () -> Unit) {
-    val packs = state.packs
+    val packs = state.packs.value
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom, top = 8.dp)) {
         if (!actions.account.isGuest) item("new") { NewRow("New starter pack", make) }
         when {
-            packs == null -> item("waiting") { Waiting(null) }
-            packs.isEmpty() -> item("none") { Waiting("You haven't made a starter pack.") }
+            packs == null -> item("waiting") { NotYet(state.packs.failed, actions, state::loadPacks) }
+            packs.isEmpty() -> item("none") { Nothing("You haven't made a starter pack.") }
         }
         items(packs.orEmpty(), key = { it.uri }) { pack ->
             SavedRow(
@@ -351,7 +389,10 @@ class StarterPackState(val uri: String) {
 
     var pack by mutableStateOf<StarterPack?>(null)
         private set
+    /** Whether it couldn't be read; and whether that's as there's no such pack, which trying again won't help. */
     var failed by mutableStateOf(false)
+        private set
+    var missing by mutableStateOf(false)
         private set
     var section by mutableStateOf(Section.PEOPLE)
     private var members: PeopleState? = null
@@ -364,7 +405,15 @@ class StarterPackState(val uri: String) {
     fun people(): PeopleState? = members ?: pack?.info?.list?.let { list -> PeopleState.members(list).also { members = it } }
 
     suspend fun load(account: AccountContext) {
-        runCatching { account.client.starterPack(uri) }.onSuccess { pack = it }.onFailure { failed = it !is CancellationException }
+        failed = false
+        try {
+            pack = account.client.starterPack(uri)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            failed = true
+            missing = error is XrpcError && error.isGone
+        }
     }
 }
 
@@ -389,9 +438,13 @@ fun StarterPackScreen(state: StarterPackState, page: String, actions: PostAction
     DisposableEffect(state) { onDispose { state.showsCard = false } }
     val pack = state.pack
     if (pack == null) {
-        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.TopCenter) {
-            if (state.failed) Text("This starter pack can't be found.", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
-            else Waiting()
+        val again = rememberCoroutineScope()
+        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            when {
+                !state.failed -> Waiting()
+                state.missing -> Text("This starter pack can't be found.", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+                else -> TryAgain("Couldn't load this starter pack") { again.launch { state.load(account) } }
+            }
         }
         return
     }
@@ -437,7 +490,6 @@ fun StarterPackScreen(state: StarterPackState, page: String, actions: PostAction
     val people = state.people()
     val list = pack.info.list
     if (state.adding && people != null && list != null) {
-        LaunchedEffect(Unit) { people.all(account) }
         AddPeople(list, pack.info.name, people, actions, most = PackLimits.PEOPLE) { state.adding = false }
     }
 }
@@ -477,7 +529,7 @@ private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostA
                 following = true
                 actions.model.act {
                     // Everyone in it, in full, and who of them isn't followed yet: asked about first.
-                    val everyone = runCatching { account.client.everyone(list) }.getOrNull()
+                    val everyone = quietly { account.client.everyone(list) }
                     following = false
                     if (everyone == null) {
                         actions.say("Couldn't read who's in it")
@@ -500,14 +552,13 @@ private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostA
                     val did = account.viewer ?: return@TextButton
                     following = true
                     actions.model.act {
-                        runCatching { account.client.followAll(left, did) }
-                            .onSuccess { made ->
-                                done = true
-                                actions.say("Followed ${made.size} ${if (made.size == 1) "person" else "people"}")
-                                state.people()?.refresh(account)
-                            }
-                            .onFailure { actions.say("Couldn't follow them") }
+                        val made = quietly { account.client.followAll(left, did) }
                         following = false
+                        if (made == null) return@act actions.say("Couldn't follow them")
+                        // Those Bluesky took: the rest, a few at a time, can be refused.
+                        done = made.size == left.size
+                        actions.say(if (done) "Followed ${made.size} ${if (made.size == 1) "person" else "people"}" else "Followed ${made.size} of ${left.size} people")
+                        state.people()?.refresh(account)
                     }
                 }) { Text(if (left.isEmpty()) "OK" else "Follow all") }
             },
@@ -516,4 +567,3 @@ private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostA
         )
     }
 }
-

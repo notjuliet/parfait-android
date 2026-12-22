@@ -120,6 +120,7 @@ class SearchTest {
         // Signed out, there's nobody you follow.
         assertTrue(!read.following && read.authors.isEmpty())
         assertTrue(SearchQuery.parse("from:following", me = "did:plc:me").following)
+        assertEquals("cats tea", SearchQuery.parse("from:alice.test cats has:video #tea since:2026-01-01").plainWords)
         assertNull(SearchQuery.parse("  ").query)
     }
 
@@ -164,12 +165,10 @@ class SearchTest {
     @Test
     fun aSearchPageMovesOnInPlace() {
         val list = TabList()
-        list.openSearch("did:plc:me")
-        val page = list.activeTab!!.root
+        val page = Page(Route.Search(""), "Search")
+        list.open(page, "did:plc:me")
         list.move(page.id, Route.Search("cats"), "cats")
         assertTrue(list.activeTab?.root?.route == Route.Search("cats") && list.activeTab?.root?.title == "cats")
-        list.openSearch("did:plc:me")
-        assertEquals(1, list.tabs.size)
     }
 
     @Test
@@ -177,7 +176,7 @@ class SearchTest {
         val list = TabList()
         list.setPinned(listOf(PinnedFeed.FOLLOWING), "did:plc:a")
         list.setPinned(listOf(PinnedFeed.FOLLOWING, PinnedFeed.DISCOVER), "did:plc:b")
-        val order = list.everyOrdered
+        val order = listOf("did:plc:a", "did:plc:b").flatMap(list::ordered)
         assertEquals(listOf("did:plc:a", "did:plc:b", "did:plc:b"), order.map { it.account })
         assertNull(list.neighbour(order[0].id, 1))
         assertNull(list.neighbour(order[1].id, -1))
@@ -190,7 +189,7 @@ class SearchTest {
         drafts.start("2", "did:plc:b")
         assertTrue(drafts.only("did:plc:a")["1"] != null && drafts.only("did:plc:a")["2"] == null)
         list.removeAccount("did:plc:a")
-        assertTrue(list.everyOrdered.all { it.account == "did:plc:b" } && list.activeTab != null)
+        assertTrue(list.tabs.all { it.account == "did:plc:b" } && list.activeTab != null)
     }
 }
 
@@ -274,15 +273,5 @@ class MediaTest {
         assertEquals("https://static.klipy.com/a/b/cat-small.mp4", shown.video)
         assertEquals("a cat waving", shown.alt)
         assertEquals(2.0, shown.ratio)
-    }
-
-    @Test
-    fun aWallFillsItsShortestColumnAndNeverMovesWhatIsThere() {
-        val heights = listOf(1.0, 2.0, 0.5, 1.0, 1.0, 0.5, 2.0)
-        val columns = Masonry.columns(heights.indices.toList(), 3) { heights[it] }
-        assertEquals(listOf(listOf(0, 4, 6), listOf(1), listOf(2, 3, 5)), columns)
-        val more = Masonry.columns(heights.indices.toList() + 7, 3) { if (it < 7) heights[it] else 1.0 }
-        assertTrue(more.zip(columns).all { (now, before) -> now.take(before.size) == before })
-        assertEquals(8, more.flatten().size)
     }
 }

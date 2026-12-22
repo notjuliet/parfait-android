@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,15 +24,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -62,9 +60,13 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
 import social.parfait.android.ThreadPages
+import social.parfait.android.trouble
 import social.parfait.kit.FeedTuning
+import social.parfait.kit.Page
 import social.parfait.kit.PostView
 import social.parfait.kit.ReplySort
+import social.parfait.kit.Route
+import social.parfait.kit.ThreadItem
 import social.parfait.kit.ThreadPage
 import social.parfait.kit.ThreadShape
 import social.parfait.kit.Unavailable
@@ -131,6 +133,7 @@ class ThreadState(
 
     var shape by mutableStateOf<ThreadShape?>(null)
     var error by mutableStateOf<String?>(null)
+        private set
     var order: List<String> = emptyList()
 
     /**
@@ -170,22 +173,26 @@ class ThreadState(
         private set
     var loadingOthers by mutableStateOf(false)
         private set
+    var othersFailed by mutableStateOf(false)
+        private set
 
     /** The replies Bluesky keeps apart, without any already shown. */
     suspend fun loadOthers(account: AccountContext) {
         if (loadingOthers || others != null) return
         loadingOthers = true
+        othersFailed = false
         try {
             val shown = shape?.let(::shownUris).orEmpty()
             others = account.client.otherReplies(postUri).filter { it.uri !in shown }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            others = emptyList()
+            othersFailed = true
         } finally {
             loadingOthers = false
         }
     }
+
     var section by mutableStateOf(Section.REPLIES)
 
     /**
@@ -219,14 +226,14 @@ class ThreadState(
         // Read lately: shown as it was at once, and loaded again behind it, for its counts and new replies, those after
         // the ones it had, nothing moving under you.
         if (shape == null) account.threadPages.kept(key)?.let { show(it, sort, asTree) }
+        error = null
         try {
             show(account.threadPages.load(key, account.client), sort, asTree)
-            error = null
         } catch (cancelled: CancellationException) {
             // The page left the screen meanwhile: not a failure, and loaded when it's back.
             throw cancelled
         } catch (failure: Exception) {
-            error = failure.message ?: "Couldn't load this thread."
+            error = trouble(failure, "Couldn't load this thread.")
         }
     }
 }
@@ -248,14 +255,14 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
         if (opened != null && page != null) actions.model.changeTabs { describe(page, opened.pageTitle, opened.author.avatar) }
     }
     val shape = state.shape
-    val list = remember(state) { androidx.compose.foundation.lazy.LazyListState() }
+    val list = remember(state) { LazyListState() }
     if (shape == null) {
         val scope = rememberCoroutineScope()
         val error = state.error
         // The post as it was tapped, at the top, and its replies' shapes under it while its thread comes: what it answers
         // comes in above it, the list keeping it where it is, as the iOS app holds it. Opened from a link, the shapes alone.
         val preview = state.preview
-        if (error == null && preview != null) {
+        if (preview != null) {
             // What it answers above it, scrolled to, as it will be once the thread comes; known or not, a reply's line up to
             // it, as there's more above and it's on its way.
             val answers = state.answers?.takeIf { it.uri == preview.record.reply?.parent?.uri }
@@ -267,7 +274,9 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                 // is on its way, as more of a feed is at its foot.
                 val replies = interactions.replyCount(preview)
                 item("waiting") {
-                    if (replies > 0) PostsLoading(count = minOf(replies, 3))
+                    // The post there, as it was tapped, but not its conversation.
+                    if (error != null) TryAgain("Couldn't load the replies", Modifier.fillMaxWidth().padding(24.dp)) { scope.launch { state.load(account) } }
+                    else if (replies > 0) PostsLoading(count = minOf(replies, 3))
                     else Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) { Waiting(size = 28.dp) }
                 }
                 // Room to scroll, so the post can stand at the top with what it answers above it.
@@ -277,10 +286,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
         }
         if (error == null) return PostsLoading(Modifier.padding(top = LocalPageTop.current), count = 3)
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(error, style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.muted, textAlign = TextAlign.Center)
-                TextButton({ scope.launch { state.load(account) } }) { Text("Try again") }
-            }
+            TryAgain(error) { scope.launch { state.load(account) } }
         }
         return
     }
@@ -293,6 +299,17 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
     // app has them.
     val sent = shape.focus?.post?.let { focus -> interactions.sentUnder(focus.uri).filter { it.uri !in shows } }.orEmpty()
     val focusPost = shape.focus?.post
+    // Deleted from here, there's nothing left of its page: on to what it answered, or back to where it was opened from.
+    if (focusPost != null && page != null) {
+        val gone = interactions.gone(focusPost) == Interactions.Gone.DELETED
+        val wasThere = remember(focusPost.uri) { !gone }
+        val parent = shape.above.lastOrNull()?.post
+        LaunchedEffect(gone) {
+            if (gone && wasThere) model.changeTabs { leave(page, parent?.let { Page(Route.Thread(it.uri), it.pageTitle, it.author.avatar) }) }
+        }
+    }
+    val scrolled = remember(list) { Scrolled(list) }
+    TakesToTop(scrolled)
     val sections = focusPost?.let { state.sections(it, interactions) } ?: listOf(ThreadState.Section.REPLIES)
     val section = state.section.takeIf { it in sections } ?: ThreadState.Section.REPLIES
     // How much room the list's foot needs for the post to stand at the top, once that's been worked out: from where the
@@ -326,17 +343,14 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
             ThreadState.Section.REPLIES -> Unit
         }
     }
-    LaunchedEffect(list, section) {
-        snapshotFlow { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 6 }.collect { near ->
-            if (!near) return@collect
-            when (section) {
-                ThreadState.Section.QUOTES -> if (state.quotes.slices.isNotEmpty()) state.quotes.more(account)
-                ThreadState.Section.REPOSTS -> state.reposters.more(account)
-                ThreadState.Section.LIKES -> state.likers.more(account)
-                ThreadState.Section.REPLIES -> Unit
-            }
+    val people = if (section == ThreadState.Section.REPOSTS) state.reposters else state.likers
+    ReadsOn(scrolled, 6, {
+        when (section) {
+            ThreadState.Section.QUOTES -> state.quotes.slices.size.takeIf { it > 0 && !state.quotes.loading && state.quotes.error == null }
+            ThreadState.Section.REPOSTS, ThreadState.Section.LIKES -> people.people.size.takeIf { it > 0 && !people.loading && !people.stuck }
+            ThreadState.Section.REPLIES -> null
         }
-    }
+    }) { if (section == ThreadState.Section.QUOTES) state.quotes.more(account) else people.more(account) }
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalShownHere provides shows) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = pagePadding(bottom)) {
@@ -344,7 +358,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                 items(shape.above, key = { "above" + it.uri }) { item ->
                     val post = item.post
                     if (post == null) {
-                        val why = (item.content as? social.parfait.kit.ThreadItem.Content.Unavailable)?.why ?: "unavailable"
+                        val why = (item.content as? ThreadItem.Content.Unavailable)?.why ?: "unavailable"
                         ThreadGap("Post $why")
                     } else {
                         PostRow(post, actions, interactions, above = item != shape.above.first() || shape.startsHigher, below = true)
@@ -370,7 +384,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                 }
                 if (shape.focus?.post == null) {
                     item("gone") {
-                        val why = (shape.focus?.content as? social.parfait.kit.ThreadItem.Content.Unavailable)?.why
+                        val why = (shape.focus?.content as? ThreadItem.Content.Unavailable)?.why
                         Text(
                             when (why) {
                                 "blocked" -> "Post blocked"
@@ -416,7 +430,10 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                                             .padding(16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text("Show more replies", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                                        Text(
+                                            if (state.othersFailed) "Couldn't load more replies. Try again" else "Show more replies",
+                                            style = MaterialTheme.typography.bodyMedium, color = colors.faint,
+                                        )
                                         if (state.loadingOthers) CircularProgressIndicator(Modifier.size(14.dp), color = colors.faint, strokeWidth = 1.5.dp)
                                     }
                                 } }
@@ -437,12 +454,23 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                     }
                     ThreadState.Section.QUOTES -> {
                         items(state.quotes.slices, key = { "quote" + it.id }) { slice -> Leaning { PostRow(slice.item.post, actions, interactions) } }
-                        if (state.quotes.slices.isEmpty()) item("quotes-empty") { Leaning { SectionWaiting(state.quotes.loading, state.quotes.error ?: "No quotes yet.") } }
+                        if (state.quotes.slices.isEmpty() || state.quotes.error != null) item("quotes-empty") {
+                            Leaning {
+                                SectionWaiting(state.quotes.loading || !state.quotes.started, "No quotes yet.", state.quotes.error) {
+                                    if (state.quotes.slices.isEmpty()) state.quotes.refresh(account) else state.quotes.more(account)
+                                }
+                            }
+                        }
                     }
                     ThreadState.Section.REPOSTS, ThreadState.Section.LIKES -> {
-                        val people = if (section == ThreadState.Section.REPOSTS) state.reposters else state.likers
                         items(people.people, key = { section.name + it.did }) { who -> Leaning { PersonRow(who, actions, interactions, followable = true) } }
-                        if (people.people.isEmpty()) item("people-empty") { Leaning { SectionWaiting(people.loading || !people.started, people.failure ?: people.empty) } }
+                        if (people.people.isEmpty() || people.stuck) item("people-empty") {
+                            Leaning {
+                                SectionWaiting(people.loading || !people.started, people.empty, if (people.stuck) "Couldn't load more." else people.failure) {
+                                    if (people.people.isEmpty()) people.refresh(account) else people.more(account)
+                                }
+                            }
+                        }
                     }
                 }
                 // Room at the foot for the post to stand at the page's top, however little is under it: the screen's
@@ -483,11 +511,13 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
     }
 }
 
-/** A section still being read, or a word where there's nothing in it. */
+/** A section still being read, or a word where there's nothing in it, or it couldn't be, with a way to try again. */
 @Composable
-private fun SectionWaiting(loading: Boolean, empty: String) {
+private fun SectionWaiting(loading: Boolean, empty: String, failure: String?, again: suspend () -> Unit) {
+    val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
         if (loading) Waiting(size = 32.dp)
+        else if (failure != null) TryAgain(failure) { scope.launch { again() } }
         else Text(empty, style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.faint)
     }
 }
@@ -523,7 +553,7 @@ private fun ThreadOrder(state: ThreadState, section: ThreadState.Section, action
             Modifier.size(50.dp).liftedButton().clickable(onClickLabel = label) { open = true },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Filters, label, Modifier.size(20.dp), tint = colors.ink) }
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+        Menu(open, { open = false }) {
             @Composable
             fun choice(name: String, on: Boolean, pick: () -> Unit) = DropdownMenuItem(
                 { Text(name, style = MaterialTheme.typography.bodyLarge, color = colors.ink) },
@@ -662,7 +692,7 @@ private fun Hanging(last: Boolean, toPicture: Boolean, fold: (() -> Unit)? = nul
 private fun Onward(text: String, arrow: Boolean = true, act: () -> Unit) {
     val colors = Parfait.colors
     Row(
-        Modifier.fillMaxWidth().height(40.dp).clickable(onClick = act).padding(start = 22.dp),
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(onClick = act).padding(start = 22.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.faint)

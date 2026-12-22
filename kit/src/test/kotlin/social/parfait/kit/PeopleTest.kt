@@ -227,6 +227,10 @@ class ListAndPackTest {
         val list = assertNotNull(repo.record("app.bsky.graph.list", "L"))
         assertTrue(list.str("name") == "New" && list.str("purpose") == "app.bsky.graph.defs#modlist" && list.str("createdAt") == "2026-01-01T00:00:00.000Z")
         assertTrue(ListDraft("a", "", false).fits && !ListDraft(" ", "", false).fits && !ListDraft("x".repeat(65), "", false).fits)
+        // Held to its bytes, as Bluesky holds it: fewer characters where each takes several.
+        assertTrue(ListDraft("あ".repeat(21), "", false).fits && !ListDraft("あ".repeat(22), "", false).fits)
+        assertEquals(21, ListLimits.cut("あ".repeat(30)).length)
+        assertEquals("short", ListLimits.cut(" short "))
         assertFalse(PackDraft("p", "", List(4) { "f$it" }).fits)
     }
 

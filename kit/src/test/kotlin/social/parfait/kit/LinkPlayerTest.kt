@@ -15,6 +15,9 @@ class LinkPlayerTest {
         assertEquals("$embed&start=90", src("https://youtu.be/dQw4w9WgXcQ?t=90"))
         assertEquals("$embed&start=90", src("https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s"))
         assertEquals("$embed&start=3723", src("https://music.youtube.com/watch?v=dQw4w9WgXcQ&start=1h2m3s"))
+        // A start no video has, too long for a number: played from the beginning.
+        assertEquals(embed, src("https://youtu.be/dQw4w9WgXcQ?t=9000000000000000000h"))
+        assertEquals(embed, src("https://youtu.be/dQw4w9WgXcQ?t=999999999999h"))
         assertEquals(LinkPlayer.Shape.Upright, LinkPlayer.of("https://youtube.com/shorts/dQw4w9WgXcQ")?.shape)
         assertEquals(LinkPlayer.Shape.Wide, LinkPlayer.of("https://youtube.com/live/dQw4w9WgXcQ")?.shape)
         assertEquals("YouTube", LinkPlayer.of("https://youtube.com/watch?v=dQw4w9WgXcQ")?.site)

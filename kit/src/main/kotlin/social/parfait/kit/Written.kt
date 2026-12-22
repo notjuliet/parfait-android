@@ -163,11 +163,12 @@ internal object Written {
         val one = escape(marker.first().toString())
         // A marker around words: not straight after or before a letter, a digit or another of the same, and its
         // words neither starting nor ending with a space (nor, for a single marker, with itself); but for a
-        // spoiler's, which only need something in them.
+        // spoiler's, which only need something in them. The words' optional tail is lazy (`??`): greedy, it would rather
+        // stretch one word than close at the marker right after it, so `**a** **b**` read as one `a** **b`.
         val words = when {
             marker == "||" -> "[^\\n]*?\\S[^\\n]*?"
-            marker.length == 1 -> "[^\\s$one](?:[^\\n]*?[^\\s$one])?"
-            else -> "\\S(?:[^\\n]*?\\S)?"
+            marker.length == 1 -> "[^\\s$one](?:[^\\n]*?[^\\s$one])??"
+            else -> "\\S(?:[^\\n]*?\\S)??"
         }
         val source = "(?<![\\p{L}\\p{N}$one])${escape(marker)}($words)${escape(marker)}(?![\\p{L}\\p{N}$one])"
         Pass(kind, marker, pattern(source))

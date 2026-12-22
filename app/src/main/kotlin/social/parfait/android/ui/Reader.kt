@@ -14,10 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -29,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,6 +38,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import social.parfait.android.AccountContext
+import social.parfait.android.trouble
 import social.parfait.kit.PostLanguages
 import social.parfait.kit.PostModeration
 import social.parfait.kit.PostView
@@ -65,7 +63,7 @@ class ReaderState(val uri: String) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            failure = error.message ?: "Couldn't load this thread."
+            failure = trouble(error, "Couldn't load this thread.")
         } finally {
             refreshing = false
         }
@@ -95,17 +93,13 @@ fun ReaderScreen(state: ReaderState, actions: PostActions, interactions: Interac
             val failure = state.failure
             when {
                 posts?.isEmpty() == true -> Text("This thread was deleted.", style = type.bodyLarge, color = colors.faint)
-                failure != null -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Couldn't load this thread", style = type.titleMedium, color = colors.ink)
-                    Text(failure, style = type.bodyMedium, color = colors.muted, textAlign = TextAlign.Center)
-                    TextButton({ scope.launch { state.load(account) } }) { Text("Try again") }
-                }
+                failure != null -> TryAgain(failure) { scope.launch { state.load(account) } }
                 else -> Waiting()
             }
         }
         return
     }
-    Refreshing(state.refreshing, { state.load(account) }, atTop = { state.list.atTop() }, toTop = { state.list.animateScrollToItem(0) }) {
+    Refreshing(state.refreshing, { state.load(account) }, scrolled = remember(state) { Scrolled(state.list) }) {
         LazyColumn(Modifier.fillMaxSize(), state = state.list, contentPadding = pagePadding(bottom, top = 14.dp)) {
             item("who") {
                 Column(Modifier.padding(horizontal = 16.dp)) {
@@ -114,7 +108,7 @@ fun ReaderScreen(state: ReaderState, actions: PostActions, interactions: Interac
                         Modifier.clip(RoundedCornerShape(8.dp)).clickable { actions.openProfile(first.author) },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Avatar(first.author.avatar, PostSize.AVATAR, live = first.author.liveNow() != null, name = first.author.name)
+                        PersonPicture(first.author, PostSize.AVATAR, live = first.author.liveNow() != null)
                         Spacer(Modifier.width(PostSize.GAP.dp))
                         Column {
                             Text(first.author.name, style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -170,7 +164,7 @@ private fun ReadingPost(given: PostView, actions: PostActions, interactions: Int
             val translations = actions.model.translations
             val translated = translations.shown(post.uri)
             val style = MaterialTheme.typography.openPost.copy(fontSize = 20.sp, lineHeight = 30.sp)
-            SelectionContainer {
+            Copyable {
                 if (translated != null) {
                     RichTextView(translated, Translation.facets(translated, post.record.text, post.record.facets), actions, style = style)
                 } else {
@@ -181,7 +175,8 @@ private fun ReadingPost(given: PostView, actions: PostActions, interactions: Int
         post.embed?.let { embed ->
             // Under its pictures once they're opened, as anywhere.
             val from = remember(post, moderation.hidesAvatar, interactions) { MediaPost.of(post, moderation.hidesAvatar, actions, interactions) }
-            CompositionLocalProvider(LocalMediaPost provides from) {
+            // Its pictures' strip on to the page's edges: nothing's beside it here.
+            CompositionLocalProvider(LocalMediaPost provides from, LocalStripRoom provides remember { StripRoom(16.dp, 16.dp) }) {
                 EmbedView(embed, actions, moderation.media, Modifier.padding(top = if (post.record.text.isEmpty()) 0.dp else 12.dp), post = post.uri)
             }
         }

@@ -182,6 +182,47 @@ class DraftSyncTest {
     }
 
     @Test
+    fun aDraftThatGotThereWhileItWasAskedIsntGone() {
+        val list = DraftList()
+        list.start("d", me)
+        list.write("just saved", "d")
+        list.settle("d", "r1", Instant.now(), device)
+        // Asked before it was there, the list comes back without it.
+        list.merge(emptyList(), me, emptySet(), device, before = emptySet())
+        assertEquals("just saved", list["d"]?.text)
+        // There when asked, and no longer listed: sent or thrown away elsewhere.
+        list.merge(emptyList(), me, emptySet(), device, before = setOf("r1"))
+        assertNull(list["d"])
+    }
+
+    @Test
+    fun aDraftPutBackIsntTakenForSentElsewhere() {
+        val list = DraftList()
+        list.start("d", me)
+        list.write("words", "d")
+        list.settle("d", "r1", Instant.now(), device)
+        val thrown = list.parts("d")
+        list.discard("d")
+        thrown.forEach(list::restore)
+        val outcome = list.merge(emptyList(), me, emptySet(), device)
+        assertTrue(list["d"]?.text == "words" && outcome.push == listOf("d"))
+    }
+
+    @Test
+    fun aDraftsContentWarningsGoThereAndComeBack() {
+        val list = DraftList()
+        list.start("d", me)
+        list.write("words", "d")
+        list.update("d") { it.copy(labels = listOf("nudity")) }
+        val there = DraftSync.Body.read(assertNotNull(DraftSync.remote("d", list, device)))
+        assertEquals(listOf("nudity"), there.posts[0].labels)
+        // One that says nothing of any leaves those here.
+        list.settle("d", "r1", Instant.ofEpochSecond(1_000), device)
+        list.merge(listOf(view("r1", listOf("changed"), 2_000)), me, emptySet(), device)
+        assertTrue(list["d"]?.text == "changed" && list["d"]?.labels == listOf("nudity"))
+    }
+
+    @Test
     fun goneThereGoesHereAndOnesNotThereYetAreToBeSent() {
         val list = DraftList()
         list.merge(listOf(view("r1", listOf("kept"), 1_000)), me, emptySet(), device, newId = { "d" })
@@ -300,6 +341,104 @@ class ThreadInOneWriteTest {
         val root = repo.writes.last().needObject("value").needObject("reply").needObject("root")
         assertEquals(made[0].uri, root.str("uri"))
         assertEquals(made[0].cid, root.str("cid"))
+    }
+}
+
+class LostAnswerTest {
+    /** Keeps the posts it's sent, by key, and gives one back when it's asked for. */
+    private class Repo {
+        val kept = mutableSetOf<String>()
+
+        /** Whether the next answer's lost on its way back, what was asked done all the same. */
+        var losing = false
+        var written = 0
+        val transport = XrpcTransport { request ->
+            val (status, answer) = if (request.nsid == "com.atproto.repo.getRecord") {
+                val key = request.query.first { it.first == "rkey" }.second
+                if (key in kept) 200 to json("uri" to "at://did:plc:me/app.bsky.feed.post/$key", "cid" to "c-$key", "value" to json("text" to "x"))
+                else 400 to json("error" to "RecordNotFound", "message" to "Could not locate record")
+            } else {
+                val key = (ParfaitJson.parseToJsonElement(request.body!!.decodeToString()) as JsonObject).need("rkey")
+                kept += key
+                written += 1
+                if (losing) {
+                    losing = false
+                    throw java.net.SocketTimeoutException("timeout")
+                }
+                200 to json("uri" to "at://did:plc:me/app.bsky.feed.post/$key", "cid" to "c-$key")
+            }
+            HttpAnswer(status, okhttp3.Headers.headersOf(), answer.toString().encodeToByteArray())
+        }
+    }
+
+    @Test
+    fun aPostSentUnderItsKeyIsFoundByIt() = runTest {
+        val client = XrpcClient(Repo().transport)
+        assertNull(client.posted(listOf("3abc"), "did:plc:me"))
+        val made = client.post(ThreadPart("hello"), did = "did:plc:me", resolver = client, key = "3abc")
+        assertEquals("at://did:plc:me/app.bsky.feed.post/3abc", made.uri)
+        assertEquals(listOf(made), client.posted(listOf("3abc"), "did:plc:me"))
+        // A thread went out whole or not at all.
+        assertNull(client.posted(listOf("3abc", "3abd"), "did:plc:me"))
+    }
+
+    @Test
+    fun aPostWhoseAnswerIsLostIsFoundRatherThanSentTwice() = runTest {
+        val repo = Repo()
+        val client = XrpcClient(repo.transport)
+        repo.losing = true
+        // Gone out though no answer came: found at once.
+        assertEquals("c-3abc", client.postOnce(listOf(ThreadPart("hello")), null, "did:plc:me", listOf("3abc"), again = false, client).single().cid)
+        // Sent again as it was: found before it's sent.
+        assertEquals("c-3abc", client.postOnce(listOf(ThreadPart("hello")), null, "did:plc:me", listOf("3abc"), again = true, client).single().cid)
+        assertEquals(1, repo.written)
+        // Refused outright: said so, and not looked for.
+        val refusing = Recorder { 400 to """{"error":"InvalidRequest","message":"No"}""" }
+        assertEquals("No", runCatching { XrpcClient(refusing).postOnce(listOf(ThreadPart("x")), null, "did:plc:me", listOf("3x"), again = false, client) }.exceptionOrNull()?.message)
+        assertEquals(1, refusing.sent.size)
+    }
+
+    @Test
+    fun aDraftSentAgainAsItWasGoesUnderTheSameKeys() {
+        var list = DraftList()
+        list.start("a", "did:plc:me")
+        list.write("one", "a")
+        val second = list.addPost("a", text = "two")!!
+        val (keys, again) = list.attempt("a", list.outgoing("a"))
+        assertTrue(keys.size == 2 && !again)
+        // Kept with the draft, for the app closed in between.
+        list = ParfaitJson.decodeFromString(DraftList.serializer(), ParfaitJson.encodeToString(DraftList.serializer(), list))
+        assertEquals(keys to true, list.attempt("a", list.outgoing("a")))
+        // What's only kept of it here isn't a change.
+        list.update("a") { it.copy(remoteId = "r", syncedAt = Instant.now()) }
+        assertTrue(list.attempt("a", list.outgoing("a")).second)
+        // Changed since, it's another; a warning, or who may reply, is a change too.
+        list.write("two, really", second)
+        val changed = list.attempt("a", list.outgoing("a"))
+        assertTrue(changed.first != keys && !changed.second)
+        list.update("a") { it.copy(labels = listOf("nudity")) }
+        assertFalse(list.attempt("a", list.outgoing("a")).second)
+    }
+}
+
+class FormattingRunsTest {
+    private suspend fun runs(text: String): List<String> {
+        val (plain, facets) = Compose.richText(text) { null }
+        val bytes = plain.encodeToByteArray()
+        return facets.map { String(bytes, it.index.byteStart, it.index.byteEnd - it.index.byteStart) }
+    }
+
+    @Test
+    fun twoRunsOfTheSameFormattingAreTwo() = runTest {
+        assertEquals(listOf("a", "b"), runs("**a** **b**"))
+        assertEquals(listOf("I", "you"), runs("*I* said *you*"))
+        assertEquals(listOf("aa", "bb"), runs("**aa** **bb**"))
+        assertEquals(listOf("one two"), runs("**one two** end"))
+    }
+
+    @Test
+    fun aMessageIsKnownByWhatItSaysOnceSent() = runTest {
+        assertEquals("see the docs **soon**", ChatMessage.said(" see [the docs](example.com/a) **soon** "))
     }
 }
 

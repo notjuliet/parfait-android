@@ -58,7 +58,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CircularWavyProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -110,6 +109,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import java.util.UUID
@@ -125,11 +125,11 @@ import social.parfait.kit.Compose
 import social.parfait.kit.Draft
 import social.parfait.kit.ImageLimits
 import social.parfait.kit.LinkCard
+import social.parfait.kit.Moderation
 import social.parfait.kit.PostInteraction
 import social.parfait.kit.PostLanguages
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
-import social.parfait.kit.RecordRef
 import social.parfait.kit.Trackers
 import social.parfait.kit.VideoCaptions
 import social.parfait.kit.of
@@ -168,7 +168,7 @@ fun rememberMarks(): OutputTransformation {
                         Compose.Mark.STRUCK -> SpanStyle(textDecoration = TextDecoration.LineThrough)
                         Compose.Mark.CODE -> SpanStyle(fontFamily = FontFamily.Monospace, background = colors.raised)
                     Compose.Mark.SPOILER -> SpanStyle(background = colors.faint.copy(alpha = 0.35f))
-                    // Underlined, dotted, under the field (see DottedTimes): nothing on the words themselves.
+                    // Underlined, dotted, under the field (see [dottedUnderline]): nothing on the words themselves.
                     Compose.Mark.TIME -> continue
                 }
                 addStyle(style, span.start, span.end)
@@ -195,7 +195,10 @@ private sealed interface Pending {
  */
 @Composable
 fun WritingBar(
-    model: AppModel, account: AccountContext, writing: Writing, showPost: (PostView) -> Unit, putAway: () -> Unit, sent: (RecordRef) -> Unit,
+    model: AppModel, account: AccountContext,
+    /** Whose page it's written on: not always whom it goes as. */
+    page: AccountContext,
+    writing: Writing, showPost: (PostView) -> Unit, putAway: () -> Unit,
     /** Another draft picked, to carry on with in its place. */
     open: (Writing) -> Unit = {},
     /** Your other accounts it can go as instead, right where it is, what's written going with it. */
@@ -214,23 +217,22 @@ fun WritingBar(
             // Words shared with the app: what the new post starts with.
             writing.text?.let { shared -> if (drafts[id]?.text.isNullOrEmpty()) write(Trackers.untracked(shared), id) }
         }
-        Writer(model, account, id, post).apply { sync() }
+        model.writer(id, account, post)
     }
     // What's typed, kept in the draft as typing rests: there to come back to.
     LaunchedEffect(writer) {
         snapshotFlow { writer.fields.mapValues { it.value.text.toString() } }.collect { writer.keep() }
     }
     // Left empty: nothing to come back to.
-    DisposableEffect(id) { onDispose { model.changeDrafts { prune() } } }
+    DisposableEffect(id) { onDispose { model.pruneDrafts() } }
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val colors = Parfait.colors
     val density = LocalDensity.current
     val leftHanded = LocalLeftHanded.current
     var asking by remember { mutableStateOf<Pending?>(null) }
     var formatting by remember { mutableStateOf(false) }
     val pickPictures = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ImageLimits.MAX_COUNT)) { picked ->
-        if (picked.isNotEmpty()) scope.launch { writer.add(context, picked) }
+        writer.add(context, picked)
     }
     // Half the room above the keyboard, at most, for the bubbles.
     val room = LocalWindowInfo.current.containerSize.height - WindowInsets.ime.getBottom(density) - WindowInsets.statusBars.getTop(density)
@@ -253,7 +255,7 @@ fun WritingBar(
                         moved = change.position - down.position
                         if (!change.pressed) break
                     }
-                    if (moved.y > 50.dp.toPx() && abs(moved.x) < moved.y && !model.drafts.worthKeeping(id)) away()
+                    if (moved.y > 50.dp.toPx() && abs(moved.x) < moved.y && !model.hasSomething(id)) away()
                 }
             }
             .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.22f))
@@ -270,7 +272,7 @@ fun WritingBar(
             ) {
                 Icon(if (post != null) Icons.Reply else Icons.Quote, null, Modifier.size(14.dp), tint = colors.faint)
                 Spacer(Modifier.width(6.dp))
-                Avatar(about.author.avatar, 16)
+                PersonPicture(about.author, 16)
                 Text("  ${about.author.name}", style = MaterialTheme.typography.labelLarge, color = colors.muted, maxLines = 1)
                 Text(
                     about.record.text.replace(Regex("\\s+"), " ").takeIf { it.isNotBlank() }?.let { "  $it" } ?: "",
@@ -279,8 +281,9 @@ fun WritingBar(
             }
         } ?: Spacer(Modifier.height(6.dp))
         val parts = writer.parts
+        // On its way, it's as it goes: nothing in it changed.
         LazyColumn(
-            Modifier.fillMaxWidth().heightIn(max = maxOf(most, 132.dp)),
+            Modifier.fillMaxWidth().heightIn(max = maxOf(most, 132.dp)).still(writer.sending),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -307,7 +310,7 @@ fun WritingBar(
                 model.changeDrafts { update(id) { it.copy(interaction = interaction) } }
                 model.act {
                     try {
-                        (account.pds ?: account.client).saveDefaultInteraction(interaction)
+                        account.repo.saveDefaultInteraction(interaction)
                         model.refresh(account)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -316,6 +319,7 @@ fun WritingBar(
                     }
                 }
             },
+            modifier = Modifier.still(writer.sending),
         )
         writer.error?.let {
             Text(it, Modifier.padding(horizontal = 16.dp, vertical = 2.dp), style = MaterialTheme.typography.bodyMedium, color = colors.live)
@@ -335,7 +339,7 @@ fun WritingBar(
             // again, right here, what's written going with it.
             val who: @Composable () -> Unit = {
                 var choosing by remember { mutableStateOf(false) }
-                val switchable = others.isNotEmpty()
+                val switchable = others.isNotEmpty() && !writer.sending
                 Box {
                     Row(
                         Modifier.clip(CircleShape)
@@ -350,7 +354,7 @@ fun WritingBar(
                         )
                         if (switchable) Icon(Icons.Expand, null, Modifier.padding(start = 2.dp).size(13.dp), tint = colors.faint)
                     }
-                    DropdownMenu(choosing, { choosing = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                    Menu(choosing, { choosing = false }) {
                         for (other in others) {
                             DropdownMenuItem(
                                 { MenuText(other.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -374,11 +378,11 @@ fun WritingBar(
             }
             val send: @Composable () -> Unit = {
                 Button(
-                    { scope.launch { writer.send()?.let(sent) } },
-                    enabled = writer.canSend && !writer.sending && cantReply == null,
+                    { writer.send(page) },
+                    enabled = writer.canSend && cantReply == null,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.height(36.dp),
+                    modifier = Modifier.heightIn(min = 36.dp),
                     shapes = ButtonDefaults.shapes(),
                 ) {
                     val word = if (post != null) "Reply" else "Post"
@@ -408,12 +412,17 @@ fun WritingBar(
             asking = null
             // What's written here kept among the drafts, to come back to; an empty one let go.
             writer.keep()
-            if (!model.drafts.worthKeeping(id)) writer.discard()
+            if (!model.hasSomething(id)) writer.discard()
             open(Writing(draft = picked))
         }
         is Pending.Describe -> Describe(writer, ask.part, ask.picture, close = { asking = null })
         null -> Unit
     }
+}
+
+/** What can't be changed for now, faint and taking no touch: a post on its way. */
+private fun Modifier.still(on: Boolean): Modifier = if (!on) this else alpha(0.55f).pointerInput(Unit) {
+    awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
 }
 
 /**
@@ -443,7 +452,9 @@ private fun PartEditor(
     val link = Compose.firstLink(text)
     LaunchedEffect(link) {
         delay(600)
-        if (link != writer.found[part.id]?.link && part.noCard) writer.model.changeDrafts { update(part.id) { it.copy(noCard = false) } }
+        // Another link than the one it was said not to go with, or none: that's over. Just come back to, it's the same one.
+        val was = writer.found[part.id]?.link
+        if (was != null && was != link && part.noCard) writer.model.changeDrafts { update(part.id) { it.copy(noCard = false) } }
         writer.lookUp(part.id, link)
     }
     val bubbleShape = RoundedCornerShape(20.dp)
@@ -469,7 +480,6 @@ private fun PartEditor(
             Spacer(Modifier.width(PostSize.GAP.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val pasting = rememberCoroutineScope()
             val context = LocalContext.current
             BasicTextField(
                 state,
@@ -478,11 +488,11 @@ private fun PartEditor(
                     // picked; words pasted, typed in as ever.
                     .contentReceiver { content ->
                         if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
-                        val pictures = mutableListOf<android.net.Uri>()
+                        val pictures = mutableListOf<Uri>()
                         val rest = content.consume { item -> item.uri?.let { pictures += it } != null }
                         if (pictures.isNotEmpty()) {
                             writer.focused = part.id
-                            pasting.launch { writer.add(context, pictures) }
+                            writer.add(context, pictures)
                         }
                         rest
                     }
@@ -495,6 +505,7 @@ private fun PartEditor(
                         for (span in times) dottedUnderline(laid, span.start until span.end, colors.muted)
                     },
                 onTextLayout = { fieldLayout = it },
+                readOnly = writer.sending,
                 inputTransformation = untracking,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.ink),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -557,16 +568,16 @@ private fun PartEditor(
                     }
                 } else if ((index > 0 || part.quote == null) && !part.noCard) {
                     Removable({ writer.model.changeDrafts { update(part.id) { it.copy(noCard = true) } } }, "Don't quote it") {
-                        QuotedDraft(seen.post.author.name, seen.post.author.handle, seen.post.author.avatar, seen.post.record.text)
+                        QuotedDraft(seen.post)
                     }
                 }
                 is Writer.Found.Card -> if (!part.noCard && bare) {
                     Removable({ writer.model.changeDrafts { update(part.id) { it.copy(noCard = true) } } }, "Remove link card") { CardDraft(seen.card) }
                 }
-                null -> Unit
+                is Writer.Found.Nothing, null -> Unit
             }
             // Taken off while its link's still here: a way to have it back.
-            if (part.noCard && bare && writer.found[part.id] != null && (index > 0 || part.quote == null)) {
+            if (part.noCard && bare && writer.found[part.id].let { it != null && it !is Writer.Found.Nothing } && (index > 0 || part.quote == null)) {
                 Row(
                     Modifier.clip(RoundedCornerShape(10.dp)).clickable { writer.model.changeDrafts { update(part.id) { it.copy(noCard = false) } } }
                         .heightIn(min = 32.dp).padding(horizontal = 6.dp),
@@ -606,15 +617,14 @@ internal fun Removable(remove: () -> Unit, label: String = "Remove", content: @C
  */
 @Composable
 private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Unit) {
-    if (part.images.isEmpty()) return
+    if (part.images.isEmpty() && writer.preparing(part.id) == 0) return
     val colors = Parfait.colors
-    val scope = rememberCoroutineScope()
     var cropping by remember { mutableStateOf<Draft.Attached?>(null) }
     cropping?.let { picture ->
         val files = writer.model.draftFiles
         DraftCropper(files.file(if (picture.crop == null) picture.id else picture.original), picture, cancel = { cropping = null }) { kept ->
             cropping = null
-            scope.launch { writer.crop(part.id, picture.id, kept) }
+            writer.model.act { writer.crop(part.id, picture.id, kept) }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -645,7 +655,7 @@ private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Uni
                     }
                 }
             }
-            if (writer.preparing > 0) {
+            if (writer.preparing(part.id) > 0) {
                 Box(Modifier.height(140.dp).width(100.dp).clip(PostSize.corner).background(colors.raised), contentAlignment = Alignment.Center) {
                     Waiting(size = 32.dp)
                 }
@@ -717,12 +727,9 @@ private fun DraftVideo(writer: Writer, part: Draft, video: Draft.Video, describe
                     style = MaterialTheme.typography.labelSmall, color = Color.White,
                 )
             }
-            val progress = writer.uploading[part.id]
-            when {
-                // On its way up, a wave going round, as Android's own apps show it.
-                progress != null -> CircularWavyProgressIndicator({ progress }, Modifier.size(44.dp), color = Color.White, trackColor = Color.White.copy(alpha = 0.3f))
-                video.stored(writer.account.did) == null -> Unit
-                else -> Unit
+            // On its way up, a wave going round, as Android's own apps show it.
+            writer.uploading[part.id]?.let { progress ->
+                CircularWavyProgressIndicator({ progress }, Modifier.size(44.dp), color = Color.White, trackColor = Color.White.copy(alpha = 0.3f))
             }
             Text(
                 if (video.alt.isBlank()) "+ ALT" else "ALT ✓",
@@ -774,7 +781,7 @@ private fun CaptionsSheet(writer: Writer, part: String, close: () -> Unit) {
                     Box {
                         var choosing by remember { mutableStateOf(false) }
                         TextButton({ choosing = true }) { Text(PostLanguages.name(caption.lang), color = colors.goldInk) }
-                        DropdownMenu(choosing, { choosing = false }, Modifier.heightIn(max = 360.dp), shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                        Menu(choosing, { choosing = false }, Modifier.heightIn(max = 360.dp)) {
                             for (code in (if (caption.lang in languages) languages else listOf(caption.lang) + languages)) {
                                 DropdownMenuItem(
                                     { MenuText(PostLanguages.name(code)) },
@@ -813,7 +820,14 @@ private fun CaptionsSheet(writer: Writer, part: String, close: () -> Unit) {
 
 /** A post quoted, as a card under what's written. */
 @Composable
-internal fun QuotedDraft(name: String, handle: String, avatar: String?, text: String) {
+internal fun QuotedDraft(post: PostView) {
+    val options = LocalModeration.current
+    val hidden = remember(post.author, options) { Moderation.hidesPicture(post.author, options) }
+    QuotedDraft(post.author.name, post.author.handle, post.author.avatar.takeIf { !hidden }, post.record.text)
+}
+
+@Composable
+private fun QuotedDraft(name: String, handle: String, avatar: String?, text: String) {
     val colors = Parfait.colors
     Column(Modifier.fillMaxWidth().clip(PostSize.corner).border(1.dp, colors.line, PostSize.corner).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -850,7 +864,7 @@ internal fun Suggestions(field: TextFieldState, account: AccountContext) {
             return@LaunchedEffect
         }
         delay(200)
-        people = runCatching { account.client.suggestPeople(typed) }.getOrDefault(emptyList())
+        people = quietly { account.client.suggestPeople(typed) }.orEmpty()
     }
     if (typed == null || people.isEmpty()) return
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -859,7 +873,7 @@ internal fun Suggestions(field: TextFieldState, account: AccountContext) {
                 Modifier.clip(CircleShape).background(colors.raised).clickable { field.mention(who) }.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Avatar(who.avatar, 24)
+                PersonPicture(who, 24)
                 Column {
                     Text(who.name, style = MaterialTheme.typography.labelLarge, color = colors.ink, maxLines = 1)
                     Text("@${who.handle}", style = MaterialTheme.typography.labelSmall, color = colors.faint, maxLines = 1)
@@ -905,7 +919,7 @@ private fun warningName(label: String) = warnings.firstOrNull { it.first == labe
 private fun Toolbar(
     writer: Writer, writing: Writing, account: AccountContext, formatting: Boolean, toggleFormatting: () -> Unit,
     pickMedia: () -> Unit, pickGif: () -> Unit, chooseLangs: (List<String>) -> Unit,
-    chooseGates: (PostInteraction) -> Unit, saveDefaultGates: (PostInteraction) -> Unit,
+    chooseGates: (PostInteraction) -> Unit, saveDefaultGates: (PostInteraction) -> Unit, modifier: Modifier = Modifier,
 ) {
     val colors = Parfait.colors
     val draft = writer.draft(writer.focused)
@@ -917,7 +931,7 @@ private fun Toolbar(
     }
     // As the iOS app has it: its signs in grey, faint where they can't be used now, gold only for what's been set (a
     // warning, who can reply); the next post's + in a circle of its own at the end, before how much room is left.
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         val tool = Modifier.size(40.dp)
         val canPictures = draft != null && (draft.roomForImages > 0 || (draft.images.isEmpty() && draft.video == null && draft.gif == null))
         // Sized as the iOS app's, 1.2 times its words: what's added at 20, what's set at 19.
@@ -939,7 +953,7 @@ private fun Toolbar(
                         Modifier.size(19.dp), tint = if (draft.labels.isEmpty()) colors.muted else colors.gold,
                     )
                 }
-                DropdownMenu(warning, { warning = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.lifted) {
+                Menu(warning, { warning = false }) {
                     DropdownMenuItem({ MenuText("No warning") }, { writer.model.changeDrafts { update(draft.id) { it.copy(labels = emptyList()) } }; warning = false })
                     for ((label, name) in warnings) {
                         DropdownMenuItem({ MenuText(name) }, { writer.model.changeDrafts { update(draft.id) { it.copy(labels = listOf(label)) } }; warning = false })
@@ -973,7 +987,7 @@ private fun Toolbar(
             val langs = writer.langs()
             // As wide as its words, at least a sign's width, as the iOS app has it: not a button's 58dp, which left a gap.
             Box(
-                Modifier.height(40.dp).widthIn(min = 38.dp).clip(CircleShape)
+                Modifier.heightIn(min = 40.dp).widthIn(min = 38.dp).clip(CircleShape)
                     .clickable(onClickLabel = "Choose the post's languages", role = Role.Button) { choosing = true }
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
@@ -1015,7 +1029,7 @@ private fun LocalTimeChip(writer: Writer, modifier: Modifier) {
     val colors = Parfait.colors
     val time = writer.timeTyped() ?: return
     Row(
-        modifier.height(32.dp).lifted(CircleShape)
+        modifier.heightIn(min = 32.dp).lifted(CircleShape)
             .toggleable(!time.kept, role = Role.Checkbox) { writer.toggleTime() }
             .padding(start = 10.dp, end = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
@@ -1037,6 +1051,8 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
     var text by remember { mutableStateOf(was ?: "") }
     AlertDialog(
         onDismissRequest = close,
+        // A tap beside it puts it away, but not what's been typed with it.
+        properties = DialogProperties(dismissOnClickOutside = text == (was ?: "")),
         title = { Text(if (picture != null) "Describe this picture" else "Describe this video") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1094,6 +1110,7 @@ private fun DescribeGif(writer: Writer, part: String, gif: Draft.Gif, close: () 
     var text by remember { mutableStateOf(gif.alt) }
     AlertDialog(
         onDismissRequest = close,
+        properties = DialogProperties(dismissOnClickOutside = text == gif.alt),
         title = { Text("Describe the GIF") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

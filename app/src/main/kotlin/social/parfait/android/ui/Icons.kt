@@ -1028,6 +1028,14 @@ object Icons {
         )
     }
 
+    /** `to-top` */
+    val ToTop: ImageVector by lazy {
+        icon(
+            "to-top",
+            Part("M 5.5 15.25 L 12 8.75 L 18.5 15.25", stroked = true, filled = false, width = 1.75f),
+        )
+    }
+
     /** `unblock` */
     val Unblock: ImageVector by lazy {
         icon(

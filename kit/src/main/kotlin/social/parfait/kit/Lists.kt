@@ -14,6 +14,19 @@ import kotlinx.serialization.json.JsonPrimitive
 object ListLimits {
     const val NAME = 64
     const val DESCRIPTION = 300
+
+    /** What Bluesky holds a name to: 64 bytes, so fewer characters where one takes several (an accent, an emoji, Japanese). */
+    private const val NAME_BYTES = 64
+
+    /** Whether a name's short enough for Bluesky to keep. */
+    fun takes(name: String): Boolean = Compose.trimmed(name).encodeToByteArray().size <= NAME_BYTES
+
+    /** As much of a name as a list's takes: whole characters. */
+    internal fun cut(name: String): String {
+        var characters = Text.graphemes(Compose.trimmed(name))
+        while (characters.sumOf { it.encodeToByteArray().size } > NAME_BYTES) characters = characters.dropLast(1)
+        return Compose.trimmed(characters.joinToString(""))
+    }
 }
 
 /** A list as it's written: its picture new, taken away, or as it was. */
@@ -26,7 +39,7 @@ data class ListDraft(
 ) {
     /** Whether what's written fits: a name, and neither too long. */
     val fits: Boolean
-        get() = Compose.trimmed(name).isNotEmpty() && ProfileLimits.left(name, ListLimits.NAME) >= 0 &&
+        get() = Compose.trimmed(name).isNotEmpty() && ListLimits.takes(name) &&
             ProfileLimits.left(description, ListLimits.DESCRIPTION) >= 0
 }
 
@@ -65,7 +78,7 @@ internal suspend fun described(description: String, record: JsonObject): JsonObj
     val trimmed = Compose.trimmed(description)
     if (trimmed.isEmpty()) return kept
     val (text, facets) = Compose.richText(trimmed) { handle ->
-        runCatching { XrpcClient.guest.query("com.atproto.identity.resolveHandle", "handle" to handle).str("did") }.getOrNull()
+        quietly { XrpcClient.guest.didOf(handle) }
     }
     kept = kept.with("description" to JsonPrimitive(text))
     return if (facets.isEmpty()) kept else kept.with("descriptionFacets" to JsonArray(facets.map { it.json }))
@@ -213,7 +226,7 @@ suspend fun XrpcClient.createStarterPack(draft: PackDraft, did: String): String 
     )
     applyWrites(
         listOf(
-            create("app.bsky.graph.list", listKey, json("name" to name, "purpose" to "app.bsky.graph.defs#referencelist", "createdAt" to createdAt)),
+            create("app.bsky.graph.list", listKey, json("name" to ListLimits.cut(name), "purpose" to "app.bsky.graph.defs#referencelist", "createdAt" to createdAt)),
             create("app.bsky.graph.listitem", RecordKey.tid(), json("subject" to did, "list" to list, "createdAt" to createdAt)),
             create("app.bsky.graph.starterpack", packKey, pack),
         ),
@@ -243,7 +256,7 @@ suspend fun XrpcClient.updateStarterPack(uri: String, draft: PackDraft, did: Str
     val listKey = RecordAddress.parse(list)?.rkey ?: return
     quietly {
         val listRecord = ownRecord("app.bsky.graph.list", listKey, did) ?: return
-        putOwnRecord("app.bsky.graph.list", listKey, did, listRecord.value.with("name" to JsonPrimitive(name)), listRecord.cid)
+        putOwnRecord("app.bsky.graph.list", listKey, did, listRecord.value.with("name" to JsonPrimitive(ListLimits.cut(name))), listRecord.cid)
     }
 }
 

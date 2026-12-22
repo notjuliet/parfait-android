@@ -107,6 +107,11 @@ class XrpcError(
     val body: String? = null,
 ) : Exception(message ?: error ?: "The server answered $status.") {
     val description: String get() = message ?: error ?: "The server answered $status."
+
+    /** Whether what was asked for isn't there, rather than couldn't be read just now. */
+    val isGone: Boolean
+        get() = status == 404 ||
+            status == 400 && (error == "RecordNotFound" || error == "NotFound" || message?.contains("not found", ignoreCase = true) == true)
 }
 
 /**

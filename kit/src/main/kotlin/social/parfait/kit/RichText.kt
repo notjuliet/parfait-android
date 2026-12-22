@@ -1,5 +1,6 @@
 package social.parfait.kit
 
+import java.time.Instant
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -18,7 +19,7 @@ data class Facet(val index: ByteSlice, val features: List<Feature>) {
         data class Format(val kind: FormatKind) : Feature
 
         /** A time written with its zone, as the moment it means: parfait's own, shown in each reader's own time (see [Times]). */
-        data class Time(val moment: java.time.Instant) : Feature
+        data class Time(val moment: Instant) : Feature
         data class Unknown(val type: String) : Feature
 
         val json: JsonObject
@@ -444,6 +445,9 @@ object RichText {
         }
         return shown.toString()
     }
+
+    /** Words copied from what's shown, as they were written: without what [unbroken] put in to keep them together. */
+    fun rebroken(text: String): String = text.replace("\u2060", "").replace('\u00A0', ' ')
 
     /** What words are made of: letters, numbers, emoji. */
     private fun isWordy(scalar: Int): Boolean = when (Character.getType(scalar).toByte()) {

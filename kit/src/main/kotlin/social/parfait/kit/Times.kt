@@ -3,10 +3,12 @@ package social.parfait.kit
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.regex.MatchResult
@@ -132,7 +134,7 @@ object Times {
         val clock = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(then)
         val `when` = when {
             abs(days) <= 1 -> "${listOf("Yesterday", "Today", "Tomorrow")[(days + 1).toInt()]} $clock"
-            abs(days) < 7 -> "${then.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, locale)} $clock"
+            abs(days) < 7 -> "${then.dayOfWeek.getDisplayName(TextStyle.FULL, locale)} $clock"
             else -> {
                 val sameYear = then.year == now.atZone(zone).year
                 DateTimeFormatter.ofPattern(if (sameYear) "MMM d" else "MMM d, yyyy", locale).format(then) + ", $clock"
@@ -166,5 +168,5 @@ object Times {
 
     /** A facet's moment, as anyone may have written it: with fractions of a second or without. */
     fun moment(stamp: String): Instant? = runCatching { Instant.parse(stamp) }.getOrNull()
-        ?: runCatching { java.time.OffsetDateTime.parse(stamp).toInstant() }.getOrNull()
+        ?: runCatching { OffsetDateTime.parse(stamp).toInstant() }.getOrNull()
 }

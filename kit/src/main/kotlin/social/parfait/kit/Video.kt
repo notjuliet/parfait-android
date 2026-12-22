@@ -75,9 +75,6 @@ object VideoService {
     const val URL = "https://video.bsky.app"
     const val DID = "did:web:video.bsky.app"
 
-    /** The kinds of video Bluesky takes. */
-    val types = listOf("video/mp4", "video/quicktime", "video/webm", "video/mpeg")
-
     /** The longest a video's description may be. */
     const val MAX_ALT = 2000
 

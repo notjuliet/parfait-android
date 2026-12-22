@@ -1,8 +1,14 @@
 package social.parfait.kit
 
 import java.util.UUID
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonDecoder
 
 /**
  * People around an account: who follows it, who it follows, and, of those who follow it, the ones the account looking
@@ -149,8 +155,6 @@ data class Tab(
 
     /** The page in front. */
     val current: Page get() = path.lastOrNull() ?: root
-
-    val isProfile: Boolean get() = place == Place.PROFILE
 }
 
 /**
@@ -159,7 +163,7 @@ data class Tab(
  */
 @Serializable
 class TabList(
-    private var tabsHeld: List<Tab> = emptyList(),
+    @Serializable(with = KeptTabs::class) private var tabsHeld: List<Tab> = emptyList(),
     private var activeHeld: String? = null,
     /** Tab ids, most recently in front first: where closing a tab goes back to. */
     private var recentHeld: List<String> = emptyList(),
@@ -238,9 +242,6 @@ class TabList(
         return lately ?: listed.firstOrNull()
     }
 
-    /** Every tab as it's listed and swiped through: each account's in turn, in the order the accounts first appear. */
-    val everyOrdered: List<Tab> get() = tabsHeld.map { it.account }.distinct().flatMap(::ordered)
-
     /** The tab a step before or after another among its account's, if there is one. */
     fun neighbour(id: String, offset: Int, skipping: String? = null): Tab? {
         val tab = tab(id) ?: return null
@@ -293,25 +294,34 @@ class TabList(
         recentHeld = listOf(other) + recentHeld.filter { it != other }
     }
 
-    /** Sets an account's pinned feeds, as its preferences now have them. A feed still pinned keeps its tab and history. */
+    /**
+     * Sets an account's pinned feeds, as its preferences now have them. A feed still pinned keeps its tab and history; one
+     * no longer pinned goes, unless it's on screen, where it stays as an opened tab, as on the web: unpinning what's being
+     * read doesn't close it.
+     */
     fun setPinned(feeds: List<PinnedFeed>, account: String) {
         val old = tabsHeld.filter { it.account == account && it.pinned }
         // A feed just pinned that's open in a tab of its own: that tab becomes its pinned one, history and all.
         val adopted = mutableSetOf<String>()
-        val kept = feeds.map { feed ->
+        // One pinned twice (another app can leave it so) is one tab.
+        val kept = feeds.distinctBy { it.route }.map { feed ->
             old.firstOrNull { it.root.route == feed.route }?.let { tab ->
                 return@map tab.copy(root = tab.root.copy(title = feed.title, image = feed.image))
             }
             tabsHeld.firstOrNull { it.account == account && !it.pinned && it.root.route == feed.route }?.let { open ->
                 adopted += open.id
-                return@map Tab(open.id, account, pinned = true, root = Page(feed.route, feed.title, feed.image), path = open.path)
+                // The same page, its details changed: a new one would load again from nothing.
+                return@map open.copy(pinned = true, root = open.root.copy(title = feed.title, image = feed.image))
             }
             Tab(UUID.randomUUID().toString(), account, pinned = true, root = Page(feed.route, feed.title, feed.image))
         }
+        val left = old.filter { tab -> (tab.id == active || tab.id == beside) && kept.none { it.id == tab.id } }.map { it.copy(pinned = false) }
         val rest = tabsHeld.filter { !(it.account == account && (it.pinned || it.id in adopted)) }
         // Feeds first in an account's run of tabs, which keeps its place among the accounts.
         val at = rest.indexOfFirst { it.account == account }.takeIf { it >= 0 } ?: rest.size
         tabsHeld = rest.take(at) + kept + rest.drop(at)
+        // One left open at the end of it, as any other tab opened.
+        for (tab in left) insertAfterAccount(tab, account)
         tidy()
     }
 
@@ -410,18 +420,21 @@ class TabList(
         return true
     }
 
-    /** Brings an account's search to the front: in its own tab, made if it isn't there. */
-    fun openSearch(account: String) {
-        val found = tabsHeld.firstOrNull { it.account == account && it.root.route is Route.Search }
-        if (found != null) {
-            // Back at the search itself, whatever was opened from it.
-            update(found.id) { it.copy(path = emptyList()) }
-            activate(found.id)
-        } else {
-            val tab = Tab(UUID.randomUUID().toString(), account, pinned = false, root = Page(Route.Search(""), "Search"))
-            insertAfterAccount(tab, account)
-            activate(tab.id)
+    /**
+     * Leaves a page there's nothing left of, a post deleted from its own: on to `next` in its place (what it answered,
+     * where that's known), or back to the page before; the tab closed if it began there. Only while it's the page its tab
+     * shows, with none opened over it.
+     */
+    fun leave(pageId: String, next: Page? = null) {
+        val tab = tabsHeld.firstOrNull { it.current.id == pageId } ?: return
+        if (tab.path.isEmpty()) {
+            if (next == null) close(tab.id) else update(tab.id) { it.copy(root = next) }
+            return
         }
+        val before = tab.path.dropLast(1)
+        // What it answered is the page before anyway: that one.
+        val onward = next?.takeIf { it.route != (before.lastOrNull() ?: tab.root).route }
+        setPath(before + listOfNotNull(onward), tab.id)
     }
 
     /** Tabs an older version kept that this one no longer has: Drafts, now a sheet of the post being written. */
@@ -460,5 +473,22 @@ class TabList(
     companion object {
         /** Seen as nobody: what anyone sees without signing in. */
         const val GUEST = "guest"
+    }
+}
+
+/**
+ * Tabs as they're kept, read one at a time: one that can't be read (a page of a kind since taken out, or from a newer
+ * version) is left out, rather than taking the others with it.
+ */
+internal object KeptTabs : KSerializer<List<Tab>> {
+    private val whole = ListSerializer(Tab.serializer())
+    override val descriptor = whole.descriptor
+
+    override fun serialize(encoder: Encoder, value: List<Tab>) = whole.serialize(encoder, value)
+
+    override fun deserialize(decoder: Decoder): List<Tab> {
+        if (decoder !is JsonDecoder) return whole.deserialize(decoder)
+        val kept = decoder.decodeJsonElement() as? JsonArray ?: return emptyList()
+        return kept.mapNotNull { tab -> runCatching { decoder.json.decodeFromJsonElement(Tab.serializer(), tab) }.getOrNull() }
     }
 }

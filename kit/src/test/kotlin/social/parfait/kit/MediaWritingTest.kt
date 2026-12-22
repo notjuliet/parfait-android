@@ -68,9 +68,9 @@ class MediaWritingTest {
         val cropped = DraftList()
         cropped.start("d", "did:plc:me")
         cropped.attach(Draft.Attached("p", width = 1000, height = 500, mime = "image/jpeg"), "d")
-        assertEquals(listOf("p"), cropped.pictures)
+        assertEquals(listOf("p"), cropped.files)
         cropped.recrop("p", "d", 500, 500, "image/jpeg", Draft.Crop(0.5, 0.0, 0.5, 1.0))
-        assertEquals(setOf("p", "p.original"), cropped.pictures.toSet())
+        assertEquals(setOf("p", "p.original"), cropped.files.toSet())
         assertEquals(500, cropped["d"]?.images?.first()?.width)
         // The right half's middle square, in pixels.
         assertEquals(PixelRect(500, 0, 500, 500), ProfilePicture.pixels(Draft.Crop(0.5, 0.0, 0.5, 1.0), 1000, 500))
@@ -133,9 +133,9 @@ class MediaWritingTest {
         assertEquals(false, list["d"]?.worthKeeping)
         list.update("d") { it.copy(video = Draft.Video("v", width = 16, height = 9, mime = "video/mp4")) }
         assertTrue(list["d"]!!.worthKeeping && list["d"]!!.roomForImages == 0)
-        assertEquals(listOf("v"), list.pictures)
+        assertEquals(listOf("v"), list.files)
         list.update("d") { it.copy(video = it.video!!.copy(captions = listOf(Draft.Video.Caption("c.vtt", "fr", "film.fr.vtt")))) }
-        assertEquals(listOf("v", "c.vtt"), list.pictures)
+        assertEquals(listOf("v", "c.vtt"), list.files)
         list.update("d") { it.copy(video = it.video!!.copy(uploaded = Draft.Video.Uploaded("did:plc:me", BlobRef("b", "video/mp4", 1)))) }
         assertNotNull(list["d"]?.video?.stored("did:plc:me"))
         assertNull(list["d"]?.video?.stored("did:plc:other"))
@@ -147,6 +147,9 @@ class MediaWritingTest {
         assertEquals("did:plc:xyz" to "3abc", LinkCard.postLink("https://parfait.social/did:plc:xyz/post/3abc"))
         assertNull(LinkCard.postLink("https://bsky.app/profile/pds.ls"))
         assertNull(LinkCard.postLink("https://example.com/a/post"))
+        // Another site's page of the same shape is its own: it gets a card.
+        assertNull(LinkCard.postLink("https://www.threads.com/@someone/post/ABC123"))
+        assertNull(LinkCard.postLink("https://example.com/blog.name/post/title"))
     }
 
     @Test

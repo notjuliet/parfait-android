@@ -8,6 +8,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.serialization.json.JsonObject
 
 /** A conversation in Bluesky's chat (`chat.bsky.convo.defs#convoView`): who's in it, the last thing said, and how much is unread. */
@@ -120,6 +121,9 @@ data class ChatMessage(
         get() = reactions.groupBy { it.value }.map { (value, each) -> value to each.map { it.sender } }
 
     companion object {
+        /** What a message says as it's sent, its links written as Markdown as their own words: to know it by when it comes back. */
+        internal suspend fun said(text: String): String = Compose.richText(Compose.trimmed(text), formatting = false) { null }.first
+
         fun read(body: JsonObject): ChatMessage {
             val replyTo = body["replyTo"]
             val answers = when {
@@ -252,7 +256,7 @@ suspend fun XrpcClient.messages(convo: String, cursor: String? = null, limit: In
  */
 suspend fun XrpcClient.send(text: String, convo: String, answering: String? = null, post: RecordRef? = null, resolver: XrpcClient = XrpcClient.guest): ChatMessage {
     val (sent, facets) = Compose.richText(Compose.trimmed(text), formatting = false) { handle ->
-        runCatching { resolver.query("com.atproto.identity.resolveHandle", "handle" to handle).str("did") }.getOrNull()
+        quietly { resolver.didOf(handle) }
     }
     val message = json(
         "text" to sent,
@@ -261,6 +265,70 @@ suspend fun XrpcClient.send(text: String, convo: String, answering: String? = nu
         "replyTo" to answering?.let { json("messageId" to it) },
     )
     return ChatMessage.read(procedure("chat.bsky.convo.sendMessage", json("convoId" to convo, "message" to message)))
+}
+
+/** A message being sent, and what tells it from the others should it have gone though no answer came for it. */
+class OutgoingMessage(
+    /** As typed. */
+    val words: String,
+    /** As it goes out, links written as Markdown as their own words. */
+    private val said: String,
+    private val since: Instant,
+    /** The messages here before it, by id. */
+    private val known: Set<String>,
+) {
+    /** Whether this is it, come back: the phone's clock and Bluesky's needn't agree to the second. */
+    fun isIt(message: ChatMessage, me: String): Boolean =
+        message.sender == me && message.id !in known && message.text == said && message.sentAt > since.minusSeconds(60)
+
+    companion object {
+        suspend fun of(words: String, known: Set<String>, since: Instant = Instant.now()) = OutgoingMessage(words, ChatMessage.said(words), since, known)
+    }
+}
+
+/**
+ * Sends a message once: when no answer comes back it may have gone all the same, so it's looked for, then and before it's
+ * sent `again`, rather than said twice.
+ */
+suspend fun XrpcClient.sendOnce(
+    message: OutgoingMessage, convo: String, me: String, again: Boolean, answering: String? = null, post: RecordRef? = null, resolver: XrpcClient = XrpcClient.guest,
+): ChatMessage {
+    suspend fun look() = messages(convo).first.lastOrNull { message.isIt(it, me) }
+    if (again) look()?.let { return it }
+    return try {
+        send(message.words, convo, answering, post, resolver)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        // Refused outright: it didn't go.
+        if (failure is XrpcError && failure.status in 400..499) throw failure
+        quietly { look() } ?: throw failure
+    }
+}
+
+/** Words that couldn't be sent, back in the field they were written in: before anything typed there since. */
+class ReturnedWords {
+    /** What's been put back, while it's still at the field's start: the next goes after it. */
+    private var returned = ""
+
+    /** Something else sent: what's in the field from now on is new. */
+    fun forget() {
+        returned = ""
+    }
+
+    /** What the field should hold, with words put back into what's `typed`. */
+    fun into(typed: String, words: String): String {
+        val already = returned.takeIf { it.isNotEmpty() && (typed == it || typed.startsWith(it + "\n")) }.orEmpty()
+        val since = Compose.trimmed(typed.drop(already.length))
+        returned = if (already.isEmpty()) words else "$already\n$words"
+        return if (since.isEmpty()) returned else "$returned\n$since"
+    }
+
+    companion object {
+        /** What's left of what's `typed` once words put back turn out to have gone after all; null where they've been changed since. */
+        fun without(typed: String, words: String): String? =
+            if (typed == words || typed.startsWith(words + "\n")) Compose.trimmed(typed.drop(words.length)) else null
+    }
 }
 
 /** Marks a conversation read, up to now. */

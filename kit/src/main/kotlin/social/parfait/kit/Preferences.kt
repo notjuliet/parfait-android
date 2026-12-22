@@ -1,9 +1,13 @@
 package social.parfait.kit
 
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -14,13 +18,6 @@ import kotlinx.serialization.json.JsonPrimitive
 interface Keeping {
     fun get(key: String): String?
     fun set(key: String, value: String)
-}
-
-/** Kept for as long as the app runs: for tests, and before anything better is given. */
-class MemoryKeeping : Keeping {
-    private val kept = ConcurrentHashMap<String, String>()
-    override fun get(key: String) = kept[key]
-    override fun set(key: String, value: String) { kept[key] = value }
 }
 
 /** What each labeler an account subscribes to says its own labels mean, as last read: kept, for when it can't be read again. */
@@ -119,8 +116,12 @@ data class AccountPreferences(
 /** An account's Bluesky preferences, read once: its pinned feeds and how it wants content shown both come from them. */
 suspend fun XrpcClient.preferences(): AccountPreferences = AccountPreferences.read(query("app.bsky.actor.getPreferences"))
 
-/** The feeds and lists pinned in an account's preferences, in their order there, with their names and pictures. */
-suspend fun XrpcClient.pinnedFeeds(preferences: AccountPreferences): List<PinnedFeed> = coroutineScope {
+/**
+ * The feeds and lists pinned in an account's preferences, in their order there, with their names and pictures.
+ * @param had Those known from before: a list that can't be read just now stays as it was there, rather than going from the
+ *   tabs as if it had been deleted.
+ */
+suspend fun XrpcClient.pinnedFeeds(preferences: AccountPreferences, had: List<PinnedFeed> = emptyList()): List<PinnedFeed> = coroutineScope {
     val pinned = preferences.savedItems.filter { it.pinned }
     val feedUris = pinned.filter { it.type == "feed" }.mapNotNull { it.value }
     val generators = async {
@@ -128,14 +129,23 @@ suspend fun XrpcClient.pinnedFeeds(preferences: AccountPreferences): List<Pinned
     }
     // Lists can only be looked up one at a time; one since deleted is left out.
     val lists = pinned.filter { it.type == "list" }.mapNotNull { it.value }.map { uri ->
-        async { runCatching { ListInfo.read(query("app.bsky.graph.getList", "list" to uri, "limit" to 1).needObject("list")) }.getOrNull() }
+        async {
+            val route = Route.FeedList(uri)
+            try {
+                listInfo(uri).let { PinnedFeed(route, it.name, it.avatar) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (error is XrpcError && error.isGone) null else had.firstOrNull { it.route == route }
+            }
+        }
     }.awaitAll().filterNotNull()
     val views = generators.await()
     val feeds = pinned.mapNotNull { item ->
         when (item.type) {
             "timeline" -> PinnedFeed.FOLLOWING
             "feed" -> views.firstOrNull { it.uri == item.value }?.let { PinnedFeed(Route.Feed(it.uri), it.displayName, it.avatar) }
-            "list" -> lists.firstOrNull { it.uri == item.value }?.let { PinnedFeed(Route.FeedList(it.uri), it.name, it.avatar) }
+            "list" -> item.value?.let { uri -> lists.firstOrNull { it.route == Route.FeedList(uri) } }
             else -> null
         }
     }
@@ -184,16 +194,21 @@ suspend fun XrpcClient.moderation(preferences: AccountPreferences, viewer: Strin
     return ModerationOptions(viewer, preferences.moderation, definitions, services, stale)
 }
 
+/** Whose turn it is to change each account's preferences, by DID. */
+private val preferenceTurns = ConcurrentHashMap<String, Mutex>()
+
 /**
  * Changes an account's preferences on its own server: read as they are now, changed, and written back whole, what
- * this app doesn't know of sent back just as it came.
+ * this app doesn't know of sent back just as it came. One change at a time for an account: two together would each write
+ * back what they'd read, and the last undo the other.
  */
 suspend fun XrpcClient.changePreferences(change: (MutableList<JsonObject>) -> Unit) {
-    val whole = query("app.bsky.actor.getPreferences")
-    val preferences = whole.arr("preferences")?.mapNotNull { it.asObject() }?.toMutableList()
-        ?: throw XrpcError(200, null, "Couldn't read your settings.")
-    change(preferences)
-    procedure("app.bsky.actor.putPreferences", json("preferences" to preferences))
+    val account = (transport as? OAuthSession)?.did ?: ""
+    preferenceTurns.getOrPut(account) { Mutex() }.withLock {
+        val preferences = readPreferences().toMutableList()
+        change(preferences)
+        procedure("app.bsky.actor.putPreferences", json("preferences" to preferences))
+    }
 }
 
 private fun MutableList<JsonObject>.replaceOrAdd(found: (JsonObject) -> Boolean, make: (JsonObject?) -> JsonObject) {
@@ -344,7 +359,7 @@ data class MutedWord(
     val inText: Boolean = true,
     /** Not looked for in posts by people followed. */
     val excludesFollowing: Boolean = false,
-    val expiresAt: java.time.Instant? = null,
+    val expiresAt: Instant? = null,
 ) {
     val stored: JsonObject
         get() = json(
@@ -377,10 +392,24 @@ suspend fun XrpcClient.mutedWords(): List<MutedWord> =
     readPreferences().firstOrNull { it.lexiconType == "app.bsky.actor.defs#mutedWordsPref" }?.arr("items")
         ?.mapNotNull { it.asObject()?.let(MutedWord::read) } ?: emptyList()
 
-/** Writes the account's muted words as they now are, the rest of its preferences kept. */
-suspend fun XrpcClient.setMutedWords(words: List<MutedWord>) = changePreferences { preferences ->
+/** Mutes a word, first among those the account has now: any muted elsewhere since they were last read stay. */
+suspend fun XrpcClient.mute(word: MutedWord) = changeMutedWords { items -> listOf(word.stored) + items }
+
+/** Takes a muted word away, the others as they are. */
+suspend fun XrpcClient.unmute(word: MutedWord) = changeMutedWords { items ->
+    items.filterNot { item ->
+        // One kept without an id (an older app's) is known by what it says.
+        val id = item.asObject()?.str("id")
+        if (id != null) id == word.id else item.asObject()?.str("value") == word.value
+    }
+}
+
+private suspend fun XrpcClient.changeMutedWords(change: (List<JsonElement>) -> List<JsonElement>) = changePreferences { preferences ->
     val type = "app.bsky.actor.defs#mutedWordsPref"
-    preferences.replaceOrAdd({ it.lexiconType == type }) { old -> (old ?: json("\$type" to type)).with("items" to JsonArray(words.map { it.stored })) }
+    preferences.replaceOrAdd({ it.lexiconType == type }) { old ->
+        val pref = old ?: json("\$type" to type)
+        pref.with("items" to JsonArray(change(pref.arr("items") ?: emptyList())))
+    }
 }
 
 /** Whether adult content may be shown at all. */

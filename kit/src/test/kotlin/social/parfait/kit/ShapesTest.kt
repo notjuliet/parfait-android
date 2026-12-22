@@ -36,6 +36,77 @@ class TabTest {
         list.setPinned(feeds + PinnedFeed(Route.Feed("at://f/3"), "Three"), me)
         val threes = list.ordered(me).filter { it.root.route == Route.Feed("at://f/3") }
         assertTrue(threes.size == 1 && threes[0].pinned && threes[0].id == open.id && threes[0].path.size == 1)
+        // The same page as before, so it isn't loaded again.
+        assertEquals(open.root.id, threes[0].root.id)
+    }
+
+    @Test
+    fun aFeedUnpinnedWhileItsReadStaysOpenAsAnyOtherTab() {
+        val list = TabList()
+        list.setPinned(feeds, me)
+        val two = list.ordered(me).last()
+        list.activate(two.id)
+        list.setPinned(feeds.dropLast(1), me)
+        assertEquals(two.id, list.active)
+        val now = list.ordered(me)
+        assertTrue(now.map { it.pinned } == listOf(true, true, false) && now[2].root.id == two.root.id)
+        // Not on screen, it goes.
+        list.setPinned(listOf(PinnedFeed.FOLLOWING), me)
+        assertEquals(listOf("Following", "Two"), list.ordered(me).map { it.root.title })
+        // Pinned again, it's the pinned one once more.
+        list.setPinned(listOf(PinnedFeed.FOLLOWING, feeds[2]), me)
+        assertTrue(list.ordered(me).last().id == two.id && list.ordered(me).all { it.pinned })
+    }
+
+    @Test
+    fun aFeedPinnedTwiceIsOneTab() {
+        val list = TabList()
+        list.setPinned(feeds + feeds, me)
+        assertEquals(3, list.ordered(me).size)
+        list.setPinned(feeds + feeds, me)
+        assertEquals(3, list.tabs.map { it.id }.toSet().size)
+        assertEquals(3, list.tabs.size)
+    }
+
+    @Test
+    fun aTabThatCantBeReadLeavesTheOthers() {
+        val list = TabList()
+        list.setPinned(feeds, me)
+        list.open(thread("a"), me)
+        val json = ParfaitJson.encodeToString(TabList.serializer(), list).replace("\"type\":\"thread\"", "\"type\":\"hologram\"")
+        val kept = ParfaitJson.decodeFromString(TabList.serializer(), json)
+        assertEquals(listOf("Following", "One", "Two"), kept.tabs.map { it.root.title })
+        // The one in front is the one that couldn't be read: another comes forward.
+        kept.dropRetired()
+        assertNotNull(kept.activeTab)
+    }
+
+    @Test
+    fun aPageWithNothingLeftOfItIsLeftForWhatItAnsweredOrTheOneBefore() {
+        val list = TabList()
+        list.setPinned(feeds, me)
+        val a = thread("a")
+        list.push(a)
+        val b = thread("b")
+        list.push(b)
+        // What it answered is the page before already: that one, not another over it.
+        list.leave(b.id, thread("a"))
+        assertEquals(listOf(a.id), list.activeTab?.path?.map { it.id })
+        list.leave(a.id, thread("parent"))
+        assertEquals(listOf<Route>(Route.Thread("at://p/parent")), list.activeTab?.path?.map { it.route })
+        list.leave(list.activeTab!!.current.id)
+        assertEquals(emptyList(), list.activeTab?.path)
+        // In a tab of its own: on to what it answered there, or the tab closed.
+        val own = list.open(thread("c"), me)
+        list.leave(list.tab(own)!!.root.id, thread("d"))
+        assertEquals("d", list.tab(own)?.root?.title)
+        list.push(thread("e"))
+        // Under another page, it's left be.
+        list.leave(list.tab(own)!!.root.id)
+        assertNotNull(list.tab(own))
+        list.setPath(emptyList(), own)
+        list.leave(list.tab(own)!!.root.id)
+        assertNull(list.tab(own))
     }
 
     @Test
