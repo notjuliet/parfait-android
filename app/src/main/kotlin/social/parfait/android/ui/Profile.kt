@@ -594,6 +594,10 @@ class ProfileState(val actor: String) {
     var profile by mutableStateOf<ProfileDetailed?>(null)
     var section by mutableStateOf(Section.POSTS)
 
+    /** The labelers whose labels its profile was read with: read again once the account's are known, or change. */
+    var readWith: List<String>? = null
+        private set
+
     /** Why they couldn't be read, when they couldn't. */
     var failure by mutableStateOf<String?>(null)
         private set
@@ -621,8 +625,10 @@ class ProfileState(val actor: String) {
     val madePacks = Fetched<List<StarterPackInfo>>()
 
     suspend fun load(account: AccountContext) {
+        val labelers = account.preferences?.labelers
         try {
             profile = account.client.profileDetailed(actor)
+            readWith = labelers
             failure = null
             unavailable = null
         } catch (cancelled: CancellationException) {
@@ -702,7 +708,10 @@ class ProfileState(val actor: String) {
 @Composable
 fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Interactions, bottom: Int, page: String? = null) {
     val account = actions.account
-    LaunchedEffect(state, account.did) { if (state.profile == null) state.load(account) }
+    val labelers = account.preferences?.labelers
+    LaunchedEffect(state, account.did, labelers) {
+        if (state.profile == null || state.readWith != labelers) state.load(account)
+    }
     // Named in the bar by who they are once that's known: opened from a link, or by their DID, it was only that.
     LaunchedEffect(state.profile) {
         val who = state.profile?.basic ?: return@LaunchedEffect

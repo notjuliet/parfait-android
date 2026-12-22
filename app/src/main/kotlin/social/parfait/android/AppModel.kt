@@ -549,10 +549,10 @@ class AppModel(private val context: Context) {
         try {
             val preferences = quietly { account.pds?.preferences() }
             if (preferences != null) {
+                account.client.acceptedLabelers?.dids = Bluesky.labelers(preferences.labelers)
                 account.preferences = preferences
                 scope.launch { quietly { showPinned(preferences, account) } }
                 account.moderation = account.client.moderation(preferences, account.did, keeping)
-                account.client.acceptedLabelers?.dids = Bluesky.labelers(preferences.labelers)
             }
             if (account.settingsMissing) {
                 account.settingsFailures++
