@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- parfait.social's own mark: a glass seen from above, cream, gold and deep gold, as its favicon. -->
+<!--
+  parfait.social's own mark: a glass seen from above, cream, gold and deep gold, as its favicon. It takes as much of the icon
+  as the iOS app's does: 52 of the 72 seen.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group>
-        <clip-path android:pathData="M54,22 a32,32 0 1,0 0.01,0 Z" />
-        <path android:fillColor="@color/cream" android:pathData="M22,22 h64 v19.2 h-64 Z" />
-        <path android:fillColor="@color/gold" android:pathData="M22,47.6 h64 v12.8 h-64 Z" />
-        <path android:fillColor="@color/deep_gold" android:pathData="M22,66.8 h64 v19.2 h-64 Z" />
+        <clip-path android:pathData="M54,28 a26,26 0 1,0 0.01,0 Z" />
+        <path android:fillColor="@color/cream" android:pathData="M28,28 h52 v15.6 h-52 Z" />
+        <path android:fillColor="@color/gold" android:pathData="M28,48.8 h52 v10.4 h-52 Z" />
+        <path android:fillColor="@color/deep_gold" android:pathData="M28,64.4 h52 v15.6 h-52 Z" />
     </group>
 </vector>
