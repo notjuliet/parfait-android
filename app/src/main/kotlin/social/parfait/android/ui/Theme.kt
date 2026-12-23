@@ -47,8 +47,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -78,8 +80,6 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
-import androidx.compose.ui.node.invalidateDraw
-import androidx.compose.ui.node.invalidateLayer
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
@@ -315,14 +315,19 @@ private data class LiftedButtonElement(
         node.shadow = shadow
         node.spot = spot
         node.spring = spring
-        node.invalidateLayer()
-        node.invalidateDraw()
     }
 }
 
 private class LiftedButtonNode(
-    var fill: Color, var rim: Color, var shadow: Color, var spot: Color, var spring: FiniteAnimationSpec<Float>,
+    fill: Color, rim: Color, shadow: Color, spot: Color, var spring: FiniteAnimationSpec<Float>,
 ) : Modifier.Node(), LayoutModifierNode, DrawModifierNode, PointerInputModifierNode {
+    // Watched, for the button to be drawn again as the theme changes: it's drawn in its own layer, which invalidateDraw,
+    // asked of a node that lays out too, doesn't reach.
+    var fill by mutableStateOf(fill)
+    var rim by mutableStateOf(rim)
+    var shadow by mutableStateOf(shadow)
+    var spot by mutableStateOf(spot)
+
     /** 0 at rest, 1 held down; a spring's overshoot a little past either. */
     private val press = Animatable(0f)
     private var down = false

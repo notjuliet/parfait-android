@@ -138,9 +138,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -1591,10 +1598,20 @@ private fun SignInSheet(model: AppModel, again: AccountContext?, close: () -> Un
             ) {
                 Text(if (model.signingIn) "Waiting for your approval…" else "Sign in")
             }
+            val context = LocalContext.current
+            // Agreed to before anything's posted, as Google Play asks.
+            Text(
+                buildAnnotatedString {
+                    append("By signing in, you agree to the ")
+                    val look = TextLinkStyles(SpanStyle(color = colors.muted, textDecoration = TextDecoration.Underline))
+                    withLink(LinkAnnotation.Clickable("terms", look) { context.openInBrowser("https://parfait.social/terms") }) { append("terms") }
+                    append(".")
+                },
+                Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = colors.faint, textAlign = TextAlign.Center,
+            )
             // Where to make an account, for someone with none yet, as the iOS app offers: Bluesky's own site, in the browser,
             // as parfait may be the app Android opens its links with.
             if (again == null) {
-                val context = LocalContext.current
                 Text(
                     "New to Bluesky? Make an account",
                     Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(8.dp))
