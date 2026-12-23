@@ -30,6 +30,36 @@ class EditingTest {
         assertTrue(link.text == "[docs]()" && link.select == Span(11, 11))
     }
 
+    /** A button pressed with nothing selected, the caret where the ^ is; and where it is after. */
+    private fun pressed(text: String, kind: Compose.FormatButton): String {
+        val caret = text.indexOf('^')
+        val (after, _) = apply(text.replace("^", ""), caret, caret, kind)
+        val change = Compose.format(text.replace("^", ""), Span(caret, caret), kind)
+        assertEquals(change.select.start, change.select.end)
+        return StringBuilder(after).insert(change.select.start, '^').toString()
+    }
+
+    @Test
+    fun aButtonStepsOutOfWhatsBeenTypedAndBackIn() {
+        assertEquals("so **^**", pressed("so ^", Compose.FormatButton.BOLD))
+        assertEquals("so ^", pressed("so **^**", Compose.FormatButton.BOLD))
+        assertEquals("so **very**^", pressed("so **very^**", Compose.FormatButton.BOLD))
+        assertEquals("so **very^**", pressed("so **very**^", Compose.FormatButton.BOLD))
+        assertEquals("*a*^ b", pressed("*a^* b", Compose.FormatButton.ITALIC))
+        assertEquals("~~a~~^", pressed("~~a^~~", Compose.FormatButton.STRIKETHROUGH))
+        assertEquals("`a`^", pressed("`a^`", Compose.FormatButton.CODE))
+        assertEquals("||a||^", pressed("||a^||", Compose.FormatButton.SPOILER))
+        // A space typed first goes outside, as markers hug their words.
+        assertEquals("so **very** ^", pressed("so **very ^**", Compose.FormatButton.BOLD))
+        // One inside another: out of the one pressed, and of any inside it.
+        assertEquals("***a*^**", pressed("***a^***", Compose.FormatButton.ITALIC))
+        assertEquals("***a***^", pressed("***a^***", Compose.FormatButton.BOLD))
+        assertEquals("***a^***", pressed("***a***^", Compose.FormatButton.ITALIC))
+        // Another kind starts, as it did.
+        assertEquals("**a ~~^~~**", pressed("**a ^**", Compose.FormatButton.STRIKETHROUGH))
+        assertEquals("**a** **^**", pressed("**a** ^", Compose.FormatButton.BOLD))
+    }
+
     @Test
     fun theMentionBeingTypedIsFound() {
         assertEquals("jul" to 3, Compose.mentionBeingTyped("hi @jul", 7))

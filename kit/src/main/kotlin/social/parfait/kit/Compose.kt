@@ -367,8 +367,9 @@ object Compose {
     }
 
     /** What a formatting button puts around what's selected. */
-    enum class FormatButton(val marker: String) {
-        BOLD("**"), ITALIC("*"), STRIKETHROUGH("~~"), CODE("`"), SPOILER("||"), LINK(""),
+    enum class FormatButton(val marker: String, internal val kind: FormatKind?) {
+        BOLD("**", FormatKind.BOLD), ITALIC("*", FormatKind.ITALIC), STRIKETHROUGH("~~", FormatKind.STRIKETHROUGH),
+        CODE("`", FormatKind.CODE), SPOILER("||", FormatKind.SPOILER), LINK("", null),
     }
 
     /** What to type over and what with, and what to select after. */
@@ -377,9 +378,11 @@ object Compose {
     /**
      * Formats what's selected in a post being written: the markers put around the words, or taken off them if
      * they're there already, so the same button turns it on and off. The words themselves stay selected. With
-     * nothing selected, a pair of markers with the caret between them, to type into.
+     * nothing selected, a pair of markers with the caret between them, to type into; and pressed again at the end of
+     * what's been typed, the caret steps out of them, or back in.
      */
     fun format(text: String, selection: Span, kind: FormatButton): Change {
+        if (selection.start == selection.end) stepped(text, selection.start.coerceIn(0, text.length), kind)?.let { return it }
         fun isSpace(at: Int) = text[at].isWhitespace()
         // Spaces picked up at either end stay outside: markers hug their words.
         var from = selection.start.coerceIn(0, text.length)
@@ -422,6 +425,34 @@ object Compose {
             return Change(Span(from, to), words.substring(m, length - m), Span(from, from + length - 2 * m))
         }
         return Change(Span(from, to), "$marker$words$marker", Span(from + m, from + m + length))
+    }
+
+    /** The caret out of a formatting it's at the end of, or back into one it's just after: null where it's at neither. */
+    private fun stepped(text: String, caret: Int, button: FormatButton): Change? {
+        val kind = button.kind ?: return null
+        fun formats(text: String) = Written.formatting(text, Written.linkedSpans(text)).formats
+        // Spaces typed at the end go outside: the markers hug their words, and aren't read as any until they do.
+        val end = text.substring(0, caret).trimEnd().length
+        val spaces = text.substring(end, caret)
+        val hugged = text.removeRange(end, caret)
+        val typed = formats(hugged)
+        var out = end
+        while (true) {
+            // Past the markers of any inside it first.
+            val closing = typed.firstOrNull { it.end == out } ?: break
+            out += closing.marker
+            if (closing.kind != kind) continue
+            val after = Span(out + spaces.length, out + spaces.length)
+            if (spaces.isEmpty()) return Change(Span(caret, caret), "", after)
+            return Change(Span(end, out + spaces.length), hugged.substring(end, out) + spaces, after)
+        }
+        val written = if (spaces.isEmpty()) typed else formats(text)
+        var back = caret
+        while (true) {
+            val closed = written.firstOrNull { it.end + it.marker == back } ?: return null
+            back = closed.end
+            if (closed.kind == kind) return Change(Span(caret, caret), "", Span(back, back))
+        }
     }
 }
 
