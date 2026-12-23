@@ -26,6 +26,16 @@ interface SessionStore {
     /** Lets a sign-in's key go, once nothing's asked with it any more: it was made for that sign-in alone. */
     fun letGo(session: OAuthSessionData) = Unit
 
+    /**
+     * Keeps a new sign-in in place of the last to its account, whose key goes. One that can't be read any more is replaced
+     * all the same, or there'd be no signing in again.
+     */
+    fun replace(session: OAuthSessionData) {
+        val last = quietly { load(session.did) }
+        save(session)
+        if (last != null && last.key.stored != session.key.stored) letGo(last)
+    }
+
     /** Every account with a sign-in kept. */
     fun accounts(): List<String>
 }
@@ -138,14 +148,17 @@ class OAuthSession(
     }
 
     /**
-     * Carries on as a new sign-in to the same account, made after this one ran out: everything asking through this
-     * session asks through it from now on.
+     * Carries on as a new sign-in to the same account, kept in place of this one: everything asking through this session
+     * asks through it from now on. After a renewal under way, which would otherwise be kept over it.
      */
-    fun resume(signedIn: OAuthSessionData) {
+    suspend fun resume(signedIn: OAuthSessionData) {
         if (signedIn.did != did) return
-        data = signedIn
-        sender = DPoPSender(signedIn.key, http)
-        unkept = false
+        renewing.withLock {
+            withContext(Dispatchers.IO) { store.replace(signedIn) }
+            data = signedIn
+            sender = DPoPSender(signedIn.key, http)
+            unkept = false
+        }
     }
 
     /**

@@ -970,12 +970,9 @@ class AppModel(private val context: Context) {
                     ?.let { ParfaitJson.decodeFromString(PendingAuthorization.serializer(), it.decodeToString()) }
                     ?: throw IllegalStateException("No sign-in was under way.")
                 val data = flow.finish(pending, callback)
-                withContext(Dispatchers.IO) {
-                    sealed.delete(PENDING)
-                    // Signed in again as an account already here: the old sign-in's key goes.
-                    store.load(data.did)?.let { old -> if (old.key.stored != data.key.stored) KeystoreKeys.delete(old.key) }
-                    store.save(data)
-                }
+                withContext(Dispatchers.IO) { sealed.delete(PENDING) }
+                // The app may have been closed meanwhile, and only be starting again.
+                read.await()
                 // One already here, its sign-in run out most likely: it carries on as it was, its tabs and settings as they are.
                 val here = accounts.firstOrNull { it.did == data.did }
                 val session = here?.session
@@ -987,6 +984,7 @@ class AppModel(private val context: Context) {
                     refresh(here)
                     return@launch
                 }
+                withContext(Dispatchers.IO) { store.replace(data) }
                 val account = contextFor(data)
                 accounts = accounts.filter { it.did != data.did } + account
                 keepAccountOrder()

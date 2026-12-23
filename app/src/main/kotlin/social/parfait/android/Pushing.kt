@@ -82,6 +82,9 @@ class Pushing(
     private var asked = false
     private var starting = false
 
+    /** Asked to start again while it was: someone signed in meanwhile, say. */
+    private var startAgain = false
+
     /** What each account was last registered with since the app started: not asked again unless that changes. */
     private val registered = ConcurrentHashMap<String, Registration>()
 
@@ -109,7 +112,10 @@ class Pushing(
      * person's asked once whether they may be shown (`ask`), when there's someone here they can come for.
      */
     fun start(activity: Activity, ask: () -> Unit) {
-        if (starting) return
+        if (starting) {
+            startAgain = true
+            return
+        }
         starting = true
         scope.launch {
             try {
@@ -136,6 +142,10 @@ class Pushing(
                 UnifiedPush.tryUseCurrentOrDefaultDistributor(activity) { found -> if (found) UnifiedPush.register(context, vapid = signedWith) }
             } finally {
                 starting = false
+                if (startAgain) {
+                    startAgain = false
+                    start(activity, ask)
+                }
             }
         }
     }

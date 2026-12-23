@@ -1,6 +1,8 @@
 package social.parfait.kit
 
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -11,6 +13,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -299,6 +302,57 @@ class OAuthServerTest {
         // Another account's sign-in isn't taken up.
         session.resume(data.copy(did = "did:plc:other", accessToken = "other"))
         assertEquals("fresh", session.data.accessToken)
+    }
+
+    @Test
+    fun aRenewalUnderWayDoesntReplaceANewSignIn() = runTest {
+        val arrived = CountDownLatch(1)
+        val answered = CountDownLatch(1)
+        val servers = FakeServers { request ->
+            if (request.url.host == "auth.test") {
+                arrived.countDown()
+                answered.await(5, TimeUnit.SECONDS)
+                Triple(200, token(access = "renewed"), emptyMap())
+            } else Triple(200, """{ "ok": true }""", emptyMap())
+        }
+        val store = MemorySessionStore()
+        val data = session(OAuthClient.PUBLISHED_ID, expired = true)
+        store.save(data)
+        val session = OAuthSession(data, OAuthFlow(OAuthClient.published(), http = servers.http), store, servers.http)
+        val asking = async(Dispatchers.IO) { XrpcClient(session).query("app.bsky.actor.getPreferences") }
+        withContext(Dispatchers.IO) { arrived.await() }
+        // Signed in again while the old sign-in's being renewed, whose answer comes last.
+        val again = data.copy(accessToken = "again", expiresAt = null, key = DPoPKey.software())
+        val resuming = async(Dispatchers.IO) { session.resume(again) }
+        withContext(Dispatchers.IO) { withTimeoutOrNull(100) { resuming.join() } }
+        answered.countDown()
+        listOf(asking, resuming).awaitAll()
+        assertEquals("again", session.data.accessToken)
+        assertEquals(again.key.stored, store.load(data.did)?.key?.stored)
+    }
+
+    @Test
+    fun aSignInThatCantBeReadIsReplaced() {
+        val kept = MemorySessionStore()
+        val gone = mutableListOf<String>()
+        var lost = true
+        val store = object : SessionStore {
+            override fun load(did: String) = if (lost) throw Malformed("no key in the Keystore") else kept.load(did)
+            override fun save(session: OAuthSessionData) = kept.save(session)
+            override fun delete(did: String) = kept.delete(did)
+            override fun letGo(session: OAuthSessionData) { gone += session.accessToken }
+            override fun accounts() = kept.accounts()
+        }
+        val data = session(OAuthClient.PUBLISHED_ID)
+        store.replace(data)
+        lost = false
+        assertEquals("old", store.load(data.did)?.accessToken)
+        // One that can be: its key goes, but not when it's the same.
+        store.replace(data.copy(accessToken = "same"))
+        assertEquals(emptyList(), gone)
+        store.replace(data.copy(accessToken = "again", key = DPoPKey.software()))
+        assertEquals("again", store.load(data.did)?.accessToken)
+        assertEquals(listOf("same"), gone)
     }
 
     @Test
