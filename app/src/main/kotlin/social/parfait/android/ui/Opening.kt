@@ -60,3 +60,7 @@ fun Context.openLinkSettings() {
         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
 }
+
+/** Android's own page for this app's notifications. */
+fun Context.openNotificationSettings() =
+    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))

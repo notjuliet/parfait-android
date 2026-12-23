@@ -354,7 +354,7 @@ fun ParfaitRoot(model: AppModel) {
         )
     }
     val actions = actionsFor(account)
-    // A link the app was opened with, or words shared with it: opened as the account in front, in its tab in front.
+    // What the app was opened with: a link or words shared with it as the account in front, in its tab in front.
     LaunchedEffect(model.arriving) {
         val arrival = model.arriving ?: return@LaunchedEffect
         model.arriving = null
@@ -369,6 +369,12 @@ fun ParfaitRoot(model: AppModel) {
                 // parfait.social's own, leading to nothing here: said, as the iOS app says it, rather than opened elsewhere.
                 if (host == "parfait.social" && Links.target(arrival.url) == null) tell("Couldn't find what that link leads to")
                 else actions.open(arrival.url) { context.openInBrowser(it) }
+            }
+            // As the account it's for: someone talking opens their post; a like, a repost or a follow, its notifications.
+            is Arrival.Pushed -> model.accounts.firstOrNull { it.did == arrival.notification.recipient }?.let { theirs ->
+                val pushed = arrival.notification
+                if (pushed.kind?.isTalking == true) model.changeTabs { open(Page(Route.Thread(pushed.uri), ""), theirs.did) }
+                else openNotifications(model, theirs)
             }
             is Arrival.Words -> if (account.isGuest) tell("Sign in to post that") else write(Writing(text = arrival.text))
         }
@@ -1565,8 +1571,11 @@ private fun SignInSheet(model: AppModel, again: AccountContext?, close: () -> Un
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(if (again != null) "Sign in again" else "Sign in", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = colors.ink)
             Text(
-                if (again != null) "Your sign-in to ${again.name} has run out."
-                else "You'll approve it on your account's server.",
+                when {
+                    again == null -> "You'll approve it on your account's server."
+                    again.expired -> "Your sign-in to ${again.name} has run out."
+                    else -> "Signing in again lets parfait send notifications to this phone."
+                },
                 color = colors.muted,
             )
             OutlinedTextField(

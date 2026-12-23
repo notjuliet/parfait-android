@@ -94,9 +94,11 @@ object VideoService {
 /** Why a video didn't go up, in words for whoever sent it. */
 class VideoError(val reason: String) : Exception(reason)
 
-/** A short-lived pass from the account's own server, for a service to act for it in one thing only. */
-suspend fun XrpcClient.serviceAuth(audience: String, method: String): String =
-    query("com.atproto.server.getServiceAuth", "aud" to audience, "lxm" to method, "exp" to (Instant.now().epochSecond + 30 * 60).toInt()).need("token")
+/** A short-lived pass from the account's own server, for a service to act for it in one thing only: for `minutes`, or as short as servers give. */
+suspend fun XrpcClient.serviceAuth(audience: String, method: String, minutes: Int? = 30): String {
+    val until = minutes?.let { (Instant.now().epochSecond + it * 60).toInt() }
+    return query("com.atproto.server.getServiceAuth", "aud" to audience, "lxm" to method, "exp" to until).need("token")
+}
 
 /** A file sent as it's read, a little at a time, saying how much has gone. */
 private class Watched(private val file: File, private val type: MediaType, private val progress: (VideoProgress) -> Unit) : RequestBody() {

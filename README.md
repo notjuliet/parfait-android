@@ -23,6 +23,17 @@ The icons in `ui/Icons.kt` are made from the iOS app's. After those change:
 python3 tools/icons.py ../parfait-ios/Parfait/Assets.xcassets/Icons app/src/main/kotlin/social/parfait/android/ui/Icons.kt
 ```
 
+### Notifications
+
+They're pushed by [parfait-push](https://tangled.org/juliet.paris/parfait-push), through
+[UnifiedPush](https://unifiedpush.org): a phone's own choice of app for it, or Google Play services, with no
+Firebase project. To try them against one running on the Mac (`bun start` there), in a debug build:
+
+```sh
+adb reverse tcp:2470 tcp:2470
+./gradlew :app:installDebug -PpushServer=http://localhost:2470
+```
+
 ## Releasing
 
 ```sh

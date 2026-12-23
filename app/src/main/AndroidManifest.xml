@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Whether the phone's online, so settings that couldn't be read are asked for again as it comes back. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Showing notifications pushed to the phone. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".ParfaitApplication"
@@ -86,6 +88,15 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- What UnifiedPush hands the app: where to push to, and each push. -->
+        <service android:name=".PushReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- Reads each as its account, and shows it. -->
+        <service android:name=".PushJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- A picture shared from the viewer, handed to whichever app it's shared with. -->
         <provider

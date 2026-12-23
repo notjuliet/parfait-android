@@ -76,7 +76,7 @@ object OAuthScope {
             // Reporting, to whichever moderation service is picked.
             "rpc:com.atproto.moderation.createReport?aud=*",
         )
-        return (scopes + inbox).joinToString(" ")
+        return (scopes + inbox + PushServer.scopes).joinToString(" ")
     }
 }
 

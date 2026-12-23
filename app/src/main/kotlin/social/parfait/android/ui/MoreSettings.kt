@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -39,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
+import social.parfait.android.Pushing
 import social.parfait.android.trouble
 import social.parfait.kit.ModInbox
 import social.parfait.kit.NotificationPreferences
@@ -58,6 +61,7 @@ import social.parfait.kit.notificationPreferences
 import social.parfait.kit.postNotices
 import social.parfait.kit.postSubscriptions
 import social.parfait.kit.posts
+import social.parfait.kit.push
 import social.parfait.kit.quietly
 import social.parfait.kit.reporting
 import social.parfait.kit.setNotificationPreference
@@ -97,6 +101,20 @@ private fun changing(actions: PostActions, undo: () -> Unit, save: suspend () ->
     }
 }
 
+/** What's to be done before notifications can be pushed to the phone, if anything. */
+@Composable
+private fun PushStanding(standing: Pushing.Standing, actions: PostActions) {
+    val context = LocalContext.current
+    when (standing) {
+        Pushing.Standing.SIGN_IN_AGAIN ->
+            SettingsRow("Sign in again to get push notifications") { actions.model.signInAgain = actions.account }
+        Pushing.Standing.NO_CARRIER ->
+            SettingsRow("Push notifications need a UnifiedPush app") { context.openInBrowser("https://unifiedpush.org/users/distributors/") }
+        Pushing.Standing.TURNED_OFF -> SettingsRow("Notifications are off for parfait") { context.openNotificationSettings() }
+        Pushing.Standing.UNKNOWN, Pushing.Standing.READY -> {}
+    }
+}
+
 /**
  * Which notifications the account gets, as the web and the iOS app lay it out: each kind from everyone, only people you
  * follow, or off; then being told when people post, both ways: who may be told of your posts, and whose you're told of.
@@ -109,26 +127,52 @@ fun NotificationSettings(actions: PostActions) {
     val notices = rememberFetched(did) { account.repo.postNotices(did) }
 
     preferences.Shown("Couldn't load your notification settings.") { shown ->
-        SettingsGroup { for (kind in NotificationPreferences.Kind.entries) {
-            val setting = shown.settings[kind] ?: NotificationPreferences.Setting(include = "all", list = true)
-            fun save(next: NotificationPreferences.Setting) {
-                preferences.value = shown.copy(settings = shown.settings + (kind to next))
-                changing(actions, { preferences.value = shown }) { account.client.setNotificationPreference(kind, next) }
+        val pushing = actions.model.pushing
+        val standing = pushing.standing(account)
+        val wanted = pushing.kinds(did)
+        SettingsGroup {
+            PushStanding(standing, actions)
+            for (kind in NotificationPreferences.Kind.entries) {
+                val setting = shown.settings[kind] ?: NotificationPreferences.Setting(include = "all", list = true)
+                fun save(next: NotificationPreferences.Setting) {
+                    val now = shown.copy(settings = shown.settings + (kind to next))
+                    preferences.value = now
+                    changing(actions, { preferences.value = shown }) {
+                        account.client.setNotificationPreference(kind, next)
+                        pushing.changed(now, account)
+                    }
+                }
+                if (kind.filterable) {
+                    val push = kind.push
+                    val off = setting.from == NotificationPreferences.From.OFF
+                    val pushed = standing == Pushing.Standing.READY && !off && push in wanted
+                    // Each kind a row of its own, who it's from said at its end and changed from its menu, as the iOS app has it.
+                    MenuRow(
+                        kind.title,
+                        listOf(
+                            NotificationPreferences.From.EVERYONE to "Everyone", NotificationPreferences.From.FOLLOWS to "Following",
+                            NotificationPreferences.From.OFF to "Off",
+                        ),
+                        setting.from,
+                        also = "Push".takeIf { pushed },
+                        more = push?.takeIf { standing == Pushing.Standing.READY && !off }?.let {
+                            {
+                                DropdownMenuItem(
+                                    { MenuText("Push notifications") }, { pushing.choose(it, !pushed, account) },
+                                    trailingIcon = { if (pushed) Tick() },
+                                )
+                            }
+                        },
+                    ) { from ->
+                        save(setting.from(from))
+                        // Turned off, it isn't pushed either; turned on again, it is.
+                        if (push != null && off != (from == NotificationPreferences.From.OFF)) pushing.choose(push, off, account)
+                    }
+                } else {
+                    Toggle(kind.title, setting.list != false) { on -> save(setting.copy(list = on)) }
+                }
             }
-            if (kind.filterable) {
-                // Each kind a row of its own, who it's from said at its end and changed from its menu, as the iOS app has it.
-                MenuRow(
-                    kind.title,
-                    listOf(
-                        NotificationPreferences.From.EVERYONE to "Everyone", NotificationPreferences.From.FOLLOWS to "Following",
-                        NotificationPreferences.From.OFF to "Off",
-                    ),
-                    setting.from,
-                ) { from -> save(setting.from(from)) }
-            } else {
-                Toggle(kind.title, setting.list != false) { on -> save(setting.copy(list = on)) }
-            }
-        } }
+        }
     }
 
     // Being told when people post, both ways, as the iOS app has it: who may be told of yours, and whose you're told of.

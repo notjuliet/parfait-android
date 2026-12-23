@@ -392,9 +392,15 @@ fun SettingsRow(title: String, dot: Boolean = false, open: () -> Unit) {
 /**
  * One of a few, picked from a menu at the row's end, its pick said there in words, as the iOS app has its notification
  * kinds: a row of its own rather than a row of buttons under it.
+ *
+ * @param also Said after the pick, of what else the menu has.
+ * @param more What else it has, under the choices.
  */
 @Composable
-fun <T> MenuRow(title: String, choices: List<Pair<T, String>>, picked: T, enabled: Boolean = true, pick: (T) -> Unit) {
+fun <T> MenuRow(
+    title: String, choices: List<Pair<T, String>>, picked: T, enabled: Boolean = true,
+    also: String? = null, more: (@Composable () -> Unit)? = null, pick: (T) -> Unit,
+) {
     val colors = Parfait.colors
     var open by remember { mutableStateOf(false) }
     Row(
@@ -407,7 +413,8 @@ fun <T> MenuRow(title: String, choices: List<Pair<T, String>>, picked: T, enable
         Box {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // In the iOS app's grey, a step darker than a note's.
-                Text(choices.firstOrNull { it.first == picked }?.second ?: "", style = MaterialTheme.typography.bodyLarge, color = colors.muted)
+                val said = listOfNotNull(choices.firstOrNull { it.first == picked }?.second, also).joinToString(" · ")
+                Text(said, style = MaterialTheme.typography.bodyLarge, color = colors.muted)
                 Icon(Icons.Expand, null, Modifier.padding(start = 4.dp).size(16.dp), tint = colors.muted)
             }
             Menu(open, { open = false }) {
@@ -416,6 +423,10 @@ fun <T> MenuRow(title: String, choices: List<Pair<T, String>>, picked: T, enable
                         { MenuText(word) }, { open = false; if (value != picked) pick(value) },
                         trailingIcon = { if (value == picked) Tick() },
                     )
+                }
+                if (more != null) {
+                    MenuLine(Modifier.padding(vertical = 4.dp))
+                    more()
                 }
             }
         }

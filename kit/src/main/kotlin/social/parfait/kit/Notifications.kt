@@ -59,6 +59,10 @@ data class NotificationRow(
     }
 }
 
+/** Someone the account has muted or blocked, or who blocks it: not told of. */
+internal val ProfileBasic.isHidden: Boolean
+    get() = viewer?.run { muted || mutedByList != null || blocking != null || blockingByList != null || blockedBy } ?: false
+
 /** Which notifications: all of them, the ones talking to you, or new followers. As Bluesky's own tabs, whose names the server takes. */
 enum class NotificationFilter(val rawValue: String) { ALL("all"), CONVERSATIONS("conversations"), FOLLOWERS("followers") }
 
@@ -100,12 +104,6 @@ data class NotificationPage(
             "contactMatchNotification" to NotificationRow.Reason.CONTACT_MATCH,
         )
 
-        /** Someone the account has muted or blocked, or who blocks it: not told of. */
-        private fun hidden(who: ProfileBasic): Boolean {
-            val viewer = who.viewer ?: return false
-            return viewer.muted || viewer.mutedByList != null || viewer.blocking != null || viewer.blockingByList != null || viewer.blockedBy
-        }
-
         /**
          * A page as rows (`app.bsky.notification.getGroupedNotifications`). A group is left out if what it's about is
          * gone, if the account's settings hide it, or if it's a kind added since: left out rather than shown wrong.
@@ -123,7 +121,7 @@ data class NotificationPage(
                     }
                 }
             }
-            fun visible(dids: List<String?>) = dids.mapNotNull { it?.let(profiles::get) }.filter { !hidden(it) }
+            fun visible(dids: List<String?>) = dids.mapNotNull { it?.let(profiles::get) }.filter { !it.isHidden }
             val groups = (body.arr("groups") ?: throw Malformed("groups")).lenient { group ->
                 Triple(group, group.date("indexedAt") ?: throw Malformed("indexedAt"), group.needObject("kind"))
             }
@@ -144,7 +142,7 @@ data class NotificationPage(
                     return NotificationRow(
                         id = group.need("id"), reason = reason, authors = authors, count = group.int("count") ?: 1,
                         indexedAt = indexedAt, isRead = group.bool("isRead") ?: false, post = post, feedName = feed,
-                        posts = all, thumb = tile?.thumb, answers = answered?.takeIf { !hidden(it) },
+                        posts = all, thumb = tile?.thumb, answers = answered?.takeIf { !it.isHidden },
                         thumbCovered = tile != null && cover != null,
                     )
                 }
@@ -164,7 +162,7 @@ data class NotificationPage(
                     // New posts from accounts with alerts on come several at once; the newest stands for them.
                     val uri = if (name in said) kind.str("post") else items.firstOrNull()?.str("post")
                     val post = uri?.let(posts::get) ?: return@mapNotNull null
-                    if (hidden(post.author) || PostModeration.of(post, moderation).isFiltered) return@mapNotNull null
+                    if (post.author.isHidden || PostModeration.of(post, moderation).isFiltered) return@mapNotNull null
                     var reason = said[name] ?: NotificationRow.Reason.SUBSCRIBED_POST
                     // Bluesky tells you of a reply to someone else under your post, as the thread is yours.
                     val parent = post.record.reply?.parent?.uri

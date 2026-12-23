@@ -17,6 +17,7 @@ import androidx.compose.runtime.snapshotFlow
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +65,7 @@ import social.parfait.kit.PendingAuthorization
 import social.parfait.kit.PinnedFeed
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
+import social.parfait.kit.PushedNotification
 import social.parfait.kit.RecordRef
 import social.parfait.kit.ReplySort
 import social.parfait.kit.Route
@@ -96,6 +98,8 @@ class AccountContext(
     /** Its own server, asked directly: preferences, records. */
     val pds: XrpcClient?,
     val session: OAuthSession?,
+    /** Its notifications have been seen, here or elsewhere: those pushed to the phone are done with. */
+    private val seen: () -> Unit = {},
 ) {
     /** Where what's its own is kept and changed: its server. */
     val repo: XrpcClient get() = pds ?: client
@@ -167,6 +171,7 @@ class AccountContext(
         val count = client.unreadNotifications()
         if (read != reads || marking) return
         if (count == 0) {
+            if (unread > 0) seen()
             unread = 0
             lastCounted = 0
         } else if (count != lastCounted) {
@@ -184,6 +189,7 @@ class AccountContext(
      */
     fun readNotifications(newest: Instant?) {
         reads++
+        seen()
         unread = 0
         lastCounted = 0
         newest ?: return
@@ -223,11 +229,14 @@ class AccountContext(
 /** How the app looks: as the phone does, or always light, or always dark. */
 enum class Theme(val title: String) { SYSTEM("As the phone is"), LIGHT("Light"), DARK("Dark") }
 
-/** What's come to the app from outside it, to open once it's ready: a link, or words shared with it. */
+/** What's come to the app from outside it, to open once it's ready: a link, words shared with it, or a notification tapped. */
 sealed interface Arrival {
     data class Link(val url: String) : Arrival
 
     data class Words(val text: String) : Arrival
+
+    /** A notification pushed to the phone, tapped. */
+    data class Pushed(val notification: PushedNotification) : Arrival
 }
 
 /**
@@ -419,6 +428,18 @@ class AppModel(private val context: Context) {
     var ready by mutableStateOf(false)
         private set
 
+    /** The same, to be waited on whether or not there's anything on screen. */
+    private val read = CompletableDeferred<Unit>()
+
+    /** Whether the app's been in front since it started, rather than only woken by a notification. */
+    private var opened = false
+
+    /** Notifications pushed to the phone. */
+    val pushing = Pushing(context, keeping, scope) {
+        read.await()
+        accounts
+    }
+
     /** The tabs, as an unchanging copy: changed only through [changeTabs], which keeps them. */
     var tabs by mutableStateOf(TabList())
         private set
@@ -447,7 +468,7 @@ class AppModel(private val context: Context) {
     var recentPeople by mutableStateOf<Map<String, List<RecentPerson>>>(emptyMap())
         private set
 
-    /** A link opened with the app, or words shared with it, waiting to be opened once the app's ready. */
+    /** What the app was opened with, waiting to be opened once the app's ready. */
     var arriving by mutableStateOf<Arrival?>(null)
 
     /** Each page's state as it was left, by the page's own id: a feed scrolled down stays scrolled down. */
@@ -540,15 +561,34 @@ class AppModel(private val context: Context) {
             }
             if (theme != Theme.SYSTEM) tellTheme()
             ready = true
+            read.complete(Unit)
+        }
+    }
+
+    /**
+     * The app's in front for the first time since it started: every account's brought up to date, and kept so. Woken by a
+     * notification alone, it isn't, to spare the phone.
+     */
+    fun open() {
+        if (opened) return
+        opened = true
+        scope.launch {
+            read.await()
             accounts.forEach(::refresh)
             watchSettings()
         }
     }
 
+    /** A notification pushed to the phone: shown, and counted at once where the app's been open. */
+    suspend fun pushed(notification: PushedNotification) {
+        pushing.show(notification)
+        if (opened) quietly { context(notification.recipient).checkUnread() }
+    }
+
     private fun contextFor(data: OAuthSessionData): AccountContext {
         val did = data.did
         val session = OAuthSession(data, flow, store, expired = { scope.launch(Dispatchers.Main) { expired(did) } })
-        return AccountContext(did, XrpcClient.bluesky(session), XrpcClient.pds(session), session).apply {
+        return AccountContext(did, XrpcClient.bluesky(session), XrpcClient.pds(session), session, seen = { pushing.read(did) }).apply {
             val last = known[did] ?: return@apply
             profile = last.who?.basic
             last.preferences?.let { body -> quietly { settle(this, AccountPreferences.read(body)) } }
@@ -1013,7 +1053,10 @@ class AppModel(private val context: Context) {
             removeAccount(account.did)
             if (accounts.isEmpty()) setPinned(listOf(PinnedFeed.DISCOVER), TabList.GUEST)
         }
-        scope.launch { quietly { account.session?.signOut() } }
+        scope.launch {
+            pushing.unregister(account)
+            quietly { account.session?.signOut() }
+        }
     }
 
     companion object {

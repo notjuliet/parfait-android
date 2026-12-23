@@ -45,6 +45,8 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1"
+        // parfait's push server, or one running on the Mac, to try it (see the README).
+        buildConfigField("String", "PUSH_SERVER", "\"${providers.gradleProperty("pushServer").getOrElse("https://push.parfait.social")}\"")
     }
 
     signingConfigs {
@@ -74,6 +76,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -198,4 +201,8 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.ui.compose)
+    // Notifications pushed by parfait's server: through Google's push service where the phone has it, or whichever
+    // other the person has chosen (UnifiedPush). Neither has any of Google's own code.
+    implementation(libs.unifiedpush)
+    implementation(libs.unifiedpush.fcm)
 }

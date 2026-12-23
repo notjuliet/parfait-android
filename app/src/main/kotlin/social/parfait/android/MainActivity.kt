@@ -1,14 +1,17 @@
 package social.parfait.android
 
+import android.Manifest
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.auth.AuthTabIntent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +43,9 @@ class MainActivity : ComponentActivity() {
      */
     private lateinit var authTab: ActivityResultLauncher<Intent>
 
+    /** Asking whether pushed notifications may be shown: once, as Android itself asks. */
+    private lateinit var askToNotify: ActivityResultLauncher<String>
+
     /** A sign-in's page is open over the app: coming back with no answer is giving up on it. */
     private var awaitingReturn = false
 
@@ -52,6 +58,8 @@ class MainActivity : ComponentActivity() {
                 else -> model.signInCancelled()
             }
         }
+        askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { startPushing() }
+        lifecycleScope.launch { model.signedIn.collect { startPushing() } }
         lifecycleScope.launch {
             model.signInPages.collect { page ->
                 awaitingReturn = true
@@ -63,6 +71,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        model.open()
         // Made again (turned, say), it's the same intent it was opened with: acted on already.
         if (savedInstanceState == null) handle(intent)
         setContent {
@@ -96,11 +105,17 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Settings that couldn't be read, asked after again as the app comes back.
         model.settleSettings()
+        startPushing()
         if (!awaitingReturn) return
         awaitingReturn = false
         // An answer comes just before the app does (Auth Tab's result, or an App Link): given a
         // moment to arrive, then nothing came.
         window.decorView.postDelayed({ model.signInCancelled() }, 750)
+    }
+
+    private fun startPushing() = model.pushing.start(this) {
+        // Before Android 13, they're shown unless turned off in its settings.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) askToNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     override fun onStop() {
@@ -115,13 +130,15 @@ class MainActivity : ComponentActivity() {
 
     /**
      * What the app was opened with: a sign-in's answer, opened as a link where Auth Tab wasn't there to take it; a
-     * link to something on Bluesky or parfait.social; or words shared with it, a link among them perhaps.
+     * link to something on Bluesky or parfait.social; words shared with it, a link among them perhaps; or a notification
+     * tapped.
      */
     private fun handle(intent: Intent?) {
         intent ?: return
         // Opened again from the recent apps, it's given the intent it was first opened with: done with long since.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         when (intent.action) {
+            PushedNotices.OPEN -> PushedNotices.opened(intent)?.let { model.arriving = Arrival.Pushed(it) }
             Intent.ACTION_VIEW -> {
                 val data = intent.data ?: return
                 if (data.scheme == CALLBACK_SCHEME) return model.finishSignIn(data.toString())

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mark, as the status bar and a notification have it: its three layers, cut from the round. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M2.835,8 A10,10 0 0 1 21.165,8 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M2.202,10 H21.798 A10,10 0 0 1 21.798,14 H2.202 A10,10 0 0 1 2.202,10 Z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M2.835,16 H21.165 A10,10 0 0 1 2.835,16 Z" />
+</vector>
