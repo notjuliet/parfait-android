@@ -312,7 +312,7 @@ fun Refreshing(
  * scrolled away with the posts, so looking around comes first. As the iOS app's.
  */
 @Composable
-fun WelcomeCard(outside: (String) -> Unit) {
+fun WelcomeCard() {
     val colors = Parfait.colors
     val type = MaterialTheme.typography
     val signIn = LocalSignIn.current
@@ -327,17 +327,9 @@ fun WelcomeCard(outside: (String) -> Unit) {
                 Text("Bluesky, with tabs and alts", style = type.bodyMedium, color = colors.muted)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(
-                Modifier.heightIn(min = 38.dp).clip(CircleShape).background(colors.ink).clickable(onClickLabel = "Sign in", onClick = signIn).padding(horizontal = 20.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text("Sign in", style = type.bodyMedium, fontWeight = FontWeight.Medium, color = colors.paper) }
-            // Where a Bluesky account is made: parfait reads and writes with one, but doesn't make it.
-            Text(
-                "New to Bluesky?",
-                Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Make an account on Bluesky's site") { outside("https://bsky.app") }.padding(4.dp),
-                style = type.bodyMedium, fontWeight = FontWeight.Medium, color = colors.goldInk,
-            )
-        }
+        Box(
+            Modifier.heightIn(min = 38.dp).clip(CircleShape).background(colors.ink).clickable(onClickLabel = "Sign in", onClick = signIn).padding(horizontal = 20.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text("Sign in", style = type.bodyMedium, fontWeight = FontWeight.Medium, color = colors.paper) }
     }
 }

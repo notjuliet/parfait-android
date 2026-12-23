@@ -457,8 +457,8 @@ fun FeedScreen(state: FeedPageState, page: String, actions: PostActions, interac
     // Signed out and opened unpinned: what it is shows over its posts while it's looked at.
     val about = remember(state) { !isPinned } && account.isGuest
     val header: (@Composable () -> Unit)? = when {
-        welcome && about -> ({ WelcomeCard(actions.outside); FeedAbout(state, actions) })
-        welcome -> ({ WelcomeCard(actions.outside) })
+        welcome && about -> ({ WelcomeCard(); FeedAbout(state, actions) })
+        welcome -> ({ WelcomeCard() })
         about -> ({ FeedAbout(state, actions) })
         else -> null
     }

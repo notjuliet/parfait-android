@@ -1609,17 +1609,7 @@ private fun SignInSheet(model: AppModel, again: AccountContext?, close: () -> Un
                 },
                 Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = colors.faint, textAlign = TextAlign.Center,
             )
-            // Where to make an account, for someone with none yet, as the iOS app offers: Bluesky's own site, in the browser,
-            // as parfait may be the app Android opens its links with.
-            if (again == null) {
-                Text(
-                    "New to Bluesky? Make an account",
-                    Modifier.align(Alignment.CenterHorizontally).clip(RoundedCornerShape(8.dp))
-                        .clickable(onClickLabel = "Make an account on Bluesky's site", role = Role.Button) { context.openInBrowser("https://bsky.app") }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.titleSmall, color = Parfait.colors.goldInk,
-                )
-            }
+            // Nowhere here to make an account: Google Play would then want a way to delete it here too, which a sign-in can't.
         }
     }
     // Signed in: the sheet goes.
