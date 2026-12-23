@@ -374,8 +374,8 @@ fun Sections(
                         }
                         AnimatedVisibility(
                             chosen,
-                            enter = expandHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(160, delayMillis = 60)),
-                            exit = shrinkHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut(tween(100)),
+                            enter = expandHorizontally(spring(stiffness = Spring.StiffnessMediumLow), expandFrom = Alignment.Start) + fadeIn(tween(160, delayMillis = 60)),
+                            exit = shrinkHorizontally(spring(stiffness = Spring.StiffnessMediumLow), shrinkTowards = Alignment.Start) + fadeOut(tween(100)),
                         ) {
                             Text(
                                 title, Modifier.padding(start = 7.dp).clearAndSetSemantics {}, maxLines = 1,
