@@ -36,6 +36,9 @@ import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -52,6 +55,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -174,13 +178,30 @@ fun RichTextView(
                     val shown = words(aloud = false)
                     val covered = chunk.pieces.any { piece -> piece.spoiler.let { it != null && it !in shownSpoilers } }
                     val said = if (covered) words(aloud = true).let { spoken -> Modifier.semantics { this.text = spoken } } else Modifier
-                    if (times.isEmpty()) {
-                        Text(shown, said, style = style, color = style.color.takeOrElse { colors.ink }, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
-                    } else {
-                        TimedWords(shown, times, shownTime, { shownTime = it }, style, maxLines, said)
+                    CompositionLocalProvider(LocalViewConfiguration provides closeTaps(style)) {
+                        if (times.isEmpty()) {
+                            Text(shown, said, style = style, color = style.color.takeOrElse { colors.ink }, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+                        } else {
+                            TimedWords(shown, times, shownTime, { shownTime = it }, style, maxLines, said)
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Taps on links kept to their own words. Anything smaller than a fingertip (48dp) is given the room around it too, and a
+ * link running onto a second line is, just: a tap anywhere on either line would open it. Half a line's room does.
+ */
+@Composable
+private fun closeTaps(style: TextStyle): ViewConfiguration {
+    val usual = LocalViewConfiguration.current
+    val line = with(LocalDensity.current) { if (style.lineHeight.isSp) style.lineHeight.toDp() else 22.sp.toDp() }
+    return remember(usual, line) {
+        object : ViewConfiguration by usual {
+            override val minimumTouchTargetSize = usual.minimumTouchTargetSize.let { DpSize(it.width, minOf(it.height, line * 1.5f)) }
         }
     }
 }
