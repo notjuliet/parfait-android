@@ -22,6 +22,7 @@ import social.parfait.kit.NotificationPreferences
 import social.parfait.kit.PushDevice
 import social.parfait.kit.PushKind
 import social.parfait.kit.PushServer
+import social.parfait.kit.PushStory
 import social.parfait.kit.PushedNotification
 import social.parfait.kit.XrpcError
 import social.parfait.kit.moderationAsKept
@@ -42,6 +43,7 @@ class Pushing(
     private val context: Context,
     private val keeping: Keeping,
     private val scope: CoroutineScope,
+    private val whenTalkedTo: (PushedNotification, PushStory) -> Unit,
     /** The accounts signed in here, once they've been read. */
     private val accounts: suspend () -> List<AccountContext>,
 ) {
@@ -63,6 +65,12 @@ class Pushing(
 
     private val server = PushServer(BuildConfig.PUSH_SERVER.toHttpUrl())
     private val notices = PushedNotices(context)
+
+    /**
+     * Whether the app's on screen: what comes then is its own to say, not Android's over it. Someone talking to an account
+     * here, quietly, by [whenTalkedTo]; the rest, by its bell alone.
+     */
+    var onScreen = false
 
     /** The key the push server signs with, once it's been read. */
     private var key by mutableStateOf<String?>(null)
@@ -256,7 +264,8 @@ class Pushing(
             Log.w(TAG, "push not read: $error")
             null
         }
-        notices.show(pushed, story, account.profile?.handle?.takeIf { accounts().size > 1 })
+        if (!onScreen) notices.show(pushed, story, account.profile?.handle?.takeIf { accounts().size > 1 })
+        else if (story != null && pushed.kind?.isTalking == true) whenTalkedTo(pushed, story)
     }
 
     /** Takes away what was pushed for an account, once it's been read in the app. */

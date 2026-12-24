@@ -15,19 +15,30 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.time.Instant
 import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import social.parfait.android.AccountContext
 import social.parfait.android.AppModel
 import social.parfait.android.PictureFitting
+import social.parfait.android.PickedVideo
 import social.parfait.android.Sending
+import social.parfait.android.gifIn
 import social.parfait.android.keepGif
 import social.parfait.android.keepVideo
 import social.parfait.android.trouble
@@ -38,6 +49,7 @@ import social.parfait.kit.CropFrame
 import social.parfait.kit.Draft
 import social.parfait.kit.ImageLimits
 import social.parfait.kit.LinkCard
+import social.parfait.kit.PictureLink
 import social.parfait.kit.PostCard
 import social.parfait.kit.PostImage
 import social.parfait.kit.PostInteraction
@@ -105,6 +117,9 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         private set
 
     private var sent by mutableStateOf(false)
+
+    /** How many bars it's written in just now: one going away and one coming, for a moment. */
+    var bars = 0
 
     /** On its way, or gone out: not typed in again while it's still seen going away, which would bring the keyboard back up. */
     val going: Boolean get() = sending || sent
@@ -255,7 +270,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         if (moves != null && (bare || picked.size == 1)) {
             // A GIF goes as a video, as Bluesky's own app sends one, so it moves.
             val gif = context.contentResolver.getType(moves) == "image/gif"
-            if (bare) addVideo(context, part, moves, gif)
+            if (bare) addVideo(part, gif) { into -> if (gif) context.keepGif(moves, into) else context.keepVideo(moves, into) }
             else error = if (gif) "A post can have one GIF, or pictures, not both." else "A post has pictures or one video, not both."
             return
         }
@@ -265,15 +280,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         // One at a time: each is held whole while it's made ready.
         for (uri in pictures.take(room)) readying(part) {
             try {
-                val fitted = withContext(Dispatchers.IO) {
-                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't read the picture.")
-                    PictureFitting.fit(bytes)
-                }
-                val file = UUID.randomUUID().toString()
-                withContext(Dispatchers.IO) { model.draftFiles.write(file, fitted.data) }
-                model.changeDrafts { attach(Draft.Attached(file, "", fitted.width, fitted.height, fitted.mime), part) }
-                // Thrown away meanwhile, or full.
-                if (draft(part)?.images?.any { it.id == file } != true) model.draftFiles.delete(file)
+                addPicture(part) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Couldn't read the picture.") }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -283,13 +290,80 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         }
     }
 
-    private suspend fun addVideo(context: Context, part: String, uri: Uri, gif: Boolean = false) {
+    /** A picture made ready and put with a post: its file's id, or nothing where it's been thrown away meanwhile, or is full. */
+    private suspend fun addPicture(part: String, read: () -> ByteArray): String? {
+        val file = UUID.randomUUID().toString()
+        val fitted = withContext(Dispatchers.IO) { PictureFitting.fit(read()).also { model.draftFiles.write(file, it.data) } }
+        model.changeDrafts { attach(Draft.Attached(file, "", fitted.width, fitted.height, fitted.mime), part) }
+        if (draft(part)?.images?.any { it.id == file } == true) return file
+        model.draftFiles.delete(file)
+        return null
+    }
+
+    /** A picture put with a post in place of a link to it, pasted at `at` in its words: what's needed to have the link back. */
+    data class FromLink(val part: String, val media: String, val gif: Boolean, val link: String, val at: Int)
+
+    /** The last one, until it's been said and the time to take it back has gone. */
+    var fromLink by mutableStateOf<FromLink?>(null)
+
+    /**
+     * A link to a picture, just pasted: the picture itself put with the post, and the link taken out of its words. Left the
+     * link it is, with nothing said, if it can't be had, there's no room for it or it's been put away meanwhile; and
+     * nothing put in if the link's deleted first.
+     */
+    fun takeLink(part: String, link: String) {
+        if (sending) return
+        model.act {
+            // Until it's in the field: this is asked for as it's going in.
+            yield()
+            val draft = draft(part) ?: return@act
+            if (draft.roomForImages - preparing(part) <= 0 || PictureLink.find(link, text(part)) == null) return@act
+            try {
+                readying(part) { fromLink(part, link) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.d("parfait", "not a picture: $failure")
+            }
+        }
+    }
+
+    private suspend fun fromLink(part: String, link: String) {
+        val state = field(part)
+        val deleted = snapshotFlow { PictureLink.find(link, state.text.toString()) }.filter { it == null }.map { null as ByteArray? }
+        val bytes = withTimeoutOrNull(15_000) { merge(flow { emit(PictureLink.fetch(link)) }, deleted).first() } ?: return
+        // Put away meanwhile, or gone on with as another account: there'd be no having the link back.
+        if (bars == 0) return
+        val gif = PictureLink.isGif(bytes)
+        val media = when {
+            !gif -> addPicture(part) { bytes }
+            draft(part)?.canAddGif == true -> addVideo(part, gif = true) { into -> into.writeBytes(bytes); gifIn(into) }
+            else -> null
+        } ?: return
+        val words = state.text.toString()
+        val at = PictureLink.find(link, words) ?: return
+        val span = PictureLink.span(link, at, words)
+        state.edit { replace(span.start, span.end, "") }
+        keep()
+        fromLink = FromLink(part, media, gif, link, at)
+    }
+
+    /** The link pasted, wanted after all: back where it was, and what came of it taken out. */
+    fun linkBack(from: FromLink) {
+        fromLink = null
+        if (draft(from.part) == null) return
+        if (from.gif) removeVideo(from.part) else removePicture(from.part, from.media)
+        val state = field(from.part)
+        val (at, words) = PictureLink.back(from.link, from.at, state.text.toString())
+        state.edit { replace(at, at, words) }
+        keep()
+    }
+
+    private suspend fun addVideo(part: String, gif: Boolean = false, keep: (into: File) -> PickedVideo): String? {
         val file = UUID.randomUUID().toString()
         readying(part) {
             try {
-                val picked = withContext(Dispatchers.IO) {
-                    if (gif) context.keepGif(uri, model.draftFiles.file(file)) else context.keepVideo(uri, model.draftFiles.file(file))
-                }
+                val picked = withContext(Dispatchers.IO) { keep(model.draftFiles.file(file)) }
                 val video = Draft.Video(file, width = picked.width, height = picked.height, mime = picked.mime)
                 // Not beside pictures or a GIF put in meanwhile.
                 if (draft(part)?.canAddGif == true) model.changeDrafts { update(part) { it.copy(video = video, updatedAt = Instant.now()) } }
@@ -298,13 +372,17 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
             } catch (failure: Exception) {
                 model.draftFiles.delete(file)
                 error = trouble(failure, if (gif) "That GIF couldn't be read." else "Couldn't add the video.")
-                return
+                return null
             }
         }
         // No place for it any more, or thrown away.
-        if (draft(part)?.video?.id != file) return model.draftFiles.delete(file)
+        if (draft(part)?.video?.id != file) {
+            model.draftFiles.delete(file)
+            return null
+        }
         // Sent as soon as it's added, as the iOS app does, so it's likely there by the time the post is written.
         upload(part)
+        return file
     }
 
     /** A post's video on its way to Bluesky, started if it isn't yet: what sending waits on. */

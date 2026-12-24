@@ -994,7 +994,7 @@ private fun ProfileHeader(
                 } else {
                     PersonPicture(preview, 88, Modifier.border(3.dp, colors.paper, CircleShape))
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (preview.name != preview.handle) Text(preview.name, style = type.headlineSmall, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        preview.givenName?.let { Text(it, style = type.headlineSmall, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         Text("@${preview.handle}", style = type.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -1090,7 +1090,8 @@ private fun ProfileHeader(
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // With no name of their own, the handle is who they are.
-                if (who.name != who.handle) {
+                val named = who.givenName != null
+                if (named) {
                     // On one line: a long name a size or two smaller, and only past that cut short.
                     BasicText(
                         who.name, style = type.headlineSmall.copy(color = colors.ink), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1100,8 +1101,8 @@ private fun ProfileHeader(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "@${who.handle}", Modifier.weight(1f, fill = false),
-                        style = if (who.name == who.handle) type.titleLarge else type.bodyMedium,
-                        color = if (who.name == who.handle) colors.ink else colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = if (named) type.bodyMedium else type.titleLarge,
+                        color = if (named) colors.faint else colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     if (profile.pronouns.isNotEmpty()) Text(profile.pronouns, style = type.bodyMedium, color = colors.muted, maxLines = 1)
                 }

@@ -161,6 +161,10 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
 import social.parfait.android.AppModel
@@ -173,6 +177,8 @@ import social.parfait.kit.FeedEvent
 import social.parfait.kit.Links
 import social.parfait.kit.Page
 import social.parfait.kit.PostView
+import social.parfait.kit.PushStory
+import social.parfait.kit.PushedNotification
 import social.parfait.kit.RecordRef
 import social.parfait.kit.Route
 import social.parfait.kit.Tab
@@ -309,7 +315,7 @@ fun ParfaitRoot(model: AppModel) {
 
     /** Likes a post as another of your accounts, from where it's seen as this one, or takes that one's like back: counted here at once, said, with Undo. */
     fun likeAs(post: PostView, other: AccountContext) {
-        val name = other.name
+        val name = other.called
         // The count it's liked against, as it's seen here.
         val base = post.likeCount
         model.act {
@@ -407,10 +413,10 @@ fun ParfaitRoot(model: AppModel) {
             val made = from.client.arrived(sent.uri)
             if (answered == null) {
                 made?.let { model.posted(it, from) }
-                tell(if (carried) "Posted as ${from.name}" else "Posted", made)
+                tell(if (carried) "Posted as ${from.called}" else "Posted", made)
             } else {
                 made?.let { noted.noteSent(it, under = answered.uri) }
-                tell(if (carried) "Replied as ${from.name}" else "Reply sent", made)
+                tell(if (carried) "Replied as ${from.called}" else "Reply sent", made)
             }
         }
     }
@@ -456,6 +462,28 @@ fun ParfaitRoot(model: AppModel) {
     // Out of the way of what can open as high up as it's said: a post's menu, the composer's, a search being typed.
     LaunchedEffect(notices) {
         snapshotFlow { menuFor != null || popovers.open != null || typingSearch != null }.collect { if (it) notices.letGo() }
+    }
+
+    // Someone talking to one of the accounts here, as it comes: said for a moment, with a way to it, as the iOS app has it.
+    // Not where it's in front already: that conversation, or that account's notifications.
+    val talked = remember { MutableStateFlow<Pair<PushedNotification, PushStory>?>(null) }
+    DisposableEffect(model) {
+        val told: (PushedNotification, PushStory) -> Unit = { pushed, story -> talked.value = pushed to story }
+        model.whenTalkedTo = told
+        onDispose { if (model.whenTalkedTo === told) model.whenTalkedTo = { _, _ -> } }
+    }
+    LaunchedEffect(notices, roomy) {
+        var last: Notice? = null
+        // The latest alone, should more come while something else is said that can be acted on, or a menu's open over it.
+        talked.filterNotNull().collectLatest { (pushed, story) ->
+            snapshotFlow { menuFor == null && popovers.open == null && typingSearch == null && notices.now.let { it?.action == null || it === last } }.first { it }
+            talked.value = null
+            val tabs = model.tabs
+            val inFront = listOfNotNull(tabs.activeTab, tabs.beside?.takeIf { roomy && tabs.sideBySide }?.let(tabs::tab))
+            if (inFront.any { model.isInFront(it, pushed, story) }) return@collectLatest
+            val to = model.accounts.firstOrNull { it.did == pushed.recipient && it !== model.front }?.profile?.handle
+            last = Notice(story.title(to), "View" to { model.arriving = Arrival.Pushed(pushed) }).also(notices::say)
+        }
     }
 
     BackHandler(enabled = accountsUp) { accountsUp = false }
@@ -1619,4 +1647,20 @@ private data class OpenMenu(val post: PostView, val tell: FeedTell?, val light: 
 /** Where a finger last came down on the screen: not state, so noting it draws nothing again. */
 private class PressSpot {
     var at = Offset.Zero
+}
+
+/**
+ * Whether what's said to an account is in front already, in a tab: in its notifications, or in the thread it answers a post
+ * of, which is read again for it to show there, nothing moving.
+ */
+private fun AppModel.isInFront(tab: Tab, pushed: PushedNotification, story: PushStory): Boolean = when (tab.current.route) {
+    Route.Notifications -> tab.account == pushed.recipient
+    is Route.Thread -> {
+        val thread = pageStates[stateKey(tab.current, tab.account)] as? ThreadState
+        val answered = story.post?.record?.reply?.parent?.uri
+        val here = thread != null && (thread.shows(pushed.uri) || (answered != null && thread.shows(answered)))
+        if (here) act { thread.load(context(tab.account)) }
+        here
+    }
+    else -> false
 }

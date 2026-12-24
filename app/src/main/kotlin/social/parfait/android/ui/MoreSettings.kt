@@ -38,7 +38,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import social.parfait.android.Pushing
@@ -205,8 +204,7 @@ fun PostSubscriptions(actions: PostActions) {
                 PersonPicture(who, PostSize.AVATAR)
                 Spacer(Modifier.width(PostSize.GAP.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(who.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("@${who.handle}", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1)
+                    NameAndHandle(who)
                 }
                 TextButton({
                     subscribed.value = people.filter { it.did != who.did }
@@ -314,12 +312,12 @@ fun ReportsAndAppeals(actions: PostActions) {
         var failure by remember(item) { mutableStateOf<String?>(null) }
         AskDialog(
             "Appeal", { if (!sending) appealing = null },
-            properties = DialogProperties(dismissOnClickOutside = reason.isBlank()),
+            stays = reason.isNotBlank(),
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Bluesky's moderators look at it again, with what you say.")
                     OutlinedTextField(
-                        reason, { reason = it }, Modifier.fillMaxWidth(), minLines = 3, placeholder = { Text("Why it should be looked at again") },
+                        reason, { reason = it }, Modifier.weight(1f, fill = false).fillMaxWidth(), minLines = 3, placeholder = { Text("Why it should be looked at again") },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     )
                     failure?.let { Text(it, color = colors.liveInk) }

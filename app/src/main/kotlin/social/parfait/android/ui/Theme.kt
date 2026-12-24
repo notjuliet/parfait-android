@@ -7,22 +7,31 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,12 +39,15 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -72,6 +84,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
@@ -83,6 +96,7 @@ import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -93,6 +107,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -474,18 +489,45 @@ fun wholeSheet(
 
 /**
  * Something asked, or a few words written, over the page: one look wherever it is, floating as what else floats does, its
- * buttons in words.
+ * buttons in words. It keeps to the room over the keyboard, `text` given what the title and the buttons leave: what's in
+ * it is to give way, as Android otherwise slides the whole of it about as it's typed in.
  */
 @Composable
 fun AskDialog(
     title: String, dismiss: () -> Unit, confirm: @Composable () -> Unit, cancel: (@Composable () -> Unit)? = null,
-    properties: DialogProperties = DialogProperties(), text: (@Composable () -> Unit)? = null,
+    /** Whether a tap beside it leaves it there: something's been typed in it. */
+    stays: Boolean = false,
+    text: (@Composable () -> Unit)? = null,
 ) {
     val colors = Parfait.colors
-    AlertDialog(
-        onDismissRequest = dismiss, confirmButton = confirm, dismissButton = cancel, properties = properties, containerColor = colors.lifted,
-        textContentColor = colors.muted, text = text, title = { Text(title, style = MaterialTheme.typography.titleLarge, color = colors.ink) },
-    )
+    val type = MaterialTheme.typography
+    val away by rememberUpdatedState(dismiss)
+    // As big as the screen, clear but for the card: Android tells one only as big as what's in it of the keyboard too late.
+    Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.matchParentSize().pointerInput(stays) { if (!stays) detectTapGestures { away() } })
+            Surface(
+                Modifier.safeDrawingPadding().padding(horizontal = 40.dp, vertical = 8.dp).widthIn(min = 280.dp, max = 560.dp).semantics { paneTitle = title },
+                shape = AlertDialogDefaults.shape, color = colors.lifted,
+            ) {
+                BoxWithConstraints(propagateMinConstraints = true) {
+                    // Where there's hardly any room (a phone on its side, its keyboard up), scrolled to what's typed in.
+                    Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = maxOf(maxHeight, 320.dp)).padding(24.dp)) {
+                        Text(title, Modifier.padding(bottom = 16.dp), style = type.titleLarge, color = colors.ink)
+                        if (text != null) {
+                            Box(Modifier.weight(1f, fill = false).padding(bottom = 24.dp)) {
+                                CompositionLocalProvider(LocalContentColor provides colors.muted, LocalTextStyle provides type.bodyMedium, content = text)
+                            }
+                        }
+                        FlowRow(Modifier.align(Alignment.End), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(12.dp)) {
+                            cancel?.invoke()
+                            confirm()
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** The line between one thing and the next down a list: as thin as the screen draws. */

@@ -475,7 +475,7 @@ private fun SliceView(slice: FeedSlice, actions: PostActions, interactions: Inte
             if (!unfolded && slice.folds(index)) return@forEachIndexed
             // What the top one answers, where that isn't shown over it, as Bluesky's app says it.
             val note = if (index != 0) null else when (val answers = slice.topAnswers) {
-                is FeedSlice.TopAnswers.Author -> if (answers.who.did == actions.account.did) "you" else answers.who.name
+                is FeedSlice.TopAnswers.Author -> if (answers.who.did == actions.account.did) "you" else answers.who.called
                 FeedSlice.TopAnswers.Post -> "a post"
                 null -> null
             }
@@ -493,7 +493,7 @@ private fun SliceView(slice: FeedSlice, actions: PostActions, interactions: Inte
         }
         PostRow(
             item.post, actions, interactions, reason = item.reason,
-            replyingTo = item.replyingTo?.name?.takeIf { slice.above.isEmpty() },
+            replyingTo = item.replyingTo?.called?.takeIf { slice.above.isEmpty() },
             above = slice.above.isNotEmpty(),
             // What it answers, as the feed brought it.
             answers = slice.above.lastOrNull() ?: item.reply?.parent?.post,

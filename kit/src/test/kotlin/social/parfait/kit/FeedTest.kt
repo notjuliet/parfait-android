@@ -79,12 +79,14 @@ class FeedTest {
 
         val first = page.feed[0]
         assertEquals("a.example", first.post.author.name)
+        assertEquals("@a.example", first.post.author.called)
         assertEquals(1, first.post.record.facets?.size)
         assertTrue(first.post.likeCount == 3 && first.post.replyCount == 0)
         assertNotNull(first.post.viewer?.like)
         assertEquals("1", first.post.rkey)
         val reason = assertIs<FeedViewPost.Reason.Repost>(first.reason)
         assertEquals("R", reason.by.name)
+        assertEquals("R", reason.by.called)
         assertNotEquals(first.post.uri, first.id)
 
         val embed = assertIs<Embed.RecordWithMedia>(first.post.embed)

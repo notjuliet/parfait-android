@@ -399,8 +399,7 @@ fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActi
                     PersonPicture(who, PostSize.AVATAR)
                     Spacer(Modifier.width(PostSize.GAP.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(who.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("@${who.handle}", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1)
+                        NameAndHandle(who)
                     }
                     if (pending[who.did] == true) CircularProgressIndicator(Modifier.size(20.dp), color = colors.gold, strokeWidth = 2.dp)
                     else Checkbox(on, null)

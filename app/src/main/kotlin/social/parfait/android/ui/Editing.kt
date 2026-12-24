@@ -279,8 +279,7 @@ fun EditHistoryScreen(uri: String, page: String, actions: PostActions, bottom: I
                     PersonPicture(now.author, PostSize.AVATAR)
                     Spacer(Modifier.width(PostSize.GAP.dp))
                     Column {
-                        Text(now.author.name, style = type.titleMedium, color = colors.ink, maxLines = 1)
-                        Text("@${now.author.handle}", style = type.bodyMedium, color = colors.faint, maxLines = 1)
+                        NameAndHandle(now.author)
                     }
                 }
             }

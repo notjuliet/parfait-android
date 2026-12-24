@@ -111,8 +111,7 @@ fun ReaderScreen(state: ReaderState, actions: PostActions, interactions: Interac
                         PersonPicture(first.author, PostSize.AVATAR, live = first.author.liveNow() != null)
                         Spacer(Modifier.width(PostSize.GAP.dp))
                         Column {
-                            Text(first.author.name, style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("@${first.author.handle}", style = type.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            NameAndHandle(first.author)
                         }
                     }
                     Row(Modifier.padding(top = 12.dp, bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {

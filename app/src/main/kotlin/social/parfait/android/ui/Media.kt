@@ -875,11 +875,10 @@ private fun ViewerPost(
                 ) {
                     Avatar(from.author.avatar, 26, from.hidesAvatar, name = from.author.name)
                     Spacer(Modifier.width(8.dp))
-                    Text(from.author.name, style = type.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(from.author.called, style = type.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    "@${from.author.handle}", Modifier.weight(1f, fill = false), style = type.bodyMedium, color = Color.White.copy(alpha = 0.65f),
+                if (from.author.givenName != null) Text(
+                    "@${from.author.handle}", Modifier.weight(1f, fill = false).padding(start = 5.dp), style = type.bodyMedium, color = Color.White.copy(alpha = 0.65f),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -1005,7 +1004,7 @@ private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
     MediaViewer(
         stage, opened, images[current].aspectRatio?.ratio, opened.places.getOrNull(current), pullable = !zoomed, told,
         holds = listOf(
-            Hold(Icons.Download, "Save to Pictures") { scope.launch { savePicture(context, images[pager.currentPage].fullsize, say) } },
+            Hold(Icons.Download, "Save picture") { scope.launch { savePicture(context, images[pager.currentPage].fullsize, say) } },
             Hold(Icons.Share, "Share picture") { scope.launch { sharePicture(context, images[pager.currentPage].fullsize, say) } },
         ),
         media = { flight, room, tapped, held ->
@@ -1212,7 +1211,7 @@ private suspend fun savePicture(context: Context, url: String, say: (String) -> 
             resolver.openOutputStream(saved)?.use { it.write(bytes) } ?: error("Couldn't write it")
             resolver.update(saved, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
         }
-        say("Saved to Pictures")
+        say("Picture saved")
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -1248,7 +1247,7 @@ suspend fun saveVideo(context: Context, video: Embed.VideoView, say: (String) ->
                 resolver.update(into, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
             }
         }
-        say("Saved to Movies")
+        say("Video saved")
     } catch (cancelled: CancellationException) {
         saved?.let { resolver.delete(it, null, null) }
         throw cancelled
@@ -1297,7 +1296,7 @@ private fun VideoFull(stage: Stage, opened: Stage.Opened.Video) {
     val ratio = video.aspectRatio?.ratio ?: player.videoSize.takeIf { it.height > 0 }?.let { it.width.toDouble() / it.height }
     MediaViewer(
         stage, opened, ratio, opened.place, pullable = true, told,
-        holds = listOf(Hold(Icons.Download, "Save to Movies", ::save)),
+        holds = listOf(Hold(Icons.Download, "Save video", ::save)),
         media = { flight, room, tapped, hold ->
             val rest = fitted(ratio, Rect(Offset.Zero, room.size)).translate(room.topLeft)
             // The one frame, flying or at rest, so what plays in it never starts again.

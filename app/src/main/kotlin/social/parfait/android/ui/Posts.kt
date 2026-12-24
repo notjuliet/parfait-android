@@ -91,7 +91,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
@@ -354,6 +353,20 @@ fun Avatar(url: String?, size: Int, hidden: Boolean = false, modifier: Modifier 
     }
 }
 
+/**
+ * Someone's name with their handle under it, in a column; with no name, the handle alone, written as the name would be, as
+ * the web has it. `note` is said after the handle, or in its place.
+ */
+@Composable
+internal fun NameAndHandle(
+    who: ProfileBasic, name: TextStyle = MaterialTheme.typography.titleMedium, handle: TextStyle = MaterialTheme.typography.bodyMedium, note: String? = null,
+) {
+    val colors = Parfait.colors
+    Text(who.called, style = name, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val under = listOfNotNull("@${who.handle}".takeIf { who.givenName != null }, note)
+    if (under.isNotEmpty()) Text(under.joinToString(" · "), style = handle, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
 /** What the account whose page this is has hidden or covered: whose pictures aren't shown to it. */
 val LocalModeration = compositionLocalOf { ModerationOptions.defaults(null) }
 
@@ -433,20 +446,12 @@ fun PostRow(
     val moderation = remember(post, stands, actions.account.moderation) { PostModeration.of(interactions.asSeen(post), actions.account.moderation) }
     // Replies sent from here, under it at once, joined by the thread's line, as the iOS app has them. Not under a post
     // the line carries on from (the conversation goes on under it there already, and its count says it's been
-    // answered), nor under one folded away, nor where the page shows them already.
+    // answered), nor under one folded away, nor where the page shows them already, nor in notifications, which are what
+    // others have done.
     val shows = LocalShownHere.current
-    val sentHere = interactions.sentUnder(post.uri).filter { it.uri !in shows }
-    val sent = if (below || moderation.fold != null) emptyList() else sentHere
+    val sent = if (below || said != null || moderation.fold != null) emptyList() else interactions.sentUnder(post.uri).filter { it.uri !in shows }
     if (sent.isEmpty()) {
-        // Replied to from here, the reply not under it: said so, with a way to it in the thread, as the iOS app has it.
-        if (sentHere.isEmpty() || small) {
-            PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below, said, small, answers)
-            return
-        }
-        Column {
-            PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below = true, said, small, answers)
-            RepliedLine(through = below) { actions.openThread(post) }
-        }
+        PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below, said, small, answers)
         return
     }
     Column {
@@ -454,33 +459,6 @@ fun PostRow(
         sent.forEachIndexed { index, reply ->
             PostRow(reply, actions, interactions, above = true, below = index < sent.lastIndex, small = small)
         }
-    }
-}
-
-/**
- * That a post was replied to from here, under it where the reply itself can't be (the thread's line carries on below it,
- * or it's folded), with a way to see it in the thread: under the post's words, past its picture, the line on through it.
- */
-@Composable
-private fun RepliedLine(through: Boolean, open: () -> Unit) {
-    val colors = Parfait.colors
-    val start = 16 + PostSize.AVATAR + PostSize.GAP
-    Row(
-        Modifier.fillMaxWidth()
-            .drawBehind {
-                if (through) {
-                    val x = (16 + PostSize.AVATAR / 2f).dp.toPx()
-                    drawLine(colors.line, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
-                }
-            }
-            .clickable(onClickLabel = "See it in the thread", onClick = open)
-            .padding(start = start.dp, end = 16.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Done, null, Modifier.size(14.dp), tint = colors.faint)
-        Text("Replied", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
-        Text("·", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
-        Text("See it in the thread", style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline), color = colors.faint)
     }
 }
 
@@ -718,8 +696,7 @@ fun OpenPost(
             }
             Spacer(Modifier.width(PostSize.GAP.dp))
             Column {
-                Text(post.author.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("@${post.author.handle}", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                NameAndHandle(post.author)
             }
         }
         Badges(moderation.badges, actions, top = 6)
@@ -912,11 +889,11 @@ internal fun Byline(
 ) {
     val colors = Parfait.colors
     val type = MaterialTheme.typography
-    val handle = "@${author.handle}".takeIf { author.name != author.handle }
+    val handle = "@${author.handle}".takeIf { author.givenName != null }
     Layout(
         content = {
             Text(
-                author.name, if (openProfile != null) Modifier.clickable(onClick = openProfile) else Modifier,
+                author.called, if (openProfile != null) Modifier.clickable(onClick = openProfile) else Modifier,
                 style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Text(handle ?: "", style = type.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1032,7 +1009,7 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
                         MenuHeading("Like as")
                         for (other in others) {
                             DropdownMenuItem(
-                                { MenuText(other.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                { MenuText(other.called, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 { likingAs = false; actions.likeAs(post, other) },
                                 leadingIcon = { Avatar(other.profile?.avatar, 24) },
                             )

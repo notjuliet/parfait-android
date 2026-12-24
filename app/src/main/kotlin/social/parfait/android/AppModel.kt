@@ -65,6 +65,7 @@ import social.parfait.kit.PendingAuthorization
 import social.parfait.kit.PinnedFeed
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
+import social.parfait.kit.PushStory
 import social.parfait.kit.PushedNotification
 import social.parfait.kit.RecordRef
 import social.parfait.kit.ReplySort
@@ -224,6 +225,9 @@ class AccountContext(
 
     /** What the bar and the list of accounts call it. */
     val name: String get() = profile?.name ?: if (isGuest) "Guest" else did
+
+    /** The same where it stands by itself: with no name of its own, its @handle. */
+    val called: String get() = profile?.called ?: name
 }
 
 /** How the app looks: as the phone does, or always light, or always dark. */
@@ -435,7 +439,7 @@ class AppModel(private val context: Context) {
     private var opened = false
 
     /** Notifications pushed to the phone. */
-    val pushing = Pushing(context, keeping, scope) {
+    val pushing = Pushing(context, keeping, scope, { pushed, story -> whenTalkedTo(pushed, story) }) {
         read.await()
         accounts
     }
@@ -858,6 +862,9 @@ class AppModel(private val context: Context) {
     /** Told how a post went, from wherever it was sent: what's on screen (see ParfaitRoot) says so. */
     var whenSent: (Sending) -> Unit = {}
 
+    /** Told when someone replies to, mentions or quotes an account here while the app's on screen: what's there says so. */
+    var whenTalkedTo: (PushedNotification, PushStory) -> Unit = { _, _ -> }
+
     /** A draft's pictures and video let go of: it's gone. */
     fun forgetFiles(draft: Draft) = draft.files.forEach(draftFiles::delete)
 
@@ -1086,5 +1093,7 @@ private data class LastKnown(val who: RecentPerson? = null, val preferences: Jso
 @Serializable
 data class RecentPerson(val did: String, val handle: String, val displayName: String? = null, val avatar: String? = null) {
     val basic: ProfileBasic get() = ProfileBasic(did, handle, displayName, avatar)
-    val name: String get() = displayName?.takeIf { it.isNotBlank() } ?: handle
+
+    /** With no name, the handle without what most of them end in, which says nothing of who it is: there's little room, as on the web. */
+    val name: String get() = basic.givenName ?: handle.removeSuffix(".bsky.social")
 }

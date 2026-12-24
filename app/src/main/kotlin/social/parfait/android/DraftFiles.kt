@@ -131,8 +131,13 @@ class PickedVideo(val width: Int, val height: Int, val mime: String)
  */
 fun Context.keepGif(uri: Uri, into: File): PickedVideo {
     contentResolver.openInputStream(uri)?.use { input -> into.outputStream().use { input.copyTo(it) } } ?: error("That GIF couldn't be read.")
+    return gifIn(into)
+}
+
+/** A GIF among the draft's files already: its size read. */
+fun gifIn(file: File): PickedVideo {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(into.path, bounds)
+    BitmapFactory.decodeFile(file.path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("That GIF couldn't be read.")
     return PickedVideo(bounds.outWidth, bounds.outHeight, "image/gif")
 }

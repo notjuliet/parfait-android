@@ -70,6 +70,7 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import social.parfait.kit.ScrolledPast
 
 /** An ask, from a tap on the tab or place already in front, for its page to go back to its top: which tab, counted so each tap is told apart. */
 data class TopAsk(val tab: String = "", val count: Int = 0)
@@ -83,7 +84,7 @@ val LocalToTop = compositionLocalOf { TopAskHere(0, false) }
 interface Scrolled {
     val atTop: Boolean
 
-    /** Two screens down or more, as far as what's in sight tells how tall what's above it is. */
+    /** More than two screens down. */
     val farDown: Boolean
 
     /** Whether it's seen to within a few items of its end. */
@@ -94,9 +95,12 @@ interface Scrolled {
 
 fun Scrolled(list: LazyListState): Scrolled = object : Scrolled {
     override val atTop get() = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 8
+    private val past = ScrolledPast()
     override val farDown get() = list.layoutInfo.run {
-        val seen = visibleItemsInfo
-        seen.isNotEmpty() && list.firstVisibleItemIndex * seen.sumOf { it.size } / seen.size + list.firstVisibleItemScrollOffset > 2 * viewportSize.height
+        past.isOver(
+            2 * viewportSize.height, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset,
+            visibleItemsInfo.map { ScrolledPast.Seen(it.index, it.key, it.size) },
+        )
     }
 
     override fun nearEnd(within: Int) = list.layoutInfo.run { totalItemsCount > 0 && (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - within }
@@ -106,11 +110,13 @@ fun Scrolled(list: LazyListState): Scrolled = object : Scrolled {
 
 fun Scrolled(grid: LazyStaggeredGridState): Scrolled = object : Scrolled {
     override val atTop get() = grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset < 8
+    private val past = ScrolledPast()
     override val farDown get() = grid.layoutInfo.run {
-        val seen = visibleItemsInfo
-        // How tall what's in sight is, over how many are: what each adds above it.
-        val tall = if (seen.isEmpty()) 0 else seen.maxOf { it.offset.y + it.size.height } - seen.minOf { it.offset.y }
-        seen.isNotEmpty() && grid.firstVisibleItemIndex * tall / seen.size + grid.firstVisibleItemScrollOffset > 2 * viewportSize.height
+        past.isOver(
+            2 * viewportSize.height, grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset,
+            // Beside others, each adds its share of a row.
+            visibleItemsInfo.map { ScrolledPast.Seen(it.index, it.key, it.size.height * it.size.width / viewportSize.width.coerceAtLeast(1)) },
+        )
     }
 
     override fun nearEnd(within: Int) = grid.layoutInfo.run { totalItemsCount > 0 && (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - within }

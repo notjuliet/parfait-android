@@ -58,7 +58,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.then
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -75,6 +77,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,7 +122,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import java.util.UUID
@@ -136,10 +138,12 @@ import social.parfait.kit.Draft
 import social.parfait.kit.ImageLimits
 import social.parfait.kit.LinkCard
 import social.parfait.kit.Moderation
+import social.parfait.kit.PictureLink
 import social.parfait.kit.PostInteraction
 import social.parfait.kit.PostLanguages
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
+import social.parfait.kit.Span
 import social.parfait.kit.Trackers
 import social.parfait.kit.VideoCaptions
 import social.parfait.kit.of
@@ -161,6 +165,22 @@ private val untracking = InputTransformation {
     val caret = (selection.end - (now.length - clean.length)).coerceIn(0, clean.length)
     replace(0, length, clean)
     selection = TextRange(caret)
+}
+
+/**
+ * A link to a picture just put in by itself, from the clipboard or a keyboard's own: not one typed out, nor put in the
+ * middle of a line, where it's meant as a link.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private fun TextFieldBuffer.pictureLinkPut(): String? {
+    if (changes.changeCount != 1) return null
+    val place = changes.getRange(0).let { Span(it.start, it.end) }
+    val text = toString()
+    val put = text.substring(place.start, place.end)
+    // Typed on, by a keyboard that puts the whole word in again each time.
+    val was = originalText.substring(changes.getOriginalRange(0).start, changes.getOriginalRange(0).end)
+    if (was.isNotEmpty() && put.startsWith(was)) return null
+    return PictureLink.of(put)?.takeUnless { PictureLink.isAmidWords(place, text) }
 }
 
 /** How a post being written is shown: its marks as the web and the iOS app show them, the words themselves unchanged. */
@@ -233,6 +253,22 @@ fun WritingBar(
     LaunchedEffect(writer) {
         snapshotFlow { writer.fields.mapValues { it.value.text.toString() } }.collect { writer.keep() }
     }
+    DisposableEffect(writer) {
+        writer.bars++
+        onDispose { writer.bars-- }
+    }
+    // A link pasted that a picture's been put in for: said, and there to take back.
+    val notices = LocalNotices.current
+    val fromLink = writer.fromLink?.takeIf { from -> writer.draft(from.part)?.files?.contains(from.media) == true }
+    DisposableEffect(fromLink) {
+        val notice = fromLink?.let { from ->
+            Notice(if (from.gif) "Added as a GIF" else "Added as a picture", "Undo" to { writer.linkBack(from) }) {
+                if (writer.fromLink == from) writer.fromLink = null
+            }
+        }
+        notice?.let(notices::say)
+        onDispose { notices.letGo(notice) }
+    }
     val context = LocalContext.current
     val colors = Parfait.colors
     val density = LocalDensity.current
@@ -282,7 +318,7 @@ fun WritingBar(
                 Icon(if (post != null) Icons.Reply else Icons.Quote, null, Modifier.size(14.dp), tint = colors.faint)
                 Spacer(Modifier.width(6.dp))
                 PersonPicture(about.author, 16)
-                Text("  ${about.author.name}", style = MaterialTheme.typography.labelLarge, color = colors.muted, maxLines = 1)
+                Text("  ${about.author.called}", style = MaterialTheme.typography.labelLarge, color = colors.muted, maxLines = 1)
                 Text(
                     about.record.text.replace(Regex("\\s+"), " ").takeIf { it.isNotBlank() }?.let { "  $it" } ?: "",
                     Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -377,7 +413,7 @@ fun WritingBar(
                     MenuOverKeyboard(choosing, { choosing = false }) {
                         for (other in others) {
                             DropdownMenuItem(
-                                { MenuText(other.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                { MenuText(other.called, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 { choosing = false; writer.keep(); carryTo(other) },
                                 leadingIcon = { Avatar(other.profile?.avatar, 24, name = other.name) },
                             )
@@ -460,13 +496,19 @@ private fun PartEditor(
     val text = state.text.toString()
     val marks = rememberMarks()
     var fieldLayout by remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
+    val putting = remember(writer, part.id) {
+        InputTransformation { pictureLinkPut()?.let { writer.takeLink(part.id, it) } }.then(untracking)
+    }
     val times = remember(text) { Compose.marks(text).filter { it.second == Compose.Mark.TIME }.map { it.first } }
     // A post only just added: its field made.
     LaunchedEffect(part.id) { if (part.id !in writer.fields) writer.sync() }
     LaunchedEffect(writer.focused, writer.typingOn) { if (writer.focused == part.id) quietly { focus.requestFocus() } }
     // Its first link looked up once typing rests on it.
     val link = Compose.firstLink(text)
-    LaunchedEffect(link) {
+    val waiting = writer.preparing(part.id) > 0
+    LaunchedEffect(link, waiting) {
+        // Not while it may be about to be a picture instead.
+        if (waiting) return@LaunchedEffect
         delay(600)
         // Another link than the one it was said not to go with, or none: that's over. Just come back to, it's the same one.
         val was = writer.found[part.id]?.link
@@ -522,7 +564,7 @@ private fun PartEditor(
                     },
                 onTextLayout = { fieldLayout = it },
                 readOnly = writer.going,
-                inputTransformation = untracking,
+                inputTransformation = putting,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.ink),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 cursorBrush = SolidColor(colors.gold),
@@ -855,8 +897,10 @@ private fun QuotedDraft(name: String, handle: String, avatar: String?, text: Str
     Column(Modifier.fillMaxWidth().clip(PostSize.corner).border(1.dp, colors.line, PostSize.corner).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Avatar(avatar, 18)
-            Text(name, style = MaterialTheme.typography.titleSmall, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (handle.isNotEmpty()) Text("@$handle", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // With no name, it was kept as the handle.
+            val named = name != handle
+            Text(if (named) name else "@$handle", style = MaterialTheme.typography.titleSmall, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (named && handle.isNotEmpty()) Text("@$handle", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.ink, maxLines = 4, overflow = TextOverflow.Ellipsis)
     }
@@ -898,8 +942,7 @@ internal fun Suggestions(field: TextFieldState, account: AccountContext) {
             ) {
                 PersonPicture(who, 24)
                 Column {
-                    Text(who.name, style = MaterialTheme.typography.labelLarge, color = colors.ink, maxLines = 1)
-                    Text("@${who.handle}", style = MaterialTheme.typography.labelSmall, color = colors.faint, maxLines = 1)
+                    NameAndHandle(who, MaterialTheme.typography.labelLarge, MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -1135,12 +1178,13 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
     AskDialog(
         if (picture != null) "Describe this picture" else "Describe this video", close,
         // A tap beside it puts it away, but not what's been typed with it.
-        properties = DialogProperties(dismissOnClickOutside = text == (was ?: "")),
+        stays = text != (was ?: ""),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val shown = picture?.let { id -> draft.images.firstOrNull { it.id == id } }
                 if (shown != null) {
-                    DraftThumb(writer, shown, null, Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(PostSize.corner), ContentScale.Fit)
+                    // Smaller as more's written, so what's written and the buttons stay over the keyboard.
+                    DraftThumb(writer, shown, null, Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = 220.dp).clip(PostSize.corner), ContentScale.Fit)
                     // A description written for this picture alone, to check and change, as the iOS app has it.
                     val scope = rememberCoroutineScope()
                     var generating by remember { mutableStateOf(false) }
@@ -1190,10 +1234,10 @@ private fun DescribeGif(writer: Writer, part: String, gif: Draft.Gif, close: () 
     val colors = Parfait.colors
     var text by remember { mutableStateOf(gif.alt) }
     AskDialog(
-        "Describe the GIF", close, properties = DialogProperties(dismissOnClickOutside = text == gif.alt),
+        "Describe the GIF", close, stays = text != gif.alt,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                DraftGif(gif, Modifier.fillMaxWidth().height(160.dp).clip(PostSize.corner), ContentScale.Fit)
+                DraftGif(gif, Modifier.weight(1f, fill = false).fillMaxWidth().height(160.dp).clip(PostSize.corner), ContentScale.Fit)
                 OutlinedTextField(
                     text, { text = it.take(ImageLimits.MAX_ALT) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 8,
                     placeholder = { Text("Describe it") },

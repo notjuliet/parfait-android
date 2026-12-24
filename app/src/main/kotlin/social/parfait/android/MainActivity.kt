@@ -101,6 +101,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.pushing.onScreen = true
+    }
+
     override fun onResume() {
         super.onResume()
         // Settings that couldn't be read, asked after again as the app comes back.
@@ -120,6 +125,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        model.pushing.onScreen = false
         model.putAway()
     }
 

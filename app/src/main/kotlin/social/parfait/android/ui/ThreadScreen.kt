@@ -163,6 +163,9 @@ class ThreadState(
     /** How it was last read: in which order, and whether as a tree. */
     private var readAs: Pair<ReplySort, Boolean>? = null
 
+    /** Whether a post's somewhere on it, by its address. */
+    fun shows(post: String): Boolean = shape?.let { on -> on.focus?.post?.uri == post || on.above.any { it.post?.uri == post } || post in shownUris(on) } == true
+
     fun readsAs(sort: ReplySort, tree: Boolean): Boolean = readAs == (sort to tree)
 
     private fun show(page: ThreadPage, sort: ReplySort, asTree: Boolean) {

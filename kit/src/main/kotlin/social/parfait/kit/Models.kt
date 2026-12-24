@@ -53,7 +53,16 @@ data class ProfileBasic(
      * Their name as it's shown, as the web shows it: their display name if it has anything to see in it, else
      * their handle. One that turns the direction of what follows it is shut in on its own.
      */
-    val name: String get() = DisplayName.visible(displayName) ?: handle
+    val name: String get() = givenName ?: handle
+
+    /** Their display name, if they have one with anything to see in it. */
+    val givenName: String? get() = DisplayName.visible(displayName)
+
+    /**
+     * Who they are where that stands by itself, as in a list or over a post: their name, or with none their @handle, as
+     * the web has it. In a sentence or a title, [name].
+     */
+    val called: String get() = givenName ?: "@$handle"
 
     /** Their stream, while they're live, as their status says. */
     val live: LiveStatus.Stream? get() = liveStatus?.stream()

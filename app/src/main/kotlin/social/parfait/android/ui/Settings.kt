@@ -149,8 +149,9 @@ fun SettingsScreen(actions: PostActions, bottom: Int) {
             Avatar(account.profile?.avatar, 56)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(account.name, style = type.titleLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                account.profile?.handle?.let { Text("@$it", style = type.bodyMedium, color = colors.faint, maxLines = 1) }
+                val who = account.profile
+                if (who != null) NameAndHandle(who, name = type.titleLarge)
+                else Text(account.name, style = type.titleLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Line()
@@ -181,7 +182,7 @@ fun SettingsScreen(actions: PostActions, bottom: Int) {
         }
     }
     if (leaving) {
-        Confirm("Sign out of ${account.name}?", "Its drafts stay on this phone. Any other accounts stay signed in.", "Sign out", { leaving = false }) {
+        Confirm("Sign out of ${account.called}?", "Its drafts stay on this phone. Any other accounts stay signed in.", "Sign out", { leaving = false }) {
             actions.model.signOut(account)
         }
     }
@@ -852,8 +853,7 @@ private fun Labelers(actions: PostActions) = OnceRead(actions) {
                     PersonPicture(who, PostSize.AVATAR)
                     Spacer(Modifier.width(PostSize.GAP.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(who.name, style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("@${who.handle}", style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1)
+                        NameAndHandle(who)
                     }
                     if (who.did != Bluesky.LABELER) {
                         TextButton({

@@ -320,7 +320,7 @@ fun NotificationsScreen(state: NotificationsState, actions: PostActions, interac
 private fun saidOver(row: NotificationRow, post: PostView): String {
     val who = row.answers
     if (row.reason != NotificationRow.Reason.THREAD_REPLY || who == null) return row.reason.said
-    return if (who.did == post.author.did) "Continued their reply" else "Replied to ${who.name}"
+    return if (who.did == post.author.did) "Continued their reply" else "Replied to ${who.called}"
 }
 
 /**

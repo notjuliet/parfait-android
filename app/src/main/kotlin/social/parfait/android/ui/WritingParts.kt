@@ -349,7 +349,7 @@ private fun DraftLine(draft: Draft, posts: Int) {
     val dot: @Composable () -> Unit = { Text("·", style = style, color = colors.faint) }
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         draft.quote?.let {
-            Text("Quoting ${it.name}", Modifier.weight(1f, fill = false), style = style, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Quoting ${if (it.name == it.handle) "@" else ""}${it.name}", Modifier.weight(1f, fill = false), style = style, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
             dot()
         }
         if (posts > 1) {

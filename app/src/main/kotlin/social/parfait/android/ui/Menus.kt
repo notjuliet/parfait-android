@@ -351,7 +351,7 @@ private fun OpenAsRows(others: List<AccountContext>, open: (AccountContext) -> U
             DropdownMenuItem(
                 {
                     Text(
-                        if (other.isGuest) "Signed out" else other.name, style = MaterialTheme.typography.bodyLarge, color = colors.ink,
+                        if (other.isGuest) "Signed out" else other.called, style = MaterialTheme.typography.bodyLarge, color = colors.ink,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 },

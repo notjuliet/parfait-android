@@ -349,8 +349,8 @@ private fun NewChat(actions: PostActions, close: () -> Unit) {
                         PersonPicture(who, PostSize.AVATAR, Modifier.alpha(if (allowed) 1f else 0.5f))
                         Spacer(Modifier.width(PostSize.GAP.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(who.name, style = MaterialTheme.typography.titleMedium, color = if (allowed) colors.ink else colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
+                            Text(who.called, style = MaterialTheme.typography.titleMedium, color = if (allowed) colors.ink else colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!allowed || who.givenName != null) Text(
                                 if (allowed) "@${who.handle}" else "Doesn't take messages from you",
                                 style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
@@ -532,7 +532,7 @@ private fun ConvoHeader(state: ConversationState, actions: PostActions, interact
                     others.isNotEmpty() -> {
                         Text("People", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
                         for (who in others) DropdownMenuItem(
-                            { MenuText(who.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }, { menu = false; actions.openProfile(who) },
+                            { MenuText(who.called, maxLines = 1, overflow = TextOverflow.Ellipsis) }, { menu = false; actions.openProfile(who) },
                             leadingIcon = { PersonPicture(who, 24) },
                         )
                     }

@@ -333,7 +333,7 @@ fun SearchCard(
                 person != null -> {
                     val filter = person.first
                     if (you) FillRow(Icons.Person, "You", null) { fill(filter + "me") }
-                    for (who in those) FillRow(null, who.name, "@${who.handle}", who) { fill(filter + who.handle) }
+                    for (who in those) FillRow(null, who.called, "@${who.handle}".takeIf { who.givenName != null }, who) { fill(filter + who.handle) }
                 }
                 // In a date: the spans looked back over most.
                 date != null -> {
@@ -487,8 +487,7 @@ private fun PersonSuggestion(who: ProfileBasic, open: () -> Unit) {
     ) {
         PersonPicture(who, 32)
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Text(who.name, style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("@${who.handle}", style = type.bodySmall, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            NameAndHandle(who, handle = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -621,8 +620,7 @@ fun PersonRow(
         PersonPicture(who, PostSize.AVATAR, live = who.liveNow() != null)
         Spacer(Modifier.width(PostSize.GAP.dp))
         Column(Modifier.weight(1f)) {
-            Text(who.name, style = type.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("@${who.handle}" + (note?.let { " · $it" } ?: ""), style = type.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            NameAndHandle(who, note = note)
         }
         if (followable) FollowButton(who, actions, interactions, Modifier.padding(start = 8.dp))
     }
