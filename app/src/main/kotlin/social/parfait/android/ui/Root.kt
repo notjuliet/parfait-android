@@ -82,10 +82,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -94,7 +90,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -107,6 +102,7 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -212,7 +208,7 @@ fun ParfaitRoot(model: AppModel) {
     // the post held), as the iOS app's does.
     val pressed = remember { PressSpot() }
     var menuAt by remember { mutableStateOf(Offset.Zero) }
-    val snackbar = remember { SnackbarHostState() }
+    val notices = remember { Notices() }
     val scope = rememberCoroutineScope()
     // Pictures and videos opened out of posts, over everything.
     val stage = remember { Stage() }
@@ -221,24 +217,10 @@ fun ParfaitRoot(model: AppModel) {
 
     val farDown = remember { FarDown() }
 
-    // How far up what's said stands, in dp: over the bar and what's over it (its row, the new post button), covering neither.
-    var noticeFoot by remember { mutableIntStateOf(0) }
-
-    /** Said briefly at the foot of the screen; with View, which opens it, where there's a post to go to. */
+    /** Said for a moment at the head of the screen; with View, which opens it, where there's a post to go to. */
     fun tell(words: String, view: PostView? = null, action: Pair<String, () -> Unit>? = null, otherwise: (() -> Unit)? = null) {
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            val answer = snackbar.showSnackbar(
-                words, actionLabel = view?.let { "View" } ?: action?.first,
-                duration = if (view != null || action != null) SnackbarDuration.Long else SnackbarDuration.Short,
-            )
-            if (answer == SnackbarResult.ActionPerformed) {
-                if (view != null) model.push(Route.Thread(view.uri), view.pageTitle, view.author.avatar)
-                else action?.second?.invoke()
-            } else {
-                otherwise?.invoke()
-            }
-        }
+        val offered = if (view != null) "View" to { model.push(Route.Thread(view.uri), view.pageTitle, view.author.avatar) } else action
+        notices.say(Notice(words, offered, otherwise))
     }
 
     /**
@@ -471,6 +453,10 @@ fun ParfaitRoot(model: AppModel) {
     val aside = windowWidth >= 600.dp && !(roomy && model.tabs.sideBySide)
 
     val popovers = remember { Popovers() }
+    // Out of the way of what can open as high up as it's said: a post's menu, the composer's, a search being typed.
+    LaunchedEffect(notices) {
+        snapshotFlow { menuFor != null || popovers.open != null || typingSearch != null }.collect { if (it) notices.letGo() }
+    }
 
     BackHandler(enabled = accountsUp) { accountsUp = false }
 
@@ -645,9 +631,6 @@ fun ParfaitRoot(model: AppModel) {
                     containerColor = Parfait.colors.paper,
                 ) { padding ->
                     val bottom = padding.calculateBottomPadding().value.toInt()
-                    // Something being written, there's nothing over its bar to clear.
-                    val clear = if (replying != null || writing != null) bottom else overBarFoot(bottom) + OVER_BAR
-                    SideEffect { if (front) noticeFoot = clear }
                     // The page the screen's whole height, under the status bar as it scrolls, as under the bar at the foot.
                     val statusBar = padding.calculateTopPadding()
                     val barOpen = (replying != null || writing != null) && front
@@ -801,6 +784,7 @@ fun ParfaitRoot(model: AppModel) {
         LocalNow provides now,
         LocalBarAside provides aside,
         LocalFarDown provides farDown,
+        LocalNotices provides notices,
     ) {
         Box(
             Modifier.fillMaxSize().background(Parfait.colors.paper).pointerInput(Unit) {
@@ -861,7 +845,7 @@ fun ParfaitRoot(model: AppModel) {
             )
             PopoverLayer(popovers)
             // Over the tabs too: what couldn't be done from there is said while they're up.
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -noticeFoot.dp.roundToPx()) })
+            NoticeLayer(notices, stage, Modifier.align(Alignment.TopCenter))
             menuFor?.let { (post, tell, light) ->
                 Lights(light)
                 Box(Modifier.offset { besideFinger(menuAt, windowWidth) }.size(1.dp)) { PostMenu(post, actions, account.interactions, tell, close = { menuFor = null }) }

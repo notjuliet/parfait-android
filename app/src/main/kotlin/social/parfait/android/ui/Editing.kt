@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -92,6 +93,7 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
     val text = field.text.toString()
     // Whether the formatting's buttons are out, in place of the row they're asked for from.
     var formatting by remember { mutableStateOf(false) }
+    val picking = remember { Picking() }
     val alts = remember(post.uri) { mutableStateListOf(*pictures.map { it.alt }.toTypedArray()) }
     var langs by remember(post.uri) { mutableStateOf(langsBefore) }
     var saving by remember { mutableStateOf(false) }
@@ -171,19 +173,21 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
                 }
                 // As in the composer: its marks shown as they're meant, the words themselves unchanged. Written in at once, as it
                 // opens, as the iOS app has it.
-                BasicTextField(
-                    field, Modifier.fillMaxWidth().heightIn(min = 96.dp).typedInAtOnce(), enabled = !saving,
-                    textStyle = type.bodyLarge.copy(color = colors.ink),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    outputTransformation = rememberMarks(),
-                    cursorBrush = SolidColor(colors.gold),
-                    decorator = { inner ->
-                        Box {
-                            if (field.text.isEmpty()) Text("Your post", style = type.bodyLarge, color = colors.faint)
-                            inner()
-                        }
-                    },
-                )
+                InterceptPlatformTextInput(picking) {
+                    BasicTextField(
+                        field, Modifier.fillMaxWidth().heightIn(min = 96.dp).typedInAtOnce(), enabled = !saving,
+                        textStyle = type.bodyLarge.copy(color = colors.ink),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        outputTransformation = rememberMarks(),
+                        cursorBrush = SolidColor(colors.gold),
+                        decorator = { inner ->
+                            Box {
+                                if (field.text.isEmpty()) Text("Your post", style = type.bodyLarge, color = colors.faint)
+                                inner()
+                            }
+                        },
+                    )
+                }
                 if (remaining < 40) {
                     Text(
                         "$remaining", Modifier.fillMaxWidth().padding(top = 0.dp), style = type.bodySmall,
@@ -205,7 +209,8 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
             // Over the keyboard, as the composer's: people to mention as an @handle's typed; then what it's written in and
             // the formatting, or the formatting's buttons once asked for.
             Suggestions(field, account)
-            if (formatting || !field.selection.collapsed) {
+            val picked = picking.byHand(field)
+            if (formatting || picked) {
                 // As tall as the row it takes the place of.
                 Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) { FormatRow(field) { formatting = false } }
             } else {

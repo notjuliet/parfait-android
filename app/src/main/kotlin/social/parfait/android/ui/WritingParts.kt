@@ -58,15 +58,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import java.time.Instant
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
@@ -88,7 +87,7 @@ import social.parfait.kit.quietly
 
 /**
  * Choosing a GIF, from Bluesky's own GIF service: trending ones to begin with, those matching what's typed after, more as
- * the end nears; two columns, each GIF at its own shape.
+ * the end nears; two columns, each GIF at its own shape, moving where things play by themselves.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,7 +95,11 @@ internal fun GifPicker(close: () -> Unit, pick: (Draft.Gif) -> Unit) {
     val colors = Parfait.colors
     val field = rememberTextFieldState()
     val query = field.text.toString()
-    val found = remember { mutableStateListOf<Draft.Gif>() }
+    // Each as a draft would keep it, and as it's shown here.
+    val found = remember { mutableStateListOf<Pair<Draft.Gif, Gifs.Result>>() }
+    fun List<Gifs.Result>.usable() = mapNotNull { result -> Draft.Gif.of(result)?.let { it to result } }
+    val context = LocalContext.current
+    val light = remember { context.isMetered() }
     var next by remember { mutableStateOf<String?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     // Being looked for: from the start, and as what's typed changes; and asked again, after a failure.
@@ -111,7 +114,7 @@ internal fun GifPicker(close: () -> Unit, pick: (Draft.Gif) -> Unit) {
         try {
             val page = Gifs.find(query, region = region)
             found.clear()
-            found += page.results.mapNotNull { Draft.Gif.of(it) }
+            found += page.results.usable()
             next = page.next
             grid.scrollToItem(0)
         } catch (cancelled: CancellationException) {
@@ -128,7 +131,7 @@ internal fun GifPicker(close: () -> Unit, pick: (Draft.Gif) -> Unit) {
             if (after != null && last >= found.size - 6) {
                 next = null
                 val page = quietly { Gifs.find(query, after, region) }
-                found += page?.results.orEmpty().mapNotNull { Draft.Gif.of(it) }.filter { gif -> found.none { it.uri == gif.uri } }
+                found += page?.results.orEmpty().usable().filter { (gif) -> found.none { it.first.uri == gif.uri } }
                 // Couldn't be had: asked again as the end's next neared.
                 next = if (page == null) after else page.next
             }
@@ -151,11 +154,10 @@ internal fun GifPicker(close: () -> Unit, pick: (Draft.Gif) -> Unit) {
                 verticalItemSpacing = 6.dp, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 contentPadding = PaddingValues(vertical = 12.dp),
             ) {
-                items(found, key = { it.uri }) { gif ->
-                    AsyncImage(
-                        gif.still, gif.title,
+                items(found, key = { it.first.uri }) { (gif, result) ->
+                    MovingGif(
+                        result.moving(light), gif.still, gif.title,
                         Modifier.fillMaxWidth().aspectRatio(gif.width.toFloat() / gif.height).clip(RoundedCornerShape(8.dp)).background(colors.raised).clickable { pick(gif) },
-                        contentScale = ContentScale.Crop,
                     )
                 }
             }

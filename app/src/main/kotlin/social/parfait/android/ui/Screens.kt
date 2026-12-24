@@ -170,9 +170,6 @@ val LocalBarAside = compositionLocalOf { false }
 const val BAR_ROOM = 18
 const val ROW_GAP = 11
 
-/** How tall what stands over the bar is: a page's row, and the round button beside it. */
-const val OVER_BAR = 52
-
 /**
  * Where a page's row over the bar goes: at the start, clear of the new post button at the end (`clear`); mirrored for a
  * left hand, at the end, clear of it at the start. As the iOS app's.

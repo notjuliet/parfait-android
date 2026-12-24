@@ -1,13 +1,17 @@
 package social.parfait.android.ui
 
 import android.graphics.Bitmap
+import android.graphics.Region
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
+import android.view.View
+import android.view.inputmethod.InputConnectionWrapper
+import android.view.inspector.WindowInspector
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -96,9 +100,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.platform.PlatformTextInputSession
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -109,6 +117,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
@@ -230,6 +239,7 @@ fun WritingBar(
     val leftHanded = LocalLeftHanded.current
     var asking by remember { mutableStateOf<Pending?>(null) }
     var formatting by remember { mutableStateOf(false) }
+    val picking = remember { Picking() }
     val pickPictures = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ImageLimits.MAX_COUNT)) { picked ->
         writer.add(context, picked)
     }
@@ -237,8 +247,6 @@ fun WritingBar(
     val room = LocalWindowInfo.current.containerSize.height - WindowInsets.ime.getBottom(density) - WindowInsets.statusBars.getTop(density)
     val most = with(density) { (room / 2).coerceAtLeast(0).toDp() }
     val away by rememberUpdatedState(putAway)
-    // A finger down on it.
-    var touched by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(26.dp)
 
     Column(
@@ -251,15 +259,10 @@ fun WritingBar(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     var moved = Offset.Zero
-                    touched = true
-                    try {
-                        while (true) {
-                            val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-                            moved = change.position - down.position
-                            if (!change.pressed) break
-                        }
-                    } finally {
-                        touched = false
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                        moved = change.position - down.position
+                        if (!change.pressed) break
                     }
                     if (moved.y > 50.dp.toPx() && abs(moved.x) < moved.y && !model.hasSomething(id)) away()
                 }
@@ -299,14 +302,15 @@ fun WritingBar(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             itemsIndexed(parts, key = { _, part -> part.id }) { index, part ->
-                PartEditor(writer, part, index, parts.size, account, describe = { picture -> asking = Pending.Describe(part.id, picture) }, bubble = true)
+                InterceptPlatformTextInput(picking) {
+                    PartEditor(writer, part, index, parts.size, account, describe = { picture -> asking = Pending.Describe(part.id, picture) }, bubble = true)
+                }
             }
         }
         Suggestions(writer.field(writer.focused), writer.account)
-        // The formatting in the tools' place, asked for, or once there are words picked out to have it.
+        // The formatting in the tools' place, asked for, or once there are words picked out by hand to have it.
         val typedIn = writer.field(writer.focused)
-        val picked = !typedIn.selection.collapsed
-        HandleRoom(picked, touched)
+        val picked = picking.byHand(typedIn)
         Crossfade(formatting || picked, animationSpec = tween(140), label = "tools") { formatted ->
             if (formatted) return@Crossfade FormatRow(typedIn) { formatting = false }
             Toolbar(
@@ -563,10 +567,7 @@ private fun PartEditor(
                 var describing by remember { mutableStateOf(false) }
                 Removable({ writer.setGif(part.id, null) }) {
                     Box(Modifier.clickable(onClickLabel = "Describe the GIF") { describing = true }) {
-                        AsyncImage(
-                            gif.still, gif.alt.ifBlank { gif.title }, Modifier.fillMaxWidth().aspectRatio((gif.width.toFloat() / gif.height).coerceIn(0.75f, 3f)).clip(PostSize.corner),
-                            contentScale = ContentScale.Crop,
-                        )
+                        DraftGif(gif, Modifier.fillMaxWidth().aspectRatio((gif.width.toFloat() / gif.height).coerceIn(0.75f, 3f)).clip(PostSize.corner))
                         val described = gif.alt.isNotBlank()
                         Text(
                             if (described) "ALT ✓" else "+ ALT",
@@ -739,7 +740,7 @@ private fun DraftVideo(writer: Writer, part: Draft, video: Draft.Video, describe
                 .clickable(onClickLabel = "Describe video", onClick = describe),
             contentAlignment = Alignment.Center,
         ) {
-            if (video.isGif) AsyncImage(writer.model.draftFiles.file(video.id), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (video.isGif) writer.model.draftFiles.file(video.id).let { MovingGif(it, still = it, description = null, Modifier.fillMaxSize()) }
             frame?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             if (video.isGif) {
                 Text(
@@ -906,15 +907,43 @@ internal fun Suggestions(field: TextFieldState, account: AccountContext) {
 }
 
 /**
- * Room under the words for the handles Android hangs from those picked out, which would otherwise take the taps meant for
- * the formatting under them. Made once the finger's up, so the words don't move under it as it picks them.
+ * Words picked out by hand, told from those a keyboard picks out itself, as Gboard does while a finger slides left from
+ * its delete key: those are on their way out once it's lifted, not to be formatted. Between a field and its keyboard.
  */
-@Composable
-private fun HandleRoom(picked: Boolean, touched: Boolean) {
-    var made by remember { mutableStateOf(false) }
-    LaunchedEffect(picked, touched) { if (!picked) made = false else if (!touched) made = true }
-    val room by animateDpAsState(if (made) 18.dp else 0.dp, tween(140), label = "handles")
-    Spacer(Modifier.height(room))
+internal class Picking : PlatformTextInputInterceptor {
+    private var byKeyboard by mutableStateOf(false)
+
+    override suspend fun interceptStartInputMethod(request: PlatformTextInputMethodRequest, nextHandler: PlatformTextInputSession): Nothing =
+        nextHandler.startInputMethod { info ->
+            object : InputConnectionWrapper(request.createInputConnection(info), false) {
+                override fun setSelection(start: Int, end: Int): Boolean {
+                    // Words picked by hand already stay so, wherever the keyboard takes them.
+                    if (start != end && getSelectedText(0).isNullOrEmpty()) byKeyboard = true
+                    return super.setSelection(start, end)
+                }
+            }
+        }
+
+    /** Whether a field has words picked out by hand. */
+    @Composable
+    fun byHand(field: TextFieldState): Boolean {
+        val picked = !field.selection.collapsed
+        LaunchedEffect(picked) { if (!picked) byKeyboard = false }
+        return picked && !byKeyboard
+    }
+}
+
+/**
+ * Has the handles Android hangs from words picked out take taps only where they're drawn: each is in a window of its own,
+ * 40dp square, whose lower part is empty and yet takes those meant for the formatting under it. Not before Android 13.
+ */
+private fun trimHandles(density: Density, trimmed: MutableSet<View>) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val (whole, drawn) = with(density) { 40.dp.roundToPx() to 25.dp.roundToPx() }
+    for (view in WindowInspector.getGlobalWindowViews()) {
+        if (abs(view.width - whole) > 1 || abs(view.height - whole) > 1 || !trimmed.add(view)) continue
+        view.rootSurfaceControl?.setTouchableRegion(Region(0, 0, view.width, drawn))
+    }
 }
 
 /** The formatting, in order, by its signs. */
@@ -931,6 +960,16 @@ private val formats = listOf(
 @Composable
 internal fun FormatRow(field: TextFieldState, hide: () -> Unit) {
     val colors = Parfait.colors
+    val density = LocalDensity.current
+    // The handles on words picked out hang over it: new ones each time they're hidden and shown again.
+    val picked = !field.selection.collapsed
+    LaunchedEffect(picked) {
+        val trimmed = mutableSetOf<View>()
+        while (picked) {
+            trimHandles(density, trimmed)
+            delay(100)
+        }
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         for ((button, sign, name) in formats) {
             IconButton({ field.format(button) }, Modifier.size(40.dp)) { Icon(sign, name, Modifier.size(19.dp), tint = colors.muted) }
@@ -1154,7 +1193,7 @@ private fun DescribeGif(writer: Writer, part: String, gif: Draft.Gif, close: () 
         "Describe the GIF", close, properties = DialogProperties(dismissOnClickOutside = text == gif.alt),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                AsyncImage(gif.still, null, Modifier.fillMaxWidth().height(160.dp).clip(PostSize.corner), contentScale = ContentScale.Fit)
+                DraftGif(gif, Modifier.fillMaxWidth().height(160.dp).clip(PostSize.corner), ContentScale.Fit)
                 OutlinedTextField(
                     text, { text = it.take(ImageLimits.MAX_ALT) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 8,
                     placeholder = { Text("Describe it") },

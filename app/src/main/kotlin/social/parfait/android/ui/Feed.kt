@@ -417,7 +417,8 @@ fun FeedList(
 
 /**
  * What's offered at the top of a feed with newer posts waiting: who they're from, their pictures overlapping, and that
- * they're new. Tapped, back to the top and in: at once where they're already fetched, else a moment's loading.
+ * they're new. Tapped, back to the top and in: at once where they're already fetched, else a moment's loading. Out of the
+ * way while something's said in its place (see [NoticeLayer]).
  */
 @Composable
 private fun NewPosts(state: FeedState, account: AccountContext, modifier: Modifier) {
@@ -426,7 +427,7 @@ private fun NewPosts(state: FeedState, account: AccountContext, modifier: Modifi
     val haptics = LocalHapticFeedback.current
     var reloading by remember { mutableStateOf(false) }
     androidx.compose.animation.AnimatedVisibility(
-        state.news.isNotEmpty() || reloading, modifier,
+        (state.news.isNotEmpty() || reloading) && LocalNotices.current.now == null, modifier,
         enter = fadeIn() + scaleIn(initialScale = 0.9f), exit = fadeOut() + scaleOut(targetScale = 0.9f),
     ) {
         Row(

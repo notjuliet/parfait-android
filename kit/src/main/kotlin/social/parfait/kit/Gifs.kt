@@ -28,8 +28,8 @@ object Gifs {
                 return if (dims.size == 2 && dims[1] > 0) dims[0].toDouble() / dims[1] else 1.0
             }
 
-        /** The lightest version that moves, to show in the picker. */
-        val preview: String? get() = (formats["nanomp4"] ?: formats["tinymp4"] ?: formats["mp4"])?.url
+        /** A small one that moves, to show in the picker; smaller still if it's to be `light`, on mobile data. */
+        fun moving(light: Boolean): String? = (if (light) formats["nanogif"] ?: formats["tinygif"] else formats["tinygif"] ?: formats["nanogif"])?.url
 
         /** A still of it, for while that loads. */
         val still: String? get() = (formats["tinygifpreview"] ?: formats["preview"])?.url

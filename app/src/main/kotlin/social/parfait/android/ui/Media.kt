@@ -170,6 +170,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import social.parfait.kit.Draft
 import social.parfait.kit.Embed
 import social.parfait.kit.Gif
 import social.parfait.kit.Http
@@ -383,7 +384,7 @@ private fun Player.start() {
 }
 
 /** Whether what's loaded is paid for by how much it is: mobile data, or someone's hotspot. */
-private fun Context.isMetered(): Boolean = getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+internal fun Context.isMetered(): Boolean = getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true
 
 /**
  * A player for something in a post, silent and looping: one that fails partway through is made ready again, with
@@ -441,6 +442,13 @@ private fun settled(what: Any): Boolean {
 /** Whether videos and GIFs play by themselves: not where the phone's set to take animations away. */
 private fun autoplays(context: Context): Boolean =
     Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+
+/** The same, and as chosen in Settings. */
+@Composable
+internal fun playByThemselves(): Boolean {
+    val context = LocalContext.current
+    return remember { autoplays(context) } && LocalStage.current?.autoplay != false
+}
 
 /** As large as fits in `room`, in the middle of it, at `ratio` (width over height). */
 private fun fitted(ratio: Double?, room: Rect): Rect {
@@ -1494,7 +1502,7 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
     val place = "video ${video.playlist}"
     var sound by remember { mutableStateOf(false) }
     val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val autoplay = remember { autoplays(context) } && (stage?.autoplay ?: true)
+    val autoplay = playByThemselves()
     val middle = LocalWindowInfo.current.containerSize.height / 2f
     // Its sound turned on, it's to be played, whether or not they play by themselves.
     var asked by remember { mutableStateOf(false) }
@@ -1586,14 +1594,10 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
     }
 }
 
-/**
- * A GIF, as the iOS app has it: it plays by itself, looping and silent, while it's on screen, and stops when scrolled
- * away; a tap pauses or plays it. It's the GIF's lighter video version that plays; one with none is shown still.
- */
+/** A GIF's lighter video version, looping and silent while it `plays`; its still until it's ready, loaded ahead if `early`. */
 @OptIn(UnstableApi::class)
 @Composable
-fun GifPost(gif: Gif, ratio: Float, still: @Composable () -> Unit) {
-    val movie = gif.video ?: return still()
+private fun LoopingMovie(movie: String, plays: Boolean, early: Boolean, contentScale: ContentScale, still: @Composable () -> Unit) {
     val context = LocalContext.current
     val held = remember(movie) { HeldPlayer { loopingPlayer(context, MediaItem.fromUri(movie), it) } }
     DisposableEffect(held) {
@@ -1602,17 +1606,41 @@ fun GifPost(gif: Gif, ratio: Float, still: @Composable () -> Unit) {
             held.letGo()
         }
     }
-    var shown by remember { mutableStateOf(false) }
-    val stage = LocalStage.current
-    var paused by remember { mutableStateOf(!autoplays(context) || stage?.autoplay == false) }
-    val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val plays = shown && !paused && resumed.isAtLeast(Lifecycle.State.RESUMED)
-    // Loaded ahead, or not, as a video is.
-    val early = !paused && !remember { context.isMetered() }
     var wanted by remember(held) { mutableStateOf(false) }
     LaunchedEffect(held, early, plays) { if (early || plays) wanted = true }
     val ready = settled(held) && wanted
     LaunchedEffect(plays, ready) { if (ready) { if (plays) held.player.start() else held.player.pause() } }
+    if (!ready) still() else ContentFrame(
+        held.player, Modifier.fillMaxSize(), surfaceType = SURFACE_TYPE_TEXTURE_VIEW, contentScale = contentScale, keepContentOnReset = true,
+    ) { still() }
+}
+
+/** A GIF chosen for a post, moving as it will there, as the iOS app has it; its still where things don't play by themselves. */
+@Composable
+internal fun DraftGif(gif: Draft.Gif, modifier: Modifier = Modifier, contentScale: ContentScale = ContentScale.Crop) {
+    val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val still = @Composable { AsyncImage(gif.still, null, Modifier.fillMaxSize(), contentScale = contentScale) }
+    val movie = gif.video?.takeIf { playByThemselves() }
+    Box(modifier.semantics { contentDescription = gif.alt.ifBlank { gif.title } }) {
+        if (movie == null) still() else LoopingMovie(movie, plays = resumed.isAtLeast(Lifecycle.State.RESUMED), early = true, contentScale, still)
+    }
+}
+
+/**
+ * A GIF, as the iOS app has it: it plays by itself, looping and silent, while it's on screen, and stops when scrolled
+ * away; a tap pauses or plays it. It's the GIF's lighter video version that plays; one with none is shown still.
+ */
+@Composable
+fun GifPost(gif: Gif, ratio: Float, still: @Composable () -> Unit) {
+    val movie = gif.video ?: return still()
+    val context = LocalContext.current
+    var shown by remember { mutableStateOf(false) }
+    val byItself = playByThemselves()
+    var paused by remember { mutableStateOf(!byItself) }
+    val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val plays = shown && !paused && resumed.isAtLeast(Lifecycle.State.RESUMED)
+    // Loaded ahead, or not, as a video is.
+    val early = !paused && !remember { context.isMetered() }
     val colors = Parfait.colors
     Box(
         Modifier
@@ -1625,11 +1653,9 @@ fun GifPost(gif: Gif, ratio: Float, still: @Composable () -> Unit) {
             .semantics { contentDescription = gif.alt.ifBlank { "GIF" } }
             .clickable(onClickLabel = if (plays) "Pause" else "Play") { paused = !paused },
     ) {
-        val poster = @Composable { AsyncImage(gif.poster ?: gif.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        if (!ready) poster() else ContentFrame(
-            held.player, Modifier.fillMaxSize(), surfaceType = SURFACE_TYPE_TEXTURE_VIEW, contentScale = ContentScale.Crop,
-            keepContentOnReset = true,
-        ) { poster() }
+        LoopingMovie(movie, plays, early, ContentScale.Crop) {
+            AsyncImage(gif.poster ?: gif.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
         Text(
             "GIF",
             Modifier.align(Alignment.BottomStart).padding(8.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp))

@@ -172,13 +172,14 @@ class MediaWritingTest {
             "preview": { "url": "https://static.klipy.com/ii/abc/cat-still.jpg", "dims": [480, 270] },
             "mp4": { "url": "https://static.klipy.com/ii/abc/cat-video.mp4", "dims": [480, 270] },
             "webm": { "url": "https://static.klipy.com/ii/abc/cat-web.webm", "dims": [480, 270] },
-            "nanomp4": { "url": "https://static.klipy.com/ii/abc/cat-nano.mp4", "dims": [120, 68] } } }
+            "tinygif": { "url": "https://static.klipy.com/ii/abc/cat-tiny.gif", "dims": [220, 124] },
+            "nanogif": { "url": "https://static.klipy.com/ii/abc/cat-nano.gif", "dims": [120, 68] } } }
     """
 
     @Test
     fun aChosenGifLinksAsBlueskysAppMakesItAndReadsBackAsAGif() {
         val found = Gifs.Result.read(ParfaitJson.parseToJsonElement(result) as JsonObject)
-        assertTrue(found.preview!!.endsWith("cat-nano.mp4"))
+        assertTrue(found.moving(light = false)!!.endsWith("cat-tiny.gif") && found.moving(light = true)!!.endsWith("cat-nano.gif"))
         val gif = assertNotNull(Draft.Gif.of(found))
         assertEquals("https://static.klipy.com/ii/abc/cat-gif.gif?hh=270&ww=480&mp4=cat-video&webm=cat-web", gif.uri)
         assertEquals("A cat waving", gif.title)
