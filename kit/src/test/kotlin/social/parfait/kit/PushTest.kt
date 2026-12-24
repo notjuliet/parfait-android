@@ -106,7 +106,7 @@ class PushTest {
         return XrpcClient(Recorder { request ->
             200 to when (request.nsid) {
                 "app.bsky.notification.listNotifications" -> {
-                    assertEquals(listOf("reasons" to pushed.reason, "limit" to "30"), request.query)
+                    assertEquals(listOf("reasons" to pushed.reason, "limit" to "100"), request.query)
                     val one = """{"uri":"${pushed.uri}","reason":"${pushed.reason}","author":$dave,"reasonSubject":"at://$ME/app.bsky.feed.post/mine"}"""
                     """{"notifications":[${if (++times >= from) one else ""}]}"""
                 }

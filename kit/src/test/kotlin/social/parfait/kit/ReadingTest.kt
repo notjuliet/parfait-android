@@ -244,6 +244,7 @@ class FeedInteractionTest {
         val replies = XrpcClient(server).authorFeed("did:plc:a", AuthorSection.REPLIES)
         assertEquals(listOf("mine"), replies.feed.map { it.post.record.text })
         assertEquals("posts_with_replies", server.sent[0].query.toMap()["filter"])
+        assertEquals("false", server.sent[0].query.toMap()["includePins"])
         val posts = XrpcClient(server).authorFeed("did:plc:a", AuthorSection.POSTS)
         assertEquals(2, posts.feed.size)
         assertEquals("true", server.sent[1].query.toMap()["includePins"])

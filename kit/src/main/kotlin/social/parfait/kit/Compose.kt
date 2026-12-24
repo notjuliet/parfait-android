@@ -356,7 +356,8 @@ object Compose {
         return marks
     }
 
-    private val typingMention = pattern("(?:^|[\\s(])@([a-z0-9.-]*)$", Pattern.CASE_INSENSITIVE)
+    // Letters of any kind, though a handle has only plain ones: people are looked for by their names as well.
+    private val typingMention = pattern("(?:^|[\\s(])@([\\p{L}\\p{M}\\p{N}.-]*)$")
 
     /** The @handle being typed just before the caret, if any: what mention suggestions look for. */
     fun mentionBeingTyped(text: String, caret: Int): Pair<String, Int>? {

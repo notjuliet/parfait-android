@@ -26,7 +26,8 @@ enum class AuthorSection(internal val filter: String) {
 /** A section of someone's posts, as their profile lists them. */
 suspend fun XrpcClient.authorFeed(actor: String, section: AuthorSection, cursor: String? = null, limit: Int = 30): FeedPage {
     if (section == AuthorSection.LIKES) return likes(actor, cursor, limit)
-    val page = authorFeed(actor, section.filter, cursor, limit)
+    // Their pinned post leads their posts alone.
+    val page = authorFeed(actor, section.filter, cursor, limit, pins = section == AuthorSection.POSTS && cursor == null)
     // Replies is what they've written: not their reposts, which Bluesky's list for it has too.
     if (section != AuthorSection.REPLIES) return page
     return page.copy(feed = page.feed.filter { it.reason !is FeedViewPost.Reason.Repost })

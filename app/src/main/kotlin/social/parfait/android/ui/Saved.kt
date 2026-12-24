@@ -47,6 +47,7 @@ import social.parfait.kit.FeedTuning
 import social.parfait.kit.ListInfo
 import social.parfait.kit.PackLimits
 import social.parfait.kit.PostView
+import social.parfait.kit.ProfileBasic
 import social.parfait.kit.Route
 import social.parfait.kit.SavedFeed
 import social.parfait.kit.StarterPack
@@ -500,7 +501,7 @@ fun StarterPackScreen(state: StarterPackState, page: String, actions: PostAction
 private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostActions, line: Boolean = true) {
     val account = actions.account
     val colors = Parfait.colors
-    var asking by remember { mutableStateOf<List<String>?>(null) }
+    var asking by remember { mutableStateOf<List<ProfileBasic>?>(null) }
     var following by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
     // How many people it brings: its feeds are a section of their own.
@@ -533,7 +534,7 @@ private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostA
                         actions.say("Couldn't read who's in it")
                         return@act
                     }
-                    asking = everyone.filter { it.did != account.did && it.viewer?.following == null && it.viewer?.blocking == null && it.viewer?.blockedBy != true }.map { it.did }
+                    asking = everyone.filter { it.did != account.did && it.viewer?.following == null && it.viewer?.blocking == null && it.viewer?.blockedBy != true }
                 }
             }
         }
@@ -549,10 +550,11 @@ private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostA
                     val did = account.viewer ?: return@TextButton
                     following = true
                     actions.model.act {
-                        val made = quietly { account.client.followAll(left, did) }
+                        val made = quietly { account.client.followAll(left.map { it.did }, did) }
                         following = false
                         if (made == null) return@act actions.say("Couldn't follow them")
                         // Those Bluesky took: the rest, a few at a time, can be refused.
+                        account.interactions.followed(left, made)
                         done = made.size == left.size
                         actions.say(if (done) "Followed ${made.size} ${if (made.size == 1) "person" else "people"}" else "Followed ${made.size} of ${left.size} people")
                         state.people()?.refresh(account)

@@ -11,8 +11,13 @@ import android.view.inspector.WindowInspector
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -49,7 +54,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -80,6 +89,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -92,14 +102,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -122,6 +138,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import java.util.UUID
@@ -147,8 +164,6 @@ import social.parfait.kit.Span
 import social.parfait.kit.Trackers
 import social.parfait.kit.VideoCaptions
 import social.parfait.kit.of
-import social.parfait.kit.post
-import social.parfait.kit.posts
 import social.parfait.kit.quietly
 import social.parfait.kit.saveDefaultInteraction
 import social.parfait.kit.suggestPeople
@@ -339,11 +354,15 @@ fun WritingBar(
         ) {
             itemsIndexed(parts, key = { _, part -> part.id }) { index, part ->
                 InterceptPlatformTextInput(picking) {
-                    PartEditor(writer, part, index, parts.size, account, describe = { picture -> asking = Pending.Describe(part.id, picture) }, bubble = true)
+                    PartEditor(writer, part, index, parts.size, account, describe = { picture -> asking = Pending.Describe(part.id, picture) })
                 }
             }
         }
-        Suggestions(writer.field(writer.focused), writer.account)
+        // On a phone on its side, its keyboard up, there's no room for people as well as the buttons: in their place, till one's picked.
+        val tight = most < 110.dp
+        var suggested by remember { mutableStateOf(false) }
+        Suggestions(writer.field(writer.focused), writer.account, onlyPeople = tight) { suggested = it }
+        if (tight && suggested) return@Column
         // The formatting in the tools' place, asked for, or once there are words picked out by hand to have it.
         val typedIn = writer.field(writer.focused)
         val picked = picking.byHand(typedIn)
@@ -395,7 +414,8 @@ fun WritingBar(
             // again, right here, what's written going with it. In what room the buttons leave, however long the handle.
             val who: @Composable () -> Unit = {
                 var choosing by remember { mutableStateOf(false) }
-                val switchable = others.isNotEmpty() && !writer.going
+                // Not while pictures are being made ready: they're put with it as who it's from now.
+                val switchable = others.isNotEmpty() && !writer.going && !writer.preparingAny
                 Box(Modifier.weight(1f), contentAlignment = if (leftHanded) Alignment.CenterEnd else Alignment.CenterStart) {
                     Row(
                         Modifier.clip(CircleShape)
@@ -478,16 +498,14 @@ fun WritingBar(
 private fun Modifier.still(on: Boolean): Modifier = if (!on) this else alpha(0.55f).untouched(true)
 
 /**
- * One post of what's being written: the account's picture, joined to the next post's by the thread's line; its field,
- * its links and mentions in gold as they're typed and its formatting shown as it's meant; and under it what it goes
- * out with, each with its cross.
+ * One post of what's being written, a bubble, ringed in gold in a thread while it's the one typed in: its field, its links
+ * and mentions in gold as they're typed and its formatting shown as it's meant; and under it what it goes out with, each
+ * with its cross.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PartEditor(
     writer: Writer, part: Draft, index: Int, count: Int, account: AccountContext, describe: (picture: String?) -> Unit,
-    /** In the reply bar: a bubble, the words its whole width; in a thread, ringed in gold while it's the one typed in. */
-    bubble: Boolean = false,
 ) {
     val colors = Parfait.colors
     val typedIn = writer.focused == part.id
@@ -517,26 +535,10 @@ private fun PartEditor(
     }
     val bubbleShape = RoundedCornerShape(20.dp)
     Row(
-        if (bubble) {
-            Modifier.fillMaxWidth().clip(bubbleShape).background(colors.ink.copy(alpha = 0.05f))
-                .border(if (typedIn && count > 1) 1.5.dp else 1.dp, if (typedIn && count > 1) colors.gold else colors.line, bubbleShape)
-                .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 8.dp)
-        } else {
-            Modifier.fillMaxWidth()
-                .drawBehind {
-                    // The thread's line, from this post's picture down to the next one's.
-                    if (index < count - 1) {
-                        val x = (16 + PostSize.AVATAR / 2).dp.toPx()
-                        drawLine(colors.line, Offset(x, (12 + PostSize.AVATAR + 4).dp.toPx()), Offset(x, size.height + 8.dp.toPx()), 2.dp.toPx())
-                    }
-                }
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)
-        },
+        Modifier.fillMaxWidth().clip(bubbleShape).background(colors.ink.copy(alpha = 0.05f))
+            .border(if (typedIn && count > 1) 1.5.dp else 1.dp, if (typedIn && count > 1) colors.gold else colors.line, bubbleShape)
+            .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 8.dp),
     ) {
-        if (!bubble) {
-            Avatar(account.profile?.avatar, PostSize.AVATAR)
-            Spacer(Modifier.width(PostSize.GAP.dp))
-        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val context = LocalContext.current
             BasicTextField(
@@ -554,7 +556,7 @@ private fun PartEditor(
                         }
                         rest
                     }
-                    .heightIn(min = if (bubble) 32.dp else if (count == 1 && part.images.isEmpty() && part.video == null && part.gif == null && part.quote == null) 120.dp else 40.dp)
+                    .heightIn(min = 32.dp)
                     .padding(top = 8.dp)
                     .focusRequester(focus).onFocusChanged { if (it.isFocused) writer.focused = part.id }
                     // Times with their zone, as they'll be shown in each reader's own time once it's posted.
@@ -919,34 +921,103 @@ private fun CardDraft(card: LinkCard) {
     }
 }
 
-/** People to mention, over the toolbar, as an @handle's typed: looked for a moment after the last letter, not at every one. */
+/** What stands over the toolbar while someone's being mentioned: people, that they're slow in coming, or that there are none to be had. */
+private enum class Suggesting { NOTHING, PEOPLE, SLOWLY, NO_ONE, FAILED }
+
+/**
+ * People to mention, over the toolbar, as an @handle's typed: looked for a moment after the last letter, not at every one,
+ * those already here staying meanwhile. With none here, it's said that they're looked for once that takes a while, that
+ * there's no one, or that they couldn't be had: nothing at all reads as if there were no mentioning anyone. With no room to
+ * spare, `onlyPeople`; and told of whether there are some.
+ */
 @Composable
-internal fun Suggestions(field: TextFieldState, account: AccountContext) {
+internal fun Suggestions(field: TextFieldState, account: AccountContext, onlyPeople: Boolean = false, shown: (Boolean) -> Unit = {}) {
     val colors = Parfait.colors
+    val style = MaterialTheme.typography.bodyMedium
     var people by remember { mutableStateOf<List<ProfileBasic>>(emptyList()) }
+    var standing by remember { mutableStateOf(Suggesting.NOTHING) }
+    var tries by remember { mutableIntStateOf(0) }
+    val list = rememberLazyListState()
     val typed = field.mentionTyped()?.first
-    LaunchedEffect(typed) {
+    LaunchedEffect(typed, tries) {
         if (typed.isNullOrEmpty()) {
-            people = emptyList()
+            standing = Suggesting.NOTHING
             return@LaunchedEffect
         }
+        val slow = launch {
+            delay(800)
+            if (standing != Suggesting.PEOPLE) standing = Suggesting.SLOWLY
+        }
         delay(200)
-        people = quietly { account.client.suggestPeople(typed) }.orEmpty()
+        val found = quietly { account.client.suggestPeople(typed) }?.distinctBy { it.did }
+        slow.cancel()
+        if (!found.isNullOrEmpty()) {
+            people = found
+            list.requestScrollToItem(0)
+        }
+        standing = when {
+            !found.isNullOrEmpty() -> Suggesting.PEOPLE
+            found == null -> if (standing == Suggesting.PEOPLE) standing else Suggesting.FAILED
+            // A whole handle, written out, is mentioned found here or not.
+            '.' in typed -> Suggesting.NOTHING
+            else -> Suggesting.NO_ONE
+        }
     }
-    if (typed == null || people.isEmpty()) return
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        for (who in people) {
-            Row(
-                Modifier.clip(CircleShape).background(colors.raised).clickable { field.mention(who) }.padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    // Gone as soon as there's no one being mentioned, the last of them drawn as they go.
+    val stands = if (typed.isNullOrEmpty() || onlyPeople && standing != Suggesting.PEOPLE) Suggesting.NOTHING else standing
+    val tell by rememberUpdatedState(shown)
+    LaunchedEffect(stands) { tell(stands == Suggesting.PEOPLE) }
+    AnimatedContent(
+        stands,
+        transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) using SizeTransform { _, _ -> tween(180) } },
+        contentAlignment = Alignment.CenterStart, label = "people",
+    ) { now ->
+        // The words where the field's are, all as tall as the people, so nothing moves from one to another.
+        val row = Modifier.fillMaxWidth().heightIn(min = 60.dp)
+        val words = Modifier.padding(horizontal = 22.dp)
+        when (now) {
+            Suggesting.NOTHING -> Spacer(Modifier.fillMaxWidth())
+            Suggesting.SLOWLY -> Row(row.then(words), verticalAlignment = Alignment.CenterVertically) { Waiting(size = 26.dp) }
+            Suggesting.NO_ONE -> Row(row.then(words), verticalAlignment = Alignment.CenterVertically) { Text("No one found", style = style, color = colors.faint) }
+            Suggesting.FAILED -> Row(row.clickable { tries++ }.then(words), verticalAlignment = Alignment.CenterVertically) {
+                Text("Couldn't look anyone up. ", style = style, color = colors.faint)
+                Text("Try again", style = style, color = colors.goldInk)
+            }
+            Suggesting.PEOPLE -> LazyRow(
+                row.fadedEnds(list), state = list, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                PersonPicture(who, 24)
-                Column {
-                    NameAndHandle(who, MaterialTheme.typography.labelLarge, MaterialTheme.typography.labelSmall)
-                }
+                items(people, key = { it.did }) { who -> Mentionable(who, Modifier.animateItem()) { field.mention(who) } }
             }
         }
     }
+}
+
+/** Someone to mention, tapped: their picture, name and handle, as a post has them. */
+@Composable
+private fun Mentionable(who: ProfileBasic, modifier: Modifier, pick: () -> Unit) {
+    val type = MaterialTheme.typography
+    Row(
+        modifier.heightIn(min = 48.dp).clip(CircleShape).background(Parfait.colors.ink.copy(alpha = 0.06f)).clickable(onClickLabel = "Mention", onClick = pick)
+            .padding(start = 7.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        PersonPicture(who, 34)
+        Column(Modifier.widthIn(max = 190.dp)) {
+            NameAndHandle(who, type.titleMedium.copy(fontSize = 15.sp, lineHeight = 19.sp), type.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp))
+        }
+    }
+}
+
+/** A row that slides, fading at an end there's more past, rather than cut short there. */
+private fun Modifier.fadedEnds(list: LazyListState): Modifier = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+    drawContent()
+    val soft = 28.dp.toPx()
+    if (list.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), 0f, soft), size = Size(soft, size.height), blendMode = BlendMode.DstIn)
+    if (list.canScrollForward) drawRect(
+        Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), size.width - soft, size.width),
+        Offset(size.width - soft, 0f), Size(soft, size.height), blendMode = BlendMode.DstIn,
+    )
 }
 
 /**

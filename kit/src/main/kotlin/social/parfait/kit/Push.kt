@@ -174,7 +174,7 @@ data class PushStory(
  * its author being muted, or the account's settings hide it (a muted word, say).
  *
  * A push can come before Bluesky has the notification listed, so it's looked for again a moment later, `waits` seconds
- * apart: some take several.
+ * apart: some take several. Among as many as Bluesky gives at once, as many can come together to a busy post.
  *
  * @param moderation The account's settings, asked for meanwhile.
  */
@@ -182,7 +182,7 @@ suspend fun XrpcClient.story(
     of: PushedNotification, waits: List<Int> = listOf(1, 2, 3, 4, 5, 10), moderation: suspend () -> ModerationOptions,
 ): PushStory? = coroutineScope {
     val settings = async { moderation() }
-    suspend fun look() = query("app.bsky.notification.listNotifications", "reasons" to of.reason, "limit" to 30)
+    suspend fun look() = query("app.bsky.notification.listNotifications", "reasons" to of.reason, "limit" to 100)
         .arr("notifications")?.mapNotNull { it.asObject() }?.firstOrNull { it.str("uri") == of.uri }
 
     var listed = look()

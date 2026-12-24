@@ -27,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.coroutines.cancellation.CancellationException
@@ -38,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import social.parfait.android.AccountContext
+import social.parfait.android.AppModel
 import social.parfait.android.trouble
 import social.parfait.kit.PostLanguages
 import social.parfait.kit.PostModeration
@@ -55,11 +55,15 @@ class ReaderState(val uri: String) {
         private set
     val list = LazyListState()
 
+    /** Being translated, all of it, and whether some of it couldn't be: carried on while its top's scrolled away. */
+    var translating by mutableStateOf(false)
+    var untranslated by mutableStateOf(false)
+
     suspend fun load(account: AccountContext) {
         refreshing = posts != null
+        failure = null
         try {
             posts = account.client.ownThread(uri)
-            failure = null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -118,7 +122,7 @@ fun ReaderScreen(state: ReaderState, actions: PostActions, interactions: Interac
                         Text(Ago.full(first.record.createdAt ?: first.indexedAt), style = type.bodyMedium, color = colors.faint)
                         // The thread translated as a whole, from one Translate, rather than one under every post: in
                         // place, until Show original.
-                        ThreadTranslation(posts, actions.model.translations)
+                        ThreadTranslation(state, posts, actions.model)
                     }
                 }
             }
@@ -187,12 +191,10 @@ private fun ReadingPost(given: PostView, actions: PostActions, interactions: Int
  * go, read as one text; whatever didn't come back, a post at a time, a few at once.
  */
 @Composable
-private fun ThreadTranslation(posts: List<PostView>, translations: Translations) {
+private fun ThreadTranslation(state: ReaderState, posts: List<PostView>, model: AppModel) {
+    val translations = model.translations
     val colors = Parfait.colors
     val style = MaterialTheme.typography.bodyMedium
-    val scope = rememberCoroutineScope()
-    var translating by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
     // Its posts in a language you don't read, with words to translate.
     val foreign = posts.filter { translations.offered(it.record.text, it.record.langs) }
     if (foreign.isEmpty()) return
@@ -205,22 +207,22 @@ private fun ThreadTranslation(posts: List<PostView>, translations: Translations)
             Text(if (from != null) "Translated from $from" else "Translated", style = style, color = colors.faint)
             Text("Show original", Modifier.padding(start = 6.dp).clickable { translations.show(uris, translated = false) }, style = style, color = colors.goldInk)
         }
-        translating -> Text("Translating…", style = style, color = colors.faint)
+        state.translating -> Text("Translating…", style = style, color = colors.faint)
         else -> Text(
-            if (failed) "Couldn't translate. Try again" else "Translate",
+            if (state.untranslated) "Couldn't translate. Try again" else "Translate",
             Modifier.clickable {
-                translating = true
-                failed = false
-                scope.launch {
+                state.translating = true
+                state.untranslated = false
+                model.act {
                     try {
                         if (foreign.any { !translations.has(it.uri) }) translations.fetchThread(posts.first().uri)
                         val left = foreign.filter { !translations.has(it.uri) }
                         val few = Semaphore(3)
                         coroutineScope { left.map { post -> async { few.withPermit { translations.fetch(post.uri) } } }.awaitAll() }
                         // Shown translated if every post was; else Try again.
-                        if (foreign.all { translations.has(it.uri) }) translations.show(uris, translated = true) else failed = true
+                        if (foreign.all { translations.has(it.uri) }) translations.show(uris, translated = true) else state.untranslated = true
                     } finally {
-                        translating = false
+                        state.translating = false
                     }
                 }
             },

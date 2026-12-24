@@ -20,7 +20,6 @@ import androidx.compose.ui.text.TextRange
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Instant
-import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Deferred
@@ -61,7 +60,6 @@ import social.parfait.kit.Span
 import social.parfait.kit.ThreadPart
 import social.parfait.kit.VideoCaptions
 import social.parfait.kit.didOf
-import social.parfait.kit.of
 import social.parfait.kit.post
 import social.parfait.kit.postOnce
 import social.parfait.kit.posted
@@ -264,17 +262,20 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
     }
 
     private suspend fun add(context: Context, part: String, picked: List<Uri>) {
-        val moves = picked.firstOrNull { (context.contentResolver.getType(it) ?: "").let { kind -> kind.startsWith("video/") || kind == "image/gif" } }
+        fun isGif(uri: Uri) = context.contentResolver.getType(uri) == "image/gif"
+        val (moving, pictures) = picked.partition { isGif(it) || context.contentResolver.getType(it).orEmpty().startsWith("video/") }
         val draft = draft(part) ?: return
         val bare = draft.images.isEmpty() && draft.video == null && draft.gif == null && preparing(part) == 0
-        if (moves != null && (bare || picked.size == 1)) {
+        moving.firstOrNull()?.let { moves ->
             // A GIF goes as a video, as Bluesky's own app sends one, so it moves.
-            val gif = context.contentResolver.getType(moves) == "image/gif"
-            if (bare) addVideo(part, gif) { into -> if (gif) context.keepGif(moves, into) else context.keepVideo(moves, into) }
-            else error = if (gif) "A post can have one GIF, or pictures, not both." else "A post has pictures or one video, not both."
-            return
+            val gif = isGif(moves)
+            // Picked with others, or put beside some: the pictures go in, or the first of several.
+            if (!bare || picked.size > 1) error = if (gif) "A post can have one GIF, or pictures, not both." else "A post has pictures or one video, not both."
+            if (pictures.isEmpty()) {
+                if (bare) addVideo(part, gif) { into -> if (gif) context.keepGif(moves, into) else context.keepVideo(moves, into) }
+                return
+            }
         }
-        val pictures = picked.filter { !(context.contentResolver.getType(it) ?: "").startsWith("video/") }
         val room = maxOf(0, draft.roomForImages - preparing(part))
         if (pictures.size > room) error = "A post takes up to ${ImageLimits.MAX_COUNT} pictures."
         // One at a time: each is held whole while it's made ready.
@@ -595,7 +596,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
 
     /** What it's written in: as chosen for it, else the account's own default, else as the last post was, else the phone's language. */
     fun langs(): List<String> = first?.langs?.takeIf { it.isNotEmpty() } ?: model.startLangs(account.did)
-        ?: model.lastLangs.takeIf { it.isNotEmpty() } ?: listOf(Locale.getDefault().language)
+        ?: model.lastLangs.takeIf { it.isNotEmpty() } ?: listOf(Translations.phoneLang)
 
     // Sending
 

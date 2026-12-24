@@ -73,8 +73,13 @@ class PushJob : JobService() {
             fun job(urgent: Boolean) = JobInfo.Builder((pushed.recipient + pushed.uri).hashCode(), ComponentName(context, PushJob::class.java))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setExpedited(urgent)
                 .setExtras(PersistableBundle().apply { putString(PUSHED, pushed.json) }).build()
-            // Too many lately for one more to be hurried: as soon as Android will.
-            if (scheduler.schedule(job(urgent = true)) != JobScheduler.RESULT_SUCCESS) scheduler.schedule(job(urgent = false))
+            try {
+                // Too many lately for one more to be hurried: as soon as Android will.
+                if (scheduler.schedule(job(urgent = true)) != JobScheduler.RESULT_SUCCESS) scheduler.schedule(job(urgent = false))
+            } catch (full: IllegalStateException) {
+                // As many waiting as Android lets one app have: this one's only in the list.
+                Log.w("parfait", "push not taken", full)
+            }
         }
     }
 }

@@ -75,6 +75,9 @@ internal fun json(vararg fields: Pair<String, Any?>): JsonObject = JsonObject(
     fields.mapNotNull { (key, value) -> value?.let { key to toJson(it) } }.toMap()
 )
 
+/** With a field set, or taken out where it's null. */
+internal fun JsonObject.setting(key: String, value: JsonElement?): JsonObject = if (value == null) JsonObject(this - key) else JsonObject(this + (key to value))
+
 internal fun toJson(value: Any?): JsonElement = when (value) {
     null -> JsonNull
     is JsonElement -> value

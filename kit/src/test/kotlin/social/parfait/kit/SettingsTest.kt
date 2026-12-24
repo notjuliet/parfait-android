@@ -251,6 +251,30 @@ class PreferenceWritingTest {
     }
 
     @Test
+    fun aLabelsOlderNameIsChangedWithIt() = runTest {
+        fun kept(label: String, visibility: String) = json("\$type" to "app.bsky.actor.defs#contentLabelPref", "label" to label, "visibility" to visibility)
+        val repo = FakeRepo(listOf(kept("nsfw", "hide"), kept("gore", "warn")))
+        fun now() = AccountPreferences.read(json("preferences" to repo.preferences)).moderation.globalLabelPreferences
+        // Chosen under the older name alone, it counts.
+        assertEquals(LabelPreference.HIDE, now()["porn"])
+        repo.client.setVisibility(LabelPreference.IGNORE, "porn")
+        assertEquals(LabelPreference.IGNORE, now()["porn"])
+        // As Bluesky's own app goes by the older one; one that isn't there isn't made.
+        assertEquals("ignore", repo.preferences.first { it.str("label") == "nsfw" }.str("visibility"))
+        assertEquals("warn", repo.preferences.first { it.str("label") == "gore" }.str("visibility"))
+        repo.client.setVisibility(LabelPreference.HIDE, "sexual")
+        assertTrue(repo.preferences.none { it.str("label") == "suggestive" })
+    }
+
+    @Test
+    fun aRecordMadeIsRefusedIfTheresOneByThen() = runTest {
+        val repo = FakeRepo()
+        repo.client.hideReply("at://did:plc:b/app.bsky.feed.post/r", "at://did:plc:me/app.bsky.feed.post/p", hidden = true, "did:plc:me")
+        val written = repo.asked.last { it.nsid == "com.atproto.repo.putRecord" }.body!!.decodeToString()
+        assertTrue("\"swapRecord\":null" in written)
+    }
+
+    @Test
     fun mutedWordsLabelsAndLabelersAreWrittenWithTheRestKept() = runTest {
         val unknown = pref("\$type" to "app.bsky.actor.defs#somethingNew", "keep" to "me")
         val repo = FakeRepo(listOf(unknown))

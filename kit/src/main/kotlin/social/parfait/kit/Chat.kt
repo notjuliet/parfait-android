@@ -264,7 +264,7 @@ suspend fun XrpcClient.send(text: String, convo: String, answering: String? = nu
         "embed" to post?.let { json("\$type" to "app.bsky.embed.record", "record" to it.json) },
         "replyTo" to answering?.let { json("messageId" to it) },
     )
-    return ChatMessage.read(procedure("chat.bsky.convo.sendMessage", json("convoId" to convo, "message" to message)))
+    return ChatMessage.read(procedure("chat.bsky.convo.sendMessage", json("convoId" to convo, "message" to message), once = true))
 }
 
 /** A message being sent, and what tells it from the others should it have gone though no answer came for it. */

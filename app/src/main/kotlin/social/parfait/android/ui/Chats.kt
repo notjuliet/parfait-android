@@ -37,10 +37,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -94,19 +92,12 @@ import social.parfait.kit.ChatLayout
 import social.parfait.kit.ChatMessage
 import social.parfait.kit.ProfileBasic
 import social.parfait.kit.Route
+import social.parfait.kit.Text as Characters
 import social.parfait.kit.XrpcClient
 import social.parfait.kit.XrpcError
-import social.parfait.kit.accept
-import social.parfait.kit.conversation
 import social.parfait.kit.conversationWith
-import social.parfait.kit.conversations
 import social.parfait.kit.groupMembers
-import social.parfait.kit.leave
-import social.parfait.kit.messages
-import social.parfait.kit.posts
 import social.parfait.kit.quietly
-import social.parfait.kit.react
-import social.parfait.kit.send
 import social.parfait.kit.suggestPeople
 
 // The list
@@ -750,8 +741,8 @@ fun ChatBar(state: ConversationState, actions: PostActions, back: () -> Unit) {
         state.lookUpLinked()
     }
     Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        // What went wrong, over the field, where the messages already shown would otherwise hide it, as the iOS app has it.
-        state.failure?.takeIf { state.messages.isNotEmpty() }?.let {
+        // What went wrong, over the field, as the iOS app has it; one that couldn't be loaded says so in its page's middle.
+        state.failure?.takeIf { state.convo != null }?.let {
             Text(it, Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk)
         }
         Row(verticalAlignment = Alignment.Bottom) {
@@ -790,7 +781,6 @@ fun ChatBar(state: ConversationState, actions: PostActions, back: () -> Unit) {
                     BasicTextField(
                         state.box,
                         Modifier.weight(1f).padding(vertical = 10.dp),
-                        inputTransformation = InputTransformation.maxLengthTrim(1000),
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.ink),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
@@ -802,7 +792,10 @@ fun ChatBar(state: ConversationState, actions: PostActions, back: () -> Unit) {
                             }
                         },
                     )
-                    val ready = state.typed.isNotBlank()
+                    // More than Bluesky takes, how much more is said, and it isn't sent: never cut short, as what's pasted would be.
+                    val over = remember(state.typed) { Characters.count(state.typed.trim()) - ConversationState.MOST }
+                    if (over > 0) Text("-$over", Modifier.padding(start = 8.dp, bottom = 13.dp), style = MaterialTheme.typography.labelMedium, color = colors.liveInk)
+                    val ready = state.typed.isNotBlank() && over <= 0
                     // Something to send: gold, filled, as it says it's ready; nothing yet, faint.
                     val fill by animateColorAsState(if (ready) colors.gold else Color.Transparent, label = "send")
                     Box(
@@ -838,7 +831,7 @@ private fun ReactingBar(state: ConversationState, message: ChatMessage, say: (St
         quietly { focus.requestFocus() }
         keyboard?.show()
     }
-    LaunchedEffect(catcher) {
+    LaunchedEffect(message.id) {
         snapshotFlow { catcher.text.toString() }.collect { typed ->
             if (typed.isEmpty()) return@collect
             val emoji = firstEmoji(typed)

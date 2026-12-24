@@ -67,7 +67,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.Instant
-import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -81,8 +80,6 @@ import social.parfait.kit.PostInteraction
 import social.parfait.kit.PostLanguages
 import social.parfait.kit.lists
 import social.parfait.kit.of
-import social.parfait.kit.post
-import social.parfait.kit.posts
 import social.parfait.kit.quietly
 
 /**
@@ -187,7 +184,7 @@ internal fun LanguageMenu(
         // Begun afresh each time it's opened.
         val field = rememberTextFieldState()
         val query = field.text.toString()
-        val likely = remember { (chosen + recent + Locale.getDefault().language + "en").distinct() }
+        val likely = remember { (chosen + recent + Translations.phoneLang + "en").distinct() }
         val shown = if (query.isBlank()) likely
         else PostLanguages.all.filter { (code, name) -> name.contains(query, true) || PostLanguages.name(code).contains(query, true) || code.equals(query, true) }.map { it.first }.take(30)
         MenuHeading("Written in")

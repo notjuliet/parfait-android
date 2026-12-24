@@ -3,7 +3,6 @@ package social.parfait.kit
 import java.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -84,7 +83,6 @@ internal suspend fun described(description: String, record: JsonObject): JsonObj
     return if (facets.isEmpty()) kept else kept.with("descriptionFacets" to JsonArray(facets.map { it.json }))
 }
 
-private fun JsonObject.setting(key: String, value: JsonElement?) = if (value == null) JsonObject(this - key) else JsonObject(this + (key to value))
 
 /** Makes a list; its address. */
 suspend fun XrpcClient.createList(draft: ListDraft, did: String): String {

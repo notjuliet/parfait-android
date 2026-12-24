@@ -163,8 +163,6 @@ suspend fun XrpcClient.storedProfile(did: String): StoredProfile =
     ownRecord("app.bsky.actor.profile", "self", did)?.let { StoredProfile(it.value, it.cid) }
         ?: StoredProfile(json("\$type" to "app.bsky.actor.profile"), null)
 
-private fun JsonObject.setting(key: String, value: JsonElement?) = if (value == null) JsonObject(this - key) else JsonObject(this + (key to value))
-
 /**
  * Saves an account's profile: new pictures sent first, then the record written back with everything else in it as it
  * was. Refused, with [ProfileChangedElsewhere], if it changed since it was read, rather than undoing that.
@@ -188,6 +186,8 @@ suspend fun XrpcClient.saveProfile(did: String, stored: StoredProfile, edits: Pr
     picture("banner", edits.banner, banner.await())
     // Links first, as the profile lists them by where they're saved; the single website from before links is one of them now, so it goes.
     edits.links?.let { (before, now) ->
+        // Looked at again before they're saved: refused after, the profile would be left listing links that have changed.
+        if (ownRecord("app.bsky.actor.profile", "self", did)?.cid != stored.cid) throw ProfileChangedElsewhere()
         val refs = writeLinks(did, before, now, http)
         record = record.setting("links", if (refs.isEmpty()) null else JsonArray(refs.map { it.json })).setting("website", null)
     }

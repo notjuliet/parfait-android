@@ -153,11 +153,14 @@ class Translations(private val keeping: Keeping) {
         /** A language as its code's first part, "pt" for "pt-BR", to tell one from another. */
         fun base(code: String): String = code.substringBefore('-').substringBefore('_').lowercase()
 
+        /** The phone's language. By its tag: Android's own code for a few (Hebrew, Indonesian, Yiddish) is one long out of use. */
+        val phoneLang: String get() = base(Locale.getDefault().toLanguageTag())
+
         /** The phone's languages, as their codes' first parts, each once: "en", "fr". */
         val phoneLangs: List<String>
             get() {
                 val all = LocaleList.getDefault()
-                return (0 until all.size()).map { base(all[it].language) }.distinct()
+                return (0 until all.size()).map { base(all[it].toLanguageTag()) }.distinct()
             }
     }
 }
@@ -211,7 +214,7 @@ class GeneratedAlt {
         asking[key] = true
         failed.remove(key)
         try {
-            texts[key] = AltText.describePosted(post, index, Locale.getDefault().language)
+            texts[key] = AltText.describePosted(post, index, Translations.phoneLang)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

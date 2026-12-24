@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -614,11 +613,11 @@ private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> 
                 }
             }
             Box(
-                Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = if (model.accounts.isEmpty()) "Sign in" else "Add an account", onClick = signIn),
+                Modifier.size(48.dp).clip(CircleShape).clickable(onClick = signIn),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(40.dp).background(colors.ink.copy(alpha = 0.06f), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Add, null, Modifier.size(24.dp), tint = colors.muted)
+                    Icon(Icons.Add, if (model.accounts.isEmpty()) "Sign in" else "Add an account", Modifier.size(24.dp), tint = colors.muted)
                 }
             }
         }

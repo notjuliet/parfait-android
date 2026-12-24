@@ -1,11 +1,6 @@
 package social.parfait.android.ui
 
 import android.os.SystemClock
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -66,7 +61,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -186,47 +180,25 @@ private object MarkColors {
     fun bottom(dark: Boolean) = Color(if (dark) 0xFFAC8622 else 0xFF996B00)
 }
 
-/** One whole wave of the mark while waiting, and the beat between one layer and the next: each rises a little after the one below. As the web's. */
-private const val WAVE_MS = 900
-private const val BEAT_MS = 120
+/** How long a refresh is shown waiting, at least. */
+private const val LEAST_WAIT_MS = 900
 
 /**
  * The mark built up a layer at a time from the bottom, each dropping into place as it comes, as far as `built` says (0 to
- * 1); waiting, each lifts and lands a beat after the one below, as the web's does while a page loads. As the iOS app's.
+ * 1). As the iOS app's.
  */
 @Composable
-fun RefreshMark(built: Float, waiting: Boolean, size: Dp = 22.dp) {
+fun RefreshMark(built: Float, size: Dp = 22.dp) {
     val dark = Parfait.colors.dark
     // The layers, bottom to top, in a 20-wide dot: where each sits, how tall it is. The outer two run past the dot's edge,
     // hidden by its round cut, so lifting never shows a sliver.
     val layers = listOf(Triple(14f, 8f, MarkColors.bottom(dark)), Triple(8f, 4f, MarkColors.middle(dark)), Triple(-2f, 8f, MarkColors.top(dark)))
-    val now = if (waiting) {
-        val wave = rememberInfiniteTransition("wave")
-        wave.animateFloat(0f, WAVE_MS.toFloat(), infiniteRepeatable(tween(WAVE_MS, easing = LinearEasing)), "now").value
-    } else {
-        0f
-    }
-
-    /** How far a layer is lifted just now while waiting: a little hop up and down in the first half of the wave, then still till the next. */
-    fun lift(index: Int): Float {
-        if (!waiting) return 0f
-        val phase = (now - index * BEAT_MS) / WAVE_MS
-        val t = phase - floor(phase)
-        val eased = { x: Float -> x * x * (3 - 2 * x) }
-        val up = when {
-            t < 0.25f -> eased(t / 0.25f)
-            t < 0.55f -> 1 - eased((t - 0.25f) / 0.3f)
-            else -> 0f
-        }
-        return -1.5f * up
-    }
-
     Canvas(Modifier.size(size).clip(CircleShape)) {
         val scale = this.size.width / 20f
         layers.forEachIndexed { index, (y, height, color) ->
             val shown = (built * layers.size - index).coerceIn(0f, 1f)
             if (shown <= 0f) return@forEachIndexed
-            val top = y * scale + (shown - 1) * 6 * scale + lift(index) * scale
+            val top = y * scale + (shown - 1) * 6 * scale
             drawRect(color.copy(alpha = shown), Offset(0f, top), Size(this.size.width, height * scale))
         }
     }
@@ -254,7 +226,7 @@ fun Refreshing(
     var top by remember { mutableIntStateOf(0) }
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    // A refresh begun here, shown waiting as long as a wave of the mark at least, so a quick one doesn't just flicker; or one begun elsewhere.
+    // A refresh begun here, shown waiting for a moment at least, so a quick one doesn't just flicker; or one begun elsewhere.
     var mine by remember { mutableStateOf(false) }
     val waiting = mine || refreshing
     fun start() {
@@ -264,7 +236,7 @@ fun Refreshing(
             val began = SystemClock.uptimeMillis()
             try {
                 refresh()
-                delay((WAVE_MS - (SystemClock.uptimeMillis() - began)).coerceAtLeast(0))
+                delay((LEAST_WAIT_MS - (SystemClock.uptimeMillis() - began)).coerceAtLeast(0))
             } finally {
                 mine = false
             }
@@ -327,7 +299,7 @@ fun WelcomeCard() {
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            RefreshMark(built = 1f, waiting = false, size = 36.dp)
+            RefreshMark(built = 1f, size = 36.dp)
             Column {
                 Text("Welcome to parfait", style = type.titleMedium, color = colors.ink)
                 Text("Bluesky, with tabs and alts", style = type.bodyMedium, color = colors.muted)

@@ -264,6 +264,8 @@ class Pushing(
             Log.w(TAG, "push not read: $error")
             null
         }
+        // Signed out of while it was read.
+        if (accounts().none { it.did == pushed.recipient }) return
         if (!onScreen) notices.show(pushed, story, account.profile?.handle?.takeIf { accounts().size > 1 })
         else if (story != null && pushed.kind?.isTalking == true) whenTalkedTo(pushed, story)
     }

@@ -276,6 +276,22 @@ class ProfileEditTest {
     }
 
     @Test
+    fun aProfileChangedElsewhereHasNoneOfItsLinksTouched() = runTest {
+        val repo = FakeRepo()
+        repo.records["app.bsky.actor.profile/self"] = read("""{ "displayName": "julie" }""")
+        val stored = repo.client.storedProfile("did:plc:me")
+        repo.client.saveProfile("did:plc:me", stored, ProfileEdits("julie, elsewhere", "", ""))
+        val link = SavedLink("at://did:plc:me/app.bsky.actor.link/k", "ck", json("url" to "https://a.example/"))
+        try {
+            repo.client.saveProfile("did:plc:me", stored, ProfileEdits("x", "", "", links = listOf(LinkRow(link.url, "", link)) to emptyList()))
+            kotlin.test.fail("saved over")
+        } catch (_: ProfileChangedElsewhere) {
+        }
+        assertTrue(repo.asked.none { it.nsid == "com.atproto.repo.applyWrites" })
+        assertEquals("julie, elsewhere", repo.record("app.bsky.actor.profile", "self")?.str("displayName"))
+    }
+
+    @Test
     fun aProfilePictureIsCutToItsShape() {
         // Wider than a banner: cut at its sides; taller than one: at its top and bottom.
         val wide = ProfilePicture.middle(4000.0, 1000.0, ProfilePicture.Kind.BANNER.shape)
@@ -439,6 +455,25 @@ class AccountSettingsTest {
         assertTrue(DPoPSender.wasReplayed(answer(401, "", """DPoP error="invalid_dpop_proof", error_description="DPoP proof replayed"""")))
         assertFalse(DPoPSender.wasReplayed(answer(401, """{"error":"use_dpop_nonce"}""")))
         assertFalse(DPoPSender.wasReplayed(answer(200, """{"message":"DPoP proof replayed"}""")))
+    }
+
+    @Test
+    fun aMessageThatGotThereIsntSentAgainByItself() = runTest {
+        // A server that's had it already, and would take it again under a new proof.
+        var asked = 0
+        val server = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val replayed = asked++ == 0
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(if (replayed) 401 else 200).message("")
+                .body(okhttp3.ResponseBody.Companion.run { (if (replayed) """{"error":"InvalidDPoPProof","message":"DPoP proof replayed"}""" else "{}").toResponseBody(null) }).build()
+        }.build()
+        val request = okhttp3.Request.Builder().url("https://pds.example/xrpc/x").build()
+        val sender = DPoPSender(DPoPKey.software(), server)
+        kotlin.test.assertFailsWith<java.io.IOException> { sender.send(request, "token", DPoPSender.Server.RESOURCE, once = true) }
+        assertEquals(1, asked)
+        // Anything else is: refused only for its proof.
+        asked = 0
+        assertEquals(200, sender.send(request, "token", DPoPSender.Server.RESOURCE).status)
+        assertEquals(2, asked)
     }
 
     @Test

@@ -43,8 +43,6 @@ data class Draft(
     val more: List<String> = emptyList(),
     /** For a post after a thread's first: the draft it belongs to. */
     val partOf: String? = null,
-    /** Where it went, once posted: a thread half sent goes on from there, not over again. */
-    val sent: RecordRef? = null,
     /** Its copy among the account's drafts on Bluesky: its id there, when it was last the same, and what it was then. */
     val remoteId: String? = null,
     @Serializable(with = InstantSerializer::class) val syncedAt: Instant? = null,
@@ -271,7 +269,7 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
         val going = outgoing(id)
         val first = going.firstOrNull() ?: return false
         if (!first.hasSomethingToPost) return false
-        return going.all { it.sent != null || Compose.remaining(it.text) >= 0 }
+        return going.all { Compose.remaining(it.text) >= 0 }
     }
 
     /**
@@ -356,7 +354,7 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
     /**
      * Brings an account's drafts on Bluesky together with those here: one written elsewhere joins them, one changed
      * elsewhere (and not here since) takes the change, one gone from Bluesky goes here too, and one here Bluesky
-     * doesn't have yet is to be sent.
+     * doesn't have yet, or not as it now is, is to be sent.
      * @param gone Drafts on Bluesky taken away from here, by id: still listed, it's Bluesky catching up.
      * @param before The drafts here known to be on Bluesky when it was asked, by id there: one that got there since isn't
      *   among `views`, but isn't gone for that. All of them if not given.
@@ -382,7 +380,12 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
             val here = local.firstOrNull { it.remoteId == view.id }
             if (here != null) {
                 val changedThere = here.syncedAt?.let { Duration.between(it, view.updatedAt).toMillis() > DraftSync.SKEW_MILLIS } ?: true
-                if (!changedThere || changedHere(here.id, device)) continue
+                if (changedHere(here.id, device)) {
+                    // Changed only here, and not sent there at the time (no network, say): sent now.
+                    if (!changedThere) push += here.id
+                    continue
+                }
+                if (!changedThere) continue
                 take(view, here.id, quote)
                 settle(here.id, view.id, view.updatedAt, device)
                 continue

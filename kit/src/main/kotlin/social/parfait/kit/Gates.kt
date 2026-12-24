@@ -3,6 +3,7 @@ package social.parfait.kit
 import java.time.Instant
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 
 // An author's say over their posts: pinning one, hiding replies, taking a post out of someone's quote, and who
@@ -20,12 +21,15 @@ suspend fun XrpcClient.ownRecord(collection: String, rkey: String, did: String):
     if (error.error == "RecordNotFound") null else throw error
 }
 
-/** Writes one of an account's own records over the version read, or deletes it with `null`: refused if it changed meanwhile. */
+/**
+ * Writes one of an account's own records over the version read, or deletes it with `null`: refused if it changed meanwhile,
+ * or, where there was none (`over` is null), if there's one by now.
+ */
 suspend fun XrpcClient.putOwnRecord(collection: String, rkey: String, did: String, value: JsonObject?, over: String?) {
     if (value != null) {
         procedure(
             "com.atproto.repo.putRecord",
-            json("repo" to did, "collection" to collection, "rkey" to rkey, "record" to value, "swapRecord" to over),
+            json("repo" to did, "collection" to collection, "rkey" to rkey, "record" to value, "swapRecord" to (over ?: JsonNull)),
         )
     } else {
         procedure("com.atproto.repo.deleteRecord", json("repo" to did, "collection" to collection, "rkey" to rkey, "swapRecord" to over))
@@ -33,10 +37,6 @@ suspend fun XrpcClient.putOwnRecord(collection: String, rkey: String, did: Strin
 }
 
 private fun strings(value: JsonElement?): List<String> = (value as? JsonArray)?.mapNotNull { it.stringValue } ?: emptyList()
-
-private fun JsonObject.without(key: String) = JsonObject(this - key)
-
-private fun JsonObject.setting(key: String, value: JsonElement?) = if (value == null) without(key) else JsonObject(this + (key to value))
 
 /** Pins one of the account's posts to the top of its profile, in place of any other, or unpins: only that changed. */
 suspend fun XrpcClient.pin(post: RecordRef?, did: String) {

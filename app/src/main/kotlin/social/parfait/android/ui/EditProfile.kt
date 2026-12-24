@@ -328,10 +328,11 @@ private fun LinksEditor(rows: List<LinkRow>, did: String, change: (List<LinkRow>
     val heights = remember { mutableStateMapOf<String, Int>() }
     val haptic = LocalHapticFeedback.current
     rows.forEachIndexed { index, row -> key(row.id) {
-        // Its page's title, once the address has been left alone a moment, unless one's been written.
+        // Its page's title, once the address has been left alone a moment, unless one's been written, or it's as it was saved.
         LaunchedEffect(row.id, row.url) {
             if (row.title.isNotBlank() && !row.autoTitle) return@LaunchedEffect
             val address = ProfileLinks.address(row.url) ?: return@LaunchedEffect
+            if (row.saved?.let { ProfileLinks.address(it.url) } == address) return@LaunchedEffect
             delay(700)
             val title = ProfileLinks.title(address) ?: return@LaunchedEffect
             change(rowsNow.map { if (it.id == row.id && (it.title.isBlank() || it.autoTitle)) it.copy(title = title, autoTitle = true) else it })

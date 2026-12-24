@@ -175,7 +175,8 @@ class ThreadState(
         order = read.replyOrder
         ownThreadLength = page.ownThreadLength
         hasOthers = page.hasOtherReplies
-        others = null
+        // Those kept apart stay as they're read again, but for any that's among the rest now.
+        others = if (page.hasOtherReplies) shownUris(read).let { shown -> others?.filter { it.uri !in shown } } else null
         shape = read
     }
 
@@ -222,7 +223,20 @@ class ThreadState(
     private val postUri: String get() = shape?.focus?.post?.uri ?: uri
 
     /** Those quoting it, and who reposted or liked it, each read once its section is looked at. */
-    val quotes = FeedState(FeedTuning.NONE, asked = true) { account, cursor -> account.client.quotes(postUri, top = topQuotes, cursor = cursor) }
+    val quotes = FeedState(FeedTuning.NONE, asked = true) { account, cursor -> account.client.quotes(postUri, top = quotesTop, cursor = cursor) }
+
+    /** The order the quotes are being read in, and the one those shown were: read on in that, until they're read again in another. */
+    private var quotesTop = false
+    private var quotesShown: Boolean? = null
+
+    /** Reads the quotes in the order chosen now, unless that's how they are, or are being read, already. */
+    suspend fun readQuotes(account: AccountContext) {
+        val top = topQuotes
+        if (if (quotes.loading) quotesTop == top else quotes.slices.isNotEmpty() && quotesShown == top) return
+        quotesTop = top
+        quotes.refresh(account, anew = true)
+        if (quotes.error == null) quotesShown = top else quotesTop = quotesShown ?: top
+    }
     val reposters = PeopleState("No reposts yet.") { account, cursor -> account.client.reposters(postUri, cursor) }
     val likers = PeopleState("No likes yet.") { account, cursor -> account.client.likers(postUri, cursor) }
 
@@ -376,9 +390,9 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
         list.requestScrollToItem((if (shape.startsHigher) 1 else 0) + shape.above.size, held)
     }
     // Each section read once it's looked at, and more of it as its end nears.
-    LaunchedEffect(section, account.did) {
+    LaunchedEffect(section, model.topQuotes, account.did) {
         when (section) {
-            ThreadState.Section.QUOTES -> if (state.quotes.slices.isEmpty() && !state.quotes.loading) state.quotes.refresh(account)
+            ThreadState.Section.QUOTES -> state.readQuotes(account)
             ThreadState.Section.REPOSTS -> if (!state.reposters.started) state.reposters.refresh(account)
             ThreadState.Section.LIKES -> if (!state.likers.started) state.likers.refresh(account)
             ThreadState.Section.REPLIES -> Unit
@@ -554,7 +568,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                         movesPage = false,
                         prepare = { at ->
                             when (sections[at]) {
-                                ThreadState.Section.QUOTES -> state.quotes.prepare(account)
+                                ThreadState.Section.QUOTES -> if (!state.quotes.started) state.readQuotes(account)
                                 ThreadState.Section.REPOSTS -> state.reposters.prepare(account)
                                 ThreadState.Section.LIKES -> state.likers.prepare(account)
                                 ThreadState.Section.REPLIES -> Unit
@@ -596,7 +610,6 @@ private fun ThreadOrder(state: ThreadState, section: ThreadState.Section, action
     val model = actions.model
     val account = actions.account
     val colors = Parfait.colors
-    val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
     val replies = section == ThreadState.Section.REPLIES
     val label = if (replies) "Sort replies" else "Sort quotes"
@@ -640,10 +653,8 @@ private fun ThreadOrder(state: ThreadState, section: ThreadState.Section, action
                 for ((top, name) in listOf(true to "Top", false to "Newest")) {
                     choice(name, model.topQuotes == top) {
                         if (model.topQuotes == top) return@choice
+                        // Started over, in the new order (see ThreadScreen).
                         model.chooseTopQuotes(top)
-                        // Started over, in the new order.
-                        state.topQuotes = top
-                        scope.launch { state.quotes.refresh(account) }
                     }
                 }
             }

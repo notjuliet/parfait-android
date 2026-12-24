@@ -69,6 +69,11 @@ class XrpcRequest(
     val query: List<Pair<String, String>> = emptyList(),
     val body: ByteArray? = null,
     val headers: Map<String, String> = emptyMap(),
+    /**
+     * Not to be asked again by itself where it's already got there: whoever sends it looks for what it made instead, as
+     * with a message, which would be said twice.
+     */
+    val once: Boolean = false,
 ) {
     enum class Method { GET, POST }
 
@@ -183,10 +188,10 @@ class XrpcClient(
         return withContext(Dispatchers.Default) { read(decode(answer)) }
     }
 
-    suspend fun procedure(nsid: String, input: JsonElement): JsonObject {
+    suspend fun procedure(nsid: String, input: JsonElement, once: Boolean = false): JsonObject {
         val request = XrpcRequest(
             XrpcRequest.Method.POST, nsid, body = input.toString().encodeToByteArray(),
-            headers = headers + ("content-type" to "application/json"),
+            headers = headers + ("content-type" to "application/json"), once = once,
         )
         val answer = transport.send(request)
         // A procedure that answers with nothing but that it's done: muting someone, say.

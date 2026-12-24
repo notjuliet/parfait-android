@@ -1,6 +1,7 @@
 package social.parfait.kit
 
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.delay
@@ -145,7 +146,9 @@ suspend fun XrpcClient.uploadVideo(
     )
     var job = VideoJob.read(sent.text) ?: throw VideoError(VideoService.words(sent.text, "The upload failed (${sent.status})."))
 
-    // Converted on Bluesky's side: asked after every second or so until it's done.
+    // Converted on Bluesky's side: asked after every second or so until it's done, a few answers lost in a row let pass, as
+    // the whole of it would have to be sent again.
+    var lost = 0
     while (true) {
         kotlin.coroutines.coroutineContext.ensureActive()
         job.blob?.let { return it }
@@ -153,10 +156,23 @@ suspend fun XrpcClient.uploadVideo(
         progress(VideoProgress(VideoProgress.Stage.PROCESSING, (job.progress ?: 0) / 100.0))
         delay(1200)
         val asking = "${VideoService.URL}/xrpc/app.bsky.video.getJobStatus".toHttpUrl().newBuilder().addQueryParameter("jobId", job.jobId).build()
-        val answer = http.send(Request.Builder().url(asking).build())
-        job = VideoJob.read(answer.text) ?: throw VideoError(VideoService.words(answer.text, "Lost track of the video while it was processed."))
+        val answer = try {
+            http.send(Request.Builder().url(asking).build())
+        } catch (unanswered: IOException) {
+            if (++lost > MOST_LOST) throw unanswered
+            continue
+        }
+        val now = VideoJob.read(answer.text)
+        if (now == null && ++lost > MOST_LOST) throw VideoError(VideoService.words(answer.text, "Lost track of the video while it was processed."))
+        if (now != null) {
+            job = now
+            lost = 0
+        }
     }
 }
+
+/** How many answers in a row about a video being converted can be lost before it's given up on. */
+private const val MOST_LOST = 5
 
 /** Whose a video is, by their DID: in its stream's address, as Bluesky's video service gives it. */
 val Embed.VideoView.owner: String?

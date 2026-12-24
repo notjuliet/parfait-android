@@ -157,6 +157,9 @@ class AccountContext(
     /** The last count Bluesky gave, which [unread] was worked out from: the list's asked for again only when it changes. */
     private var lastCounted = 0
 
+    /** Whether it's been counted since the app was started: till then, what's been read elsewhere isn't known. */
+    private var counted = false
+
     /**
      * How many times the full list's been read here, and whether Bluesky's being told so just now: a count asked for
      * before then still has in it what's been read since.
@@ -172,7 +175,8 @@ class AccountContext(
         val count = client.unreadNotifications()
         if (read != reads || marking) return
         if (count == 0) {
-            if (unread > 0) seen()
+            // Read here or elsewhere: what was pushed for it taken away too.
+            if (unread > 0 || !counted) seen()
             unread = 0
             lastCounted = 0
         } else if (count != lastCounted) {
@@ -182,6 +186,7 @@ class AccountContext(
             // Not known better, Bluesky's own count.
             unread = page?.unread ?: count
         }
+        counted = true
     }
 
     /**
@@ -1059,7 +1064,8 @@ class AppModel(private val context: Context) {
             if (accounts.isEmpty()) setPinned(listOf(PinnedFeed.DISCOVER), TabList.GUEST)
         }
         scope.launch {
-            pushing.unregister(account)
+            // Not held up for long by a push server that's away: the sign-in's ended either way.
+            withTimeoutOrNull(15_000) { pushing.unregister(account) }
             quietly { account.session?.signOut() }
         }
     }
@@ -1082,8 +1088,6 @@ class AppModel(private val context: Context) {
         private const val TOP_QUOTES_KEY = "topQuotes"
     }
 }
-
-private fun TabList.isEmpty(): Boolean = tabs.isEmpty()
 
 /** An account as it was last known: who it is, and its settings, as Bluesky keeps them. */
 @Serializable

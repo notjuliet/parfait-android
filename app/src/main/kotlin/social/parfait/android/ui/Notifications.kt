@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -45,7 +46,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.Placeholder
@@ -58,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.first
@@ -280,8 +284,8 @@ fun NotificationsScreen(state: NotificationsState, actions: PostActions, interac
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     val failure = listing.failure
                     when {
-                        failure != null -> TryAgain(failure) { scope.launch { state.refresh(account) } }
                         state.loading || listing.preparing || !listing.started -> Waiting()
+                        failure != null -> TryAgain(failure) { scope.launch { state.refresh(account) } }
                         else -> Text(state.filter.empty, style = MaterialTheme.typography.bodyLarge, color = colors.faint, textAlign = TextAlign.Center)
                     }
                 }
@@ -360,7 +364,9 @@ private fun ReactionRow(row: NotificationRow, actions: PostActions, interactions
                 // When, in the sign's column, on the sentence's first line.
                 Text(
                     Ago.short(row.indexedAt), Modifier.width(PostSize.AVATAR.dp).alignByBaseline(),
-                    style = type.bodySmall, color = colors.faint, textAlign = TextAlign.Center, maxLines = 2,
+                    style = type.bodySmall, color = colors.faint, textAlign = TextAlign.Center, maxLines = 1, softWrap = false,
+                    // Made to fit where the phone's text is large.
+                    autoSize = TextAutoSize.StepBased(with(LocalDensity.current) { 8.dp.toSp() }, type.bodySmall.fontSize, 0.5.sp),
                 )
                 Spacer(Modifier.width(PostSize.GAP.dp))
                 Text(
@@ -478,7 +484,7 @@ private fun Faces(authors: List<ProfileBasic>, actions: PostActions, modifier: M
         authors.take(7).forEachIndexed { index, who ->
             PersonPicture(
                 who, 28,
-                Modifier.padding(start = (24 * index).dp).border(1.5.dp, paper, CircleShape).roundClickable(28, who.name) { actions.openProfile(who) },
+                Modifier.padding(start = (24 * index).dp).border(1.5.dp, paper, CircleShape).semantics { contentDescription = who.called }.roundClickable(28) { actions.openProfile(who) },
                 live = who.liveNow() != null,
             )
         }

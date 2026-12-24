@@ -151,8 +151,8 @@ class DraftSyncing(private val model: AppModel, private val keeping: Keeping, pr
                     madeJustNow(client, remote, asked) ?: throw unanswered
                 }
             }
-            // Sent or thrown away while it went: taken off there too.
-            if (model.drafts[id] == null) {
+            // Sent, thrown away, or carried to another of your accounts while it went: taken off there too.
+            if (model.drafts[id]?.account != draft.account) {
                 keepGone(draft.account, gone(draft.account) + remoteId)
                 quietly { client.deleteDraft(remoteId) }
                 return
@@ -220,7 +220,7 @@ class DraftSyncing(private val model: AppModel, private val keeping: Keeping, pr
         keepGoneSince(account.did, since)
         val gone = since.keys
         val uris = views.mapNotNull { it.draft.posts.firstOrNull()?.quote?.uri }.distinct()
-        val quotes = if (uris.isEmpty()) emptyMap() else (quietly { client.posts(uris) } ?: emptyList()).associate { it.uri to Draft.Quoted.of(it) }
+        val quotes = if (uris.isEmpty()) emptyMap() else uris.chunked(25).flatMap { some -> quietly { client.posts(some) } ?: emptyList() }.associate { it.uri to Draft.Quoted.of(it) }
         var outcome = DraftSync.Outcome()
         model.changeDrafts {
             outcome = merge(views, account.did, gone, device, before, quotes)

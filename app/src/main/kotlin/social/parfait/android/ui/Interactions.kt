@@ -535,6 +535,11 @@ class Interactions {
         }
     }
 
+    /** Several people followed at once, and where each follow is: Bluesky's lists take a while to have them. */
+    fun followed(everyone: List<ProfileBasic>, made: Map<String, String>) {
+        for (who in everyone) made[who.did]?.let { people[who.did] = viewer(who).copy(following = it) }
+    }
+
     /** Saves a post for later, or lets it go: shown at once, and put back, said, if Bluesky refuses. */
     suspend fun toggleBookmark(post: PostView, account: AccountContext, say: (String) -> Unit) {
         if (account.isGuest) return

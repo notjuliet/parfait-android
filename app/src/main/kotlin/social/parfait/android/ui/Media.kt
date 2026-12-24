@@ -474,16 +474,16 @@ fun StageView(stage: Stage) {
     val opened = stage.opened ?: return
     // Light marks on the dark while it's up: the clock and the rest at the top.
     val view = LocalView.current
+    // Put away, as the page under it is by then: it may have gone dark meanwhile.
+    val dark by rememberUpdatedState(Parfait.colors.dark)
     DisposableEffect(Unit) {
         val window = (view.context as? Activity)?.window
         val bars = window?.let { WindowCompat.getInsetsController(it, view) }
-        val wasLight = bars?.isAppearanceLightStatusBars
-        val wasLightBelow = bars?.isAppearanceLightNavigationBars
         bars?.isAppearanceLightStatusBars = false
         bars?.isAppearanceLightNavigationBars = false
         onDispose {
-            if (wasLight != null) bars.isAppearanceLightStatusBars = wasLight
-            if (wasLightBelow != null) bars.isAppearanceLightNavigationBars = wasLightBelow
+            bars?.isAppearanceLightStatusBars = !dark
+            bars?.isAppearanceLightNavigationBars = !dark
         }
     }
     key(opened) {
@@ -500,6 +500,16 @@ private class Hold(val icon: ImageVector, val name: String, val act: () -> Unit)
 /** Said over what's opened, briefly, where the page's own notices would be under it. */
 private class Told {
     var words by mutableStateOf<String?>(null)
+}
+
+/** Says how something done with what's opened went: over it, or on the page once it's been put away. */
+private fun Stage.sayer(opened: Stage.Opened, told: Told): (String) -> Unit =
+    { words -> if (this.opened === opened) told.words = words else opened.from?.actions?.say?.invoke(words) }
+
+/** Does something with what's opened, carried on if it's put away meanwhile, as a large one takes a while. */
+private fun Stage.Opened.act(scope: CoroutineScope, work: suspend () -> Unit) {
+    val model = from?.actions?.model
+    if (model != null) model.act(work) else scope.launch { work() }
 }
 
 /**
@@ -912,7 +922,7 @@ private fun ViewerCounts(post: PostView, actions: PostActions, interactions: Int
                 Count(Icons.Comment, interactions.replyCount(post), Modifier.weight(1f).alpha(if (closed) 0.4f else 1f), enabled = !closed, label = "Replies") { reply() }
                 var choosing by remember { mutableStateOf(false) }
                 Box(Modifier.weight(1f)) {
-                    Count(Icons.Repost, done.repostCount, Modifier, on = done.repost != null, enabled = !guest, label = "Repost or quote") { choosing = true }
+                    Count(Icons.Repost, done.repostCount, Modifier, on = done.repost != null, enabled = !guest, label = "Repost or quote", lit = "Reposted") { choosing = true }
                     Menu(choosing, { choosing = false }) {
                         DropdownMenuItem(
                             { MenuText(if (done.repost != null) "Undo repost" else "Repost") },
@@ -933,7 +943,7 @@ private fun ViewerCounts(post: PostView, actions: PostActions, interactions: Int
                 }
                 Count(
                     Icons.Like, done.likeCount + OthersLikes.change(post, account.did), Modifier.weight(1f),
-                    on = done.like != null, enabled = !guest, label = "Like", filled = Icons.LikeFilled, flourish = Flourish.LIKE,
+                    on = done.like != null, enabled = !guest, label = "Like", lit = "Liked", filled = Icons.LikeFilled, flourish = Flourish.LIKE,
                 ) {
                     felt(done.like == null)
                     actions.model.act { interactions.toggleLike(post, account) }
@@ -1000,7 +1010,7 @@ private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val told = remember { Told() }
-    val say: (String) -> Unit = { told.words = it }
+    val say = remember(opened) { stage.sayer(opened, told) }
     val current = pager.currentPage
     val zoomed by remember { derivedStateOf { closeness[pager.currentPage].isZoomed } }
     // Gone from, one looked at closer is its own size again when it's next come to.
@@ -1008,7 +1018,7 @@ private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
     MediaViewer(
         stage, opened, images[current].aspectRatio?.ratio, opened.places.getOrNull(current), pullable = !zoomed, told,
         holds = listOf(
-            Hold(Icons.Download, "Save picture") { scope.launch { savePicture(context, images[pager.currentPage].fullsize, say) } },
+            Hold(Icons.Download, "Save picture") { images[pager.currentPage].fullsize.let { url -> opened.act(scope) { savePicture(context.applicationContext, url, say) } } },
             Hold(Icons.Share, "Share picture") { scope.launch { sharePicture(context, images[pager.currentPage].fullsize, say) } },
         ),
         media = { flight, room, tapped, held ->
@@ -1026,7 +1036,7 @@ private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
                 AsyncImage(images[current].thumb, null, flight.then(if (veiled) Modifier.blur(40.dp) else Modifier), contentScale = ContentScale.Crop)
             }
         },
-        above = { PictureCaption(images, current, opened.post, stage.generatedAlt) },
+        above = { PictureCaption(images, current, opened.post, stage.generatedAlt) { work -> opened.act(scope, work) } },
         below = {},
         // Which of them this is, at the top, a pill tapped sliding along to it.
         among = if (images.size < 2) null else ViewerPlace(current, images.size) { to ->
@@ -1037,8 +1047,7 @@ private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
 
 /** What the picture in front shows, in words: its own, or one written for whoever's looking, quietly in its place. */
 @Composable
-private fun PictureCaption(images: List<Embed.Image>, current: Int, post: String?, generated: GeneratedAlt?) {
-    val scope = rememberCoroutineScope()
+private fun PictureCaption(images: List<Embed.Image>, current: Int, post: String?, generated: GeneratedAlt?, act: (suspend () -> Unit) -> Unit) {
     val alt = images[current].alt
     val written = generated?.text(post, current)
     if (alt.isBlank() && written == null && (post == null || generated == null)) return
@@ -1057,7 +1066,7 @@ private fun PictureCaption(images: List<Embed.Image>, current: Int, post: String
                         generated.hasFailed(post, current) -> "Couldn't generate it. Try again"
                         else -> "Generate alt text"
                     },
-                    Modifier.clickable(enabled = !asking) { scope.launch { generated.describe(post, current) } }.padding(vertical = 4.dp),
+                    Modifier.clickable(enabled = !asking) { act { generated.describe(post, current) } }.padding(vertical = 4.dp),
                     style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = if (asking) 0.4f else 0.7f),
                 )
             }
@@ -1207,7 +1216,7 @@ private fun ZoomablePicture(image: Embed.Image, near: Closeness, screen: Size, o
         AsyncImage(
             // Whole, not made as small as the screen: zoomed in on, there's more of it to see.
             remember(image.fullsize) { ImageRequest.Builder(context).data(image.fullsize).size(coil3.size.Size.ORIGINAL).build() },
-            image.alt.ifEmpty { null },
+            image.alt.ifBlank { "Picture" },
             Modifier.fillMaxSize().graphicsLayer {
                 scaleX = near.scale
                 scaleY = near.scale
@@ -1329,17 +1338,23 @@ private fun VideoFull(stage: Stage, opened: Stage.Opened.Video) {
             held.letGo()
         }
     }
-    // Playing once it's shown: still under its cover.
-    LaunchedEffect(veiled) { if (veiled) player.pause() else player.start() }
-    val video = opened.video
-
-    /** Carried on if the viewer's put away meanwhile, as a large one takes a while: how it went said on the page then. */
-    fun save() {
-        val actions = opened.from?.actions
-        val say: (String) -> Unit = { words -> if (stage.opened === opened) told.words = words else actions?.say?.invoke(words) }
-        val work: suspend () -> Unit = { saveVideo(context.applicationContext, video, say) }
-        if (actions != null) actions.model.act(work) else scope.launch { work() }
+    // Playing once it's shown: still under its cover, and while the app's away; come back to, on from there, unless it had
+    // been paused.
+    val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val here = resumed.isAtLeast(Lifecycle.State.RESUMED)
+    var plays by remember { mutableStateOf(true) }
+    LaunchedEffect(veiled, here) {
+        when {
+            veiled -> player.pause()
+            here -> if (plays) player.start()
+            else -> {
+                plays = player.playWhenReady
+                player.pause()
+            }
+        }
     }
+    val video = opened.video
+    fun save() = opened.act(scope) { saveVideo(context.applicationContext, video, stage.sayer(opened, told)) }
     val ratio = video.aspectRatio?.ratio ?: player.videoSize.takeIf { it.height > 0 }?.let { it.width.toDouble() / it.height }
     MediaViewer(
         stage, opened, ratio, opened.place, pullable = true, told,
@@ -1562,9 +1577,10 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
     LaunchedEffect(plays, sound, ready, full) {
         held.ahead.watched = full || sound
         if (!ready) return@LaunchedEffect
-        // Full screen, its sound is its own to turn on and off, and whether it's paused.
-        if (!full) held.player.sound(sound)
         turns?.sound(me, sound)
+        // Full screen, its sound is its own to turn on and off, and whether it plays (see VideoFull).
+        if (full) return@LaunchedEffect
+        held.player.sound(sound)
         if (plays) held.player.start() else held.player.pause()
     }
     // Stopped by a call, or the headphones coming out: on, silently, as it was before its sound was turned on.

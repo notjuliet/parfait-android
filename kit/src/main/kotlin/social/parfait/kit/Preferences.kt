@@ -102,6 +102,8 @@ data class AccountPreferences(
                     "app.bsky.actor.defs#labelersPref" -> subscribed = fields.arr("labelers").lenient { it.need("did") }
                 }
             }
+            // Chosen long enough ago to be kept only under its older name.
+            for ((label, name) in olderLabels) if (label !in global) global[name]?.let { global[label] = it }
             // Each subscribed service counts, with or without settings for its labels; one no longer subscribed to
             // doesn't, whatever settings are left from before. Bluesky's own always does.
             val counted = (listOf(Bluesky.LABELER) + subscribed).associateWith { byLabeler[it]?.toMap() ?: emptyMap() }
@@ -433,9 +435,16 @@ suspend fun XrpcClient.setAdultContent(enabled: Boolean) = changePreferences { p
     preferences.replaceOrAdd({ it.lexiconType == type }) { json("\$type" to type, "enabled" to enabled) }
 }
 
+/** What Bluesky used to call its own kinds of label: an account from then may still have choices kept under these. */
+private val olderLabels = mapOf("porn" to "nsfw", "sexual" to "suggestive", "graphic-media" to "gore")
+
 /** How a label is shown: one of Bluesky's own kinds, whoever applies it; or, with a labeler named, that labeler's label. */
 suspend fun XrpcClient.setVisibility(visibility: LabelPreference, label: String, labeler: String? = null) = changePreferences { preferences ->
     val type = "app.bsky.actor.defs#contentLabelPref"
+    // Kept under its older name too, that's changed with it: Bluesky's own app goes by the older one where there is one.
+    val older = olderLabels[label]?.takeIf { labeler == null }
+    val at = preferences.indexOfFirst { older != null && it.lexiconType == type && it.str("label") == older && it.str("labelerDid") == null }
+    if (at >= 0) preferences[at] = preferences[at].with("visibility" to JsonPrimitive(visibility.rawValue))
     preferences.replaceOrAdd({ it.lexiconType == type && it.str("label") == label && it.str("labelerDid") == labeler }) {
         json("\$type" to type, "label" to label, "visibility" to visibility.rawValue, "labelerDid" to labeler)
     }

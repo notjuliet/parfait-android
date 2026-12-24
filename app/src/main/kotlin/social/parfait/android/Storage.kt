@@ -7,6 +7,7 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.util.Log
 import java.io.File
+import java.io.IOException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.spec.ECGenParameterSpec
@@ -168,9 +169,15 @@ class JsonFile<T : Any>(context: Context, name: String, private val serializer: 
     @Synchronized
     private fun write() {
         val value = latest.getAndSet(null) ?: return
-        val temporary = File(file.parentFile, "${file.name}.new")
-        temporary.writeText(ParfaitJson.encodeToString(serializer, value))
-        temporary.renameTo(file)
+        try {
+            val temporary = File(file.parentFile, "${file.name}.new")
+            temporary.writeText(ParfaitJson.encodeToString(serializer, value))
+            temporary.renameTo(file)
+        } catch (trouble: IOException) {
+            // No room on the phone, most likely: still to be written, with whatever's kept next.
+            Log.w("parfait", "${file.name} not kept", trouble)
+            latest.compareAndSet(null, value)
+        }
     }
 }
 

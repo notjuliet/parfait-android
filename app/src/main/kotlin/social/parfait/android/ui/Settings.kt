@@ -90,7 +90,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import java.time.Duration
 import java.time.Instant
-import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -422,7 +421,7 @@ fun <T> MenuRow(
                 for ((value, word) in choices) {
                     DropdownMenuItem(
                         { MenuText(word) }, { open = false; if (value != picked) pick(value) },
-                        trailingIcon = { if (value == picked) Tick() },
+                        trailingIcon = { if (value == picked) Tick("Chosen") },
                     )
                 }
                 if (more != null) {
@@ -572,7 +571,7 @@ private fun AccentPreview() {
     val colors = Parfait.colors
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.LikeFilled, null, Modifier.size(20.dp), tint = colors.gold)
-        Text("Links and @mentions", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = colors.goldInk, maxLines = 1)
+        Text("Links and @mentions", Modifier.weight(1f).padding(start = 10.dp), style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
         Text(
             "Your messages",
             Modifier.clip(CircleShape).background(colors.bubble).padding(horizontal = 10.dp, vertical = 5.dp),
@@ -625,7 +624,7 @@ private fun Languages(model: AppModel) {
     Hairline(Modifier.padding(start = SETTINGS_INSET.dp))
     MenuRow("Translate posts into", reading.map { it to PostLanguages.name(it) }, reading.firstOrNull { Translations.base(it) == target } ?: target) { code ->
         // The phone's own needs no choosing: none chosen is it.
-        translations.chooseInto(code.takeIf { Translations.base(it) != Translations.base(Locale.getDefault().language) })
+        translations.chooseInto(code.takeIf { Translations.base(it) != Translations.phoneLang })
     }
 }
 
@@ -639,18 +638,22 @@ private fun Languages(model: AppModel) {
 private fun FollowingSettings(actions: PostActions) = OnceRead(actions) {
     val account = actions.account
     val view = account.homeView
-    fun change(next: HomeView) {
-        val was = account.preferences
-        account.preferences = was?.copy(homeView = next)
+    /** One of them hidden or not, by itself: put back if it can't be saved, any other changed meanwhile left as it is. */
+    fun hide(on: Boolean, setting: HomeView.(Boolean) -> HomeView) {
+        fun put(hidden: Boolean) {
+            account.preferences = account.preferences?.let { it.copy(homeView = it.homeView.setting(hidden)) }
+        }
+        put(on)
         // Its Following read again by what's now shown.
         actions.model.feedsChanged(account) { it == Route.Following }
-        saving(actions, { account.preferences = was }) { account.repo.saveHomeView(next) }
+        val next = account.homeView
+        saving(actions, { put(!on) }) { account.repo.saveHomeView(next) }
     }
     // What it shows, each named for what's kept, as on the web.
     SettingsGroup {
-        Toggle("Replies", !view.hideReplies) { change(view.copy(hideReplies = !it)) }
-        Toggle("Reposts", !view.hideReposts) { change(view.copy(hideReposts = !it)) }
-        Toggle("Quote posts", !view.hideQuotePosts) { change(view.copy(hideQuotePosts = !it)) }
+        Toggle("Replies", !view.hideReplies) { on -> hide(!on) { copy(hideReplies = it) } }
+        Toggle("Reposts", !view.hideReposts) { on -> hide(!on) { copy(hideReposts = it) } }
+        Toggle("Quote posts", !view.hideQuotePosts) { on -> hide(!on) { copy(hideQuotePosts = it) } }
     }
 }
 
@@ -662,17 +665,17 @@ private fun ChatSettings(actions: PostActions) {
     val account = actions.account
     val did = account.viewer ?: return
     val declaration = rememberFetched(did) { account.repo.chatDeclaration(did) }
-    // Written back whole, so changing one keeps the other.
-    fun change(was: ChatDeclaration, next: ChatDeclaration) {
+    // Written back whole, so changing one keeps the other; put back by itself (`undo`) if it can't be saved.
+    fun change(next: ChatDeclaration, undo: ChatDeclaration.() -> ChatDeclaration) {
         declaration.value = next
-        saving(actions, { declaration.value = was }) { account.repo.setChatDeclaration(next, did) }
+        saving(actions, { declaration.value = declaration.value?.undo() }) { account.repo.setChatDeclaration(next, did) }
     }
     // Each a choice of three, side by side, as the iOS app has them.
     val choices = listOf(Incoming.ALL to "Everyone", Incoming.FOLLOWING to "Following", Incoming.NONE to "No one")
     declaration.Shown("Couldn't load your chat settings.") { now ->
         SettingsGroup {
-            SegmentedChoice("Who can message you", "Chats you already have stay open.", choices, now.messages) { change(now, now.copy(messages = it)) }
-            SegmentedChoice("Who can add you to group chats", null, choices, now.groups) { change(now, now.copy(groups = it)) }
+            SegmentedChoice("Who can message you", "Chats you already have stay open.", choices, now.messages) { change(now.copy(messages = it)) { copy(messages = now.messages) } }
+            SegmentedChoice("Who can add you to group chats", null, choices, now.groups) { change(now.copy(groups = it)) { copy(groups = now.groups) } }
         }
     }
 }
@@ -711,7 +714,7 @@ private fun OnceRead(actions: PostActions, content: @Composable () -> Unit) {
 
 /** Bluesky's own kinds of label that can be shown, warned of or hidden, as the web lists them: those for adults first. */
 private val filtered = listOf(
-    Triple("porn", "Adult content", true), Triple("sexual", "Sexually suggestive", true), Triple("graphic-media", "Graphic media", false),
+    Triple("porn", "Adult content", true), Triple("sexual", "Sexually suggestive", true), Triple("graphic-media", "Graphic media", true),
     Triple("nudity", "Non-sexual nudity", true),
 )
 
@@ -742,9 +745,9 @@ private fun ContentFilters(actions: PostActions) = OnceRead(actions) {
             SegmentedChoice(
                 name, null, listOf(LabelPreference.IGNORE to "Show", LabelPreference.WARN to "Warn", LabelPreference.HIDE to "Hide"), now, enabled = !off,
             ) { preference ->
-                val was = chosen.value
-                chosen.value = was + (label to preference)
-                saving(actions, { chosen.value = was }) { account.repo.setVisibility(preference, label) }
+                val was = chosen.value[label]
+                chosen.value += label to preference
+                saving(actions, { if (was != null) chosen.value += label to was else chosen.value -= label }) { account.repo.setVisibility(preference, label) }
             }
         }
     }
@@ -769,11 +772,11 @@ private fun MutedWords(actions: PostActions) {
     var notFollowing by remember { mutableStateOf(false) }
     var lasting by remember { mutableStateOf(durations.first()) }
     val locale = LocalConfiguration.current.locales[0]
-    // Each word muted or let go by itself, the others as the account has them now, whatever's known of them here.
-    fun change(next: List<MutedWord>, save: suspend () -> Unit) {
-        val was = muted.value
+    // Each word muted or let go by itself, the others as the account has them now, whatever's known of them here; and put
+    // back by itself if that can't be saved.
+    fun change(next: List<MutedWord>, undo: (List<MutedWord>) -> List<MutedWord>, save: suspend () -> Unit) {
         muted.value = next
-        saving(actions, { muted.value = was }) {
+        saving(actions, { muted.value = muted.value?.let(undo) }) {
             save()
             actions.model.feedsChanged(account)
         }
@@ -781,9 +784,14 @@ private fun MutedWords(actions: PostActions) {
     fun mute() {
         val value = typed.trim().removePrefix("#").takeIf { it.isNotEmpty() } ?: return
         val now = muted.value ?: return
-        if (now.none { it.value.equals(value, true) }) {
+        // One whose time is up is muted anew, in its place.
+        val (ended, muting) = now.filter { it.value.equals(value, true) }.partition { it.expiresAt?.isBefore(Instant.now()) == true }
+        if (muting.isEmpty()) {
             val word = MutedWord(value = value, inText = !tagsOnly, excludesFollowing = notFollowing, expiresAt = lasting.second?.let { Instant.now() + it })
-            change(listOf(word) + now) { client.mute(word) }
+            change(listOf(word) + (now - ended.toSet()), { it - word + ended }) {
+                client.mute(word)
+                for (each in ended) client.unmute(each)
+            }
         }
         field.clearText()
     }
@@ -811,7 +819,7 @@ private fun MutedWords(actions: PostActions) {
                         )
                         Text(about.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                     }
-                    TextButton({ change(words - word) { client.unmute(word) } }) { Text("Unmute", color = colors.muted) }
+                    TextButton({ change(words - word, { it + word }) { client.unmute(word) } }) { Text("Unmute", color = colors.muted) }
                 }
             }
         }

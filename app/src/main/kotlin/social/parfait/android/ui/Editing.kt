@@ -69,7 +69,6 @@ import social.parfait.kit.PostModeration
 import social.parfait.kit.PostView
 import social.parfait.kit.XrpcClient
 import social.parfait.kit.postVersions
-import social.parfait.kit.quietly
 
 /**
  * A post of yours, its words, its languages and its pictures' descriptions, to change once while there's time, as the web

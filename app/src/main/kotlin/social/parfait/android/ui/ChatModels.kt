@@ -239,6 +239,11 @@ class ChatsState(private val chat: XrpcClient, private val me: String) {
  */
 @Stable
 class ConversationState(val id: String, private val account: AccountContext) {
+    companion object {
+        /** The most characters in a message, as Bluesky takes them. */
+        const val MOST = 1000
+    }
+
     private val chat = account.chat
     private val chats = account.chats
     private val me = account.did
@@ -253,7 +258,7 @@ class ConversationState(val id: String, private val account: AccountContext) {
     var failure by mutableStateOf<String?>(null)
         private set
 
-    /** What's being typed: a message is at most a thousand characters, as Bluesky takes them. */
+    /** What's being typed: at most [MOST] characters to a message. */
     val box = TextFieldState()
     val typed: String get() = box.text.toString()
     var answering by mutableStateOf<ChatMessage?>(null)

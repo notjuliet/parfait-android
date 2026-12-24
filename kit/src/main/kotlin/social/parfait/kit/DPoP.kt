@@ -1,5 +1,6 @@
 package social.parfait.kit
 
+import java.io.IOException
 import java.math.BigInteger
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -193,7 +194,8 @@ class DPoPSender(val key: DPoPKey, private val http: OkHttpClient = Http.client)
 
     private val nonces = ConcurrentHashMap<String, String>()
 
-    suspend fun send(request: Request, accessToken: String? = null, server: Server): HttpAnswer {
+    /** `once`: not signed afresh and sent again where the server's already had it (see [XrpcRequest.once]). */
+    suspend fun send(request: Request, accessToken: String? = null, server: Server, once: Boolean = false): HttpAnswer {
         val url = request.url
         val origin = url.origin
         // Off the thread it's asked from: the phone's secure chip takes its time to sign.
@@ -205,7 +207,10 @@ class DPoPSender(val key: DPoPKey, private val http: OkHttpClient = Http.client)
         var answer = http.send(sign(first))
         // Refused as a proof already seen: a request can be sent again by itself on a connection that went
         // stale, its proof with it. Signed afresh and asked once more.
-        if (wasReplayed(answer)) answer = http.send(sign(nonces[origin] ?: first))
+        if (wasReplayed(answer)) {
+            if (once) throw IOException("It got there, but no answer came back.")
+            answer = http.send(sign(nonces[origin] ?: first))
+        }
         val next = answer.header("DPoP-Nonce")
         if (next == null || next == first) return answer
         nonces[origin] = next

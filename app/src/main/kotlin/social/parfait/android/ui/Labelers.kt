@@ -86,7 +86,7 @@ fun SubscribeButton(labeler: String, actions: PostActions) {
 
 /** A label's name and what it's for, in the phone's language where its service gives one, else English, else the first. */
 private fun LabelDefinition.Described.words(): LabelDefinition.Locale? {
-    val phone = Locale.getDefault().language
+    val phone = Translations.phoneLang
     return locales.firstOrNull { it.lang.substringBefore('-') == phone } ?: locales.firstOrNull { it.lang.startsWith("en") } ?: locales.firstOrNull()
 }
 

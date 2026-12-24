@@ -88,7 +88,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,11 +125,9 @@ import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
 import social.parfait.kit.RichText
 import social.parfait.kit.Route
-import social.parfait.kit.Times
 import social.parfait.kit.Translation
 import social.parfait.kit.didOf
 import social.parfait.kit.like
-import social.parfait.kit.posts
 import social.parfait.kit.quietly
 import social.parfait.kit.repost
 
@@ -155,7 +155,7 @@ class PostActions(
     val onQuote: (PostView) -> Unit = {},
     /** Opens what else can be done with a post: where it came from a feed that asks, saying so. */
     val onMenu: (PostView, FeedTell?, PostLight) -> Unit = { _, _, _ -> },
-    /** Says something briefly, at the foot of the screen. */
+    /** Says something briefly, at the head of the screen. */
     val say: (String) -> Unit = {},
     /** Opens a link in a browser by name: for Bluesky's own links the app can't show, which mustn't come back to it. */
     val outside: (String) -> Unit = {},
@@ -387,8 +387,8 @@ fun ProfileBasic.liveNow(): LiveStatus.Stream? = live(LocalNow.current)
 
 /** Tapped, with its ripple a circle the picture's size, rather than a clip that would cut its LIVE tag off. */
 @Composable
-fun Modifier.roundClickable(size: Int, label: String? = null, onClick: () -> Unit): Modifier =
-    clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = (size / 2).dp), onClickLabel = label, onClick = onClick)
+fun Modifier.roundClickable(size: Int, onClick: () -> Unit): Modifier =
+    clickable(remember { MutableInteractionSource() }, ripple(bounded = false, radius = (size / 2).dp), onClick = onClick)
 
 /**
  * Someone streaming now, as the iOS app shows it on their profile right under who they are: a frame of it, what it's
@@ -622,12 +622,14 @@ private fun PostItself(
                     transformOrigin = TransformOrigin(0.5f, 0f)
                 },
             ) {
+                val live = post.author.liveNow() != null
                 Avatar(
                     post.author.avatar, picture, moderation.hidesAvatar,
-                    Modifier.roundClickable(picture) { actions.openProfile(post.author) }, live = post.author.liveNow() != null, name = post.author.name,
+                    // Passed over by TalkBack, their name beside it opening the same, but for saying they're live.
+                    Modifier.semantics { if (!live) hideFromAccessibility() }.roundClickable(picture) { actions.openProfile(post.author) },
+                    live = live, name = post.author.name,
                 )
                 // What's noted about their account, on their picture, clear of a live tag at its foot.
-                val live = post.author.liveNow() != null
                 LabelMark(
                     moderation.authorBadges, actions,
                     Modifier.align(if (live) Alignment.TopEnd else Alignment.BottomEnd).offset(x = 8.dp, y = if (live) (-8).dp else 8.dp),
@@ -969,7 +971,7 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
                 // Reposted, or quoted: asked which, as on the web and the iOS app.
                 var choosing by remember { mutableStateOf(false) }
                 Box(Modifier.weight(1f)) {
-                    Count(Icons.Repost, done.repostCount, Modifier, on = done.repost != null, enabled = !guest, label = "Repost or quote") {
+                    Count(Icons.Repost, done.repostCount, Modifier, on = done.repost != null, enabled = !guest, label = "Repost or quote", lit = "Reposted") {
                         choosing = true
                     }
                     if (choosing) Lights(light)
@@ -997,7 +999,7 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
                 Box(Modifier.weight(1f)) {
                     Count(
                         Icons.Like, done.likeCount + OthersLikes.change(post, account.did), Modifier,
-                        on = done.like != null, enabled = !guest, label = "Like",
+                        on = done.like != null, enabled = !guest, label = "Like", lit = "Liked",
                         hold = if (others.isNotEmpty()) ({ likingAs = true }) else null, holdLabel = "Like as another account",
                         filled = Icons.LikeFilled, flourish = Flourish.LIKE,
                     ) {
@@ -1044,6 +1046,8 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
 @Composable
 internal fun Count(
     icon: ImageVector, count: Int, modifier: Modifier, on: Boolean = false, enabled: Boolean = true, label: String,
+    /** What's said of it to TalkBack while it's lit. */
+    lit: String? = null,
     /** Held: something else, said by `holdLabel`. */
     hold: (() -> Unit)? = null, holdLabel: String? = null,
     /** Its sign filled once it's lit (a heart), poured in as it's lit here. */
@@ -1063,6 +1067,7 @@ internal fun Count(
         Row(
             Modifier.clip(CircleShape)
                 .combinedClickable(enabled = enabled, onClickLabel = label, onLongClickLabel = holdLabel, onLongClick = hold, onClick = action)
+                .semantics { if (on && lit != null) stateDescription = lit }
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

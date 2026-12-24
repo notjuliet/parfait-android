@@ -73,7 +73,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
-import java.util.Locale
 import kotlinx.coroutines.delay
 import social.parfait.android.AccountContext
 import social.parfait.android.AppModel
@@ -189,7 +188,8 @@ fun SearchScreen(state: SearchState, page: Page, model: AppModel, actions: PostA
         focus.clearFocus()
     }
     if (state.looked.isEmpty()) return
-    LaunchedEffect(state.section, state.looked, account.did) {
+    // Looked for again in the same words too, what was found let go of.
+    LaunchedEffect(state.section, state.people, state.feeds, account.did) {
         when (state.section) {
             SearchState.Section.PEOPLE -> state.loadPeople(account)
             SearchState.Section.FEEDS -> state.loadFeeds(account)
@@ -287,7 +287,7 @@ fun SearchCard(
     // Those whose name or code a language filter's value starts: with none of it typed yet, those you write in and the phone's first.
     val languages = remember(word) {
         val start = Regex("-?lang:(.*)").matchEntire(word)?.groupValues?.get(1)?.lowercase() ?: return@remember emptyList()
-        val likely = (model.lastLangs + Locale.getDefault().language + "en").distinct()
+        val likely = (model.lastLangs + Translations.phoneLang + "en").distinct()
         PostLanguages.all.map { it.first to PostLanguages.name(it.first) }
             .filter { (code, name) -> code.startsWith(start) || name.lowercase().startsWith(start) }
             .sortedBy { (code, _) -> likely.indexOf(code).let { if (start.isEmpty() && it >= 0) it else likely.size } }.take(5)

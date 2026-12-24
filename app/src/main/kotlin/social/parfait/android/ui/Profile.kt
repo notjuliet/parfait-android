@@ -70,8 +70,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -90,6 +93,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
 import social.parfait.android.trouble
+import social.parfait.kit.AuthorSection
 import social.parfait.kit.Embed
 import social.parfait.kit.FeedInfo
 import social.parfait.kit.FeedSlice
@@ -115,9 +119,7 @@ import social.parfait.kit.WebLink
 import social.parfait.kit.addToList
 import social.parfait.kit.canChat
 import social.parfait.kit.deleteRecord
-import social.parfait.kit.feed
 import social.parfait.kit.feeds
-import social.parfait.kit.follow
 import social.parfait.kit.lists
 import social.parfait.kit.listsWith
 import social.parfait.kit.ownLikes
@@ -582,10 +584,10 @@ private fun MediaTileView(tile: MediaTile, actions: PostActions, interactions: I
  * and the feeds, lists and starter packs they've made, where they've made any, as the web and the iOS app show them.
  */
 class ProfileState(val actor: String) {
-    enum class Section(val title: String, val filter: String?) {
+    enum class Section(val title: String, val posts: AuthorSection?) {
         // A labeler's labels first, as what it's for.
         LABELS("Labels", null),
-        POSTS("Posts", "posts_and_author_threads"), REPLIES("Replies", "posts_with_replies"), MEDIA("Media", "posts_with_media"),
+        POSTS("Posts", AuthorSection.POSTS), REPLIES("Replies", AuthorSection.REPLIES), MEDIA("Media", AuthorSection.MEDIA),
         LIKES("Likes", null), FEEDS("Feeds", null), LISTS("Lists", null), PACKS("Packs", null);
         val icon: ImageVector
             get() = when (this) {
@@ -623,7 +625,7 @@ class ProfileState(val actor: String) {
     var openingChosen = false
 
     /** Each kind of their posts, as it was left: switching back finds it where it was. */
-    val feeds = Section.entries.mapNotNull { section -> section.filter?.let { section to FeedState.author(actor, it) } }.toMap()
+    val feeds = Section.entries.mapNotNull { section -> section.posts?.let { section to FeedState.author(actor, it) } }.toMap()
 
     /** Where the wall of their media is read to. */
     val wall = LazyStaggeredGridState()
@@ -638,6 +640,7 @@ class ProfileState(val actor: String) {
 
     suspend fun load(account: AccountContext) {
         val labelers = account.preferences?.labelers
+        failure = null
         try {
             profile = account.client.profileDetailed(actor)
             readWith = labelers
@@ -983,7 +986,7 @@ private fun ProfileHeader(
         // the picture drops as the profile comes, as on the web. Fainter than the rest, being so large. Over it, who they
         // are as they were tapped, at once, while the rest comes; else the picture's place, and that it's on its way.
         Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2.3f).background(colors.raised.copy(alpha = 0.5f))) {
+            Box(Modifier.bannerShape().background(colors.raised.copy(alpha = 0.5f))) {
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp).background(Brush.verticalGradient(listOf(colors.paper.copy(alpha = 0f), colors.paper))))
             }
             Column(Modifier.pullUp(40.dp).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1014,7 +1017,7 @@ private fun ProfileHeader(
     }
     Column(Modifier.fillMaxWidth()) {
         if (banner != null) {
-            Box(Modifier.fillMaxWidth().aspectRatio(2.3f).background(colors.raised).clickable(onClickLabel = "View banner") { view(banner, Embed.AspectRatio(3.0, 1.0)) }) {
+            Box(Modifier.bannerShape().background(colors.raised).clickable(onClickLabel = "View banner") { view(banner, Embed.AspectRatio(3.0, 1.0)) }) {
                 AsyncImage(banner, "Banner", Modifier.matchParentSize().picturePlace(stage, banner), contentScale = ContentScale.Crop)
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(72.dp).background(Brush.verticalGradient(listOf(colors.paper.copy(alpha = 0f), colors.paper))))
             }
@@ -1029,7 +1032,7 @@ private fun ProfileHeader(
                     who.avatar, 88, moderation.hidesPictures,
                     Modifier.border(3.dp, colors.paper, CircleShape).then(
                         if (picture == null) Modifier
-                        else Modifier.clip(CircleShape).clickable(onClickLabel = "View picture") { view(picture, Embed.AspectRatio(1.0, 1.0)) }.picturePlace(stage, picture),
+                        else Modifier.clip(CircleShape).semantics { contentDescription = "Profile picture" }.clickable(onClickLabel = "View picture") { view(picture, Embed.AspectRatio(1.0, 1.0)) }.picturePlace(stage, picture),
                     ),
                     live = who.liveNow() != null, name = who.name,
                 )
@@ -1167,6 +1170,13 @@ private fun Counted(count: Int, word: String, open: () -> Unit) {
         },
         style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = colors.faint,
     )
+}
+
+/** A banner's room: its shape across the page, but a strip of it on a phone on its side, else it's all there'd be of them. */
+@Composable
+private fun Modifier.bannerShape(): Modifier {
+    val short = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
+    return fillMaxWidth().then(if (short) Modifier.height(112.dp) else Modifier.aspectRatio(2.3f))
 }
 
 /** Laid out `by` higher than it stands, into what's above it: a profile's picture into its banner's fade. */

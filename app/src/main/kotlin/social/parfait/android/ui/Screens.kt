@@ -260,6 +260,8 @@ fun Sections(
     var row by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val places = remember { mutableMapOf<Int, LayoutCoordinates>() }
     val haptics = LocalHapticFeedback.current
+    val selectedNow by rememberUpdatedState(selected)
+    val chooseNow by rememberUpdatedState(choose)
     val lit = sliding ?: selected
     // The one chosen kept in sight where they don't all fit: chosen, or come back to, the row slides as far as it shows
     // whole, as the iOS app's does. Again as the chosen one widens with its name.
@@ -292,7 +294,7 @@ fun Sections(
                     else Modifier.pointerInput(sections.size) {
                         detectHorizontalDragGestures(
                             onDragEnd = {
-                                sliding?.let { if (it != selected) choose(it) }
+                                sliding?.let { if (it != selectedNow) chooseNow(it) }
                                 sliding = null
                             },
                             onDragCancel = { sliding = null },

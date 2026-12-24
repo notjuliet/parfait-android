@@ -222,10 +222,10 @@ suspend fun XrpcClient.feed(uri: String, langs: List<String> = emptyList(), curs
 suspend fun XrpcClient.listFeed(uri: String, cursor: String? = null, limit: Int = 30): FeedPage =
     query("app.bsky.feed.getListFeed", "list" to uri, "limit" to limit, "cursor" to cursor, read = FeedPage::read)
 
-/** Someone's posts, as their profile shows them, their pinned post first. */
-suspend fun XrpcClient.authorFeed(actor: String, filter: String = "posts_and_author_threads", cursor: String? = null, limit: Int = 30): FeedPage =
+/** Someone's posts of a kind, as their profile shows them; with `pins`, their pinned post first. */
+internal suspend fun XrpcClient.authorFeed(actor: String, filter: String, cursor: String?, limit: Int, pins: Boolean): FeedPage =
     query(
-        "app.bsky.feed.getAuthorFeed", "actor" to actor, "filter" to filter, "includePins" to (cursor == null),
+        "app.bsky.feed.getAuthorFeed", "actor" to actor, "filter" to filter, "includePins" to pins,
         "limit" to limit, "cursor" to cursor, read = FeedPage::read,
     )
 

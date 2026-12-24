@@ -133,12 +133,14 @@ fun NotificationSettings(actions: PostActions) {
             PushStanding(standing, actions)
             for (kind in NotificationPreferences.Kind.entries) {
                 val setting = shown.settings[kind] ?: NotificationPreferences.Setting(include = "all", list = true)
-                fun save(next: NotificationPreferences.Setting) {
+                // Put back by itself if it can't be saved, any other changed meanwhile left as it is; `then`, only once it is.
+                fun save(next: NotificationPreferences.Setting, then: () -> Unit = {}) {
                     val now = shown.copy(settings = shown.settings + (kind to next))
                     preferences.value = now
-                    changing(actions, { preferences.value = shown }) {
+                    changing(actions, { preferences.value = preferences.value?.let { it.copy(settings = it.settings + (kind to setting)) } }) {
                         account.client.setNotificationPreference(kind, next)
                         pushing.changed(now, account)
+                        then()
                     }
                 }
                 if (kind.filterable) {
@@ -158,14 +160,15 @@ fun NotificationSettings(actions: PostActions) {
                             {
                                 DropdownMenuItem(
                                     { MenuText("Push notifications") }, { pushing.choose(it, !pushed, account) },
-                                    trailingIcon = { if (pushed) Tick() },
+                                    trailingIcon = { if (pushed) Tick("On") },
                                 )
                             }
                         },
                     ) { from ->
-                        save(setting.from(from))
-                        // Turned off, it isn't pushed either; turned on again, it is.
-                        if (push != null && off != (from == NotificationPreferences.From.OFF)) pushing.choose(push, off, account)
+                        save(setting.from(from)) {
+                            // Turned off, it isn't pushed either; turned on again, it is.
+                            if (push != null && off != (from == NotificationPreferences.From.OFF)) pushing.choose(push, off, account)
+                        }
                     }
                 } else {
                     Toggle(kind.title, setting.list != false) { on -> save(setting.copy(list = on)) }
@@ -208,7 +211,7 @@ fun PostSubscriptions(actions: PostActions) {
                 }
                 TextButton({
                     subscribed.value = people.filter { it.did != who.did }
-                    changing(actions, { subscribed.value = people }) { account.client.setPostSubscription(who.did, posts = false, replies = false) }
+                    changing(actions, { subscribed.value = subscribed.value.orEmpty() + who }) { account.client.setPostSubscription(who.did, posts = false, replies = false) }
                 }) { Text("Turn off", color = colors.muted) }
             }
         } }

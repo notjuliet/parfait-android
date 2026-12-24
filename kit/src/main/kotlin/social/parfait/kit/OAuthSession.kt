@@ -79,7 +79,12 @@ class OAuthSession(
     @Volatile
     private var left = false
 
+    /** The sign-in has run out, its key gone with it: nothing more is asked until it's signed in again (see [resume]). */
+    @Volatile
+    private var over = false
+
     override suspend fun send(request: XrpcRequest): HttpAnswer {
+        if (over) throw OAuthError.Expired()
         if (unkept && withContext(Dispatchers.IO) { runCatching { store.save(data) }.isSuccess }) unkept = false
         val expiresAt = data.expiresAt
         if (expiresAt != null && Duration.between(Instant.now(), expiresAt) < MARGIN) {
@@ -95,7 +100,7 @@ class OAuthSession(
 
     private suspend fun sendOnce(request: XrpcRequest, token: String): HttpAnswer {
         val signed = request.request(data.pds.toHttpUrl()).newBuilder().header("Authorization", "DPoP $token").build()
-        return sender.send(signed, accessToken = token, server = DPoPSender.Server.RESOURCE)
+        return sender.send(signed, accessToken = token, server = DPoPSender.Server.RESOURCE, once = request.once)
     }
 
     /**
@@ -113,6 +118,7 @@ class OAuthSession(
             } catch (ranOut: OAuthError.Expired) {
                 // Not if it was signed in again while this was on its way, nor once it's signed out.
                 if (!left && data.accessToken == current.accessToken) {
+                    over = true
                     quietly { store.delete(did) }
                     store.letGo(current)
                     expired?.invoke()
@@ -158,6 +164,7 @@ class OAuthSession(
             data = signedIn
             sender = DPoPSender(signedIn.key, http)
             unkept = false
+            over = false
         }
     }
 

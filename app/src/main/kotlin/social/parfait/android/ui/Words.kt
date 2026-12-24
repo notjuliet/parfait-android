@@ -72,8 +72,6 @@ import social.parfait.kit.Highlight
 import social.parfait.kit.RichText
 import social.parfait.kit.RichTextChunk
 import social.parfait.kit.Times
-import social.parfait.kit.block
-import social.parfait.kit.like
 
 /** Words to be picked out and copied, as they were written: without the marks put among them to keep a few on one line. */
 @Composable

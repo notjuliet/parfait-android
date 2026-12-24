@@ -382,7 +382,7 @@ private fun Tile(url: String?, alt: String, modifier: Modifier, badge: String? =
             .then(if (open != null && !veiled) Modifier.clickable(onClickLabel = "Open picture", onClick = open) else Modifier),
     ) {
         AsyncImage(
-            url, if (veiled) null else alt.ifEmpty { null }, Modifier.matchParentSize().then(if (veiled) Modifier.blur(28.dp) else Modifier),
+            url, if (veiled) null else alt.ifBlank { if (open != null) "Picture" else null }, Modifier.matchParentSize().then(if (veiled) Modifier.blur(28.dp) else Modifier),
             contentScale = ContentScale.Crop,
             onSuccess = { arrived = true },
         )

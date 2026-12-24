@@ -149,7 +149,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.round
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -342,7 +341,7 @@ fun ParfaitRoot(model: AppModel) {
             onQuote = { write(Writing(quote = it)) },
             onMenu = { post, tell, light ->
                 menuAt = pressed.at
-                menuFor = OpenMenu(post, tell, light)
+                menuFor = OpenMenu(post, tell, light, as_)
             },
             say = { words -> tell(words) },
             likeAs = ::likeAs,
@@ -357,6 +356,7 @@ fun ParfaitRoot(model: AppModel) {
         tabsOpen = false
         accountsUp = false
         typingSearch = null
+        menuFor = null
         stage.opened = null
         when (arrival) {
             is Arrival.Link -> {
@@ -490,7 +490,7 @@ fun ParfaitRoot(model: AppModel) {
 
     // Back from one of the account's places, at its first page: to the tab it was come to from. A page back within a tab
     // is the page stack's (see PageStack), followed as it's drawn.
-    BackHandler(enabled = tab != null && tab.path.isEmpty() && tab.place != null) {
+    BackHandler(enabled = !accountsUp && tab != null && tab.path.isEmpty() && tab.place != null) {
         model.tabs.activeTab?.let(model::goBack)
     }
 
@@ -569,9 +569,10 @@ fun ParfaitRoot(model: AppModel) {
                             answering != null -> Foot.Reply(answering, here)
                             composing != null -> Foot.Write(composing, here)
                             typing != null -> Foot.Search(typing, null)
+                            up -> Foot.Bar
                             search != null -> Foot.Search(search, page)
                             conversation != null -> Foot.Chat(conversation, hereActions)
-                            up || !aside -> Foot.Bar
+                            !aside -> Foot.Bar
                             else -> Foot.None
                         }
                         FootOf(foot) { shows ->
@@ -874,9 +875,10 @@ fun ParfaitRoot(model: AppModel) {
             PopoverLayer(popovers)
             // Over the tabs too: what couldn't be done from there is said while they're up.
             NoticeLayer(notices, stage, Modifier.align(Alignment.TopCenter))
-            menuFor?.let { (post, tell, light) ->
+            // As the account it was opened as, whichever's in front by the time something's chosen.
+            menuFor?.let { (post, tell, light, by) ->
                 Lights(light)
-                Box(Modifier.offset { besideFinger(menuAt, windowWidth) }.size(1.dp)) { PostMenu(post, actions, account.interactions, tell, close = { menuFor = null }) }
+                Box(Modifier.offset { besideFinger(menuAt, windowWidth) }.size(1.dp)) { PostMenu(post, actionsFor(by), by.interactions, tell, close = { menuFor = null }) }
             }
             // A post of one of your accounts being edited, from its menu or its pencil: as that account.
             for (each in model.accounts) {
@@ -1209,6 +1211,7 @@ private fun SideBar(
                             }
                         }
                         .semantics {
+                            contentDescription = "Your profile"
                             customActions = listOf(CustomAccessibilityAction("Accounts") { openAccounts(); true })
                         },
                     contentAlignment = Alignment.Center,
@@ -1408,7 +1411,7 @@ private fun Bar(
             if (!alone) {
                 Avatar(
                     account.profile?.avatar, 36,
-                    modifier = Modifier.padding(start = pictureStart).then(motion.picture).clip(CircleShape)
+                    modifier = Modifier.padding(start = pictureStart).then(motion.picture).clip(CircleShape).semantics { contentDescription = "Your profile" }
                         .combinedClickable(onClickLabel = "Your profile", onClick = openProfile, onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() }),
                 )
             }
@@ -1642,7 +1645,7 @@ private fun Density.besideFinger(at: Offset, window: Dp): IntOffset {
 }
 
 /** A post's menu that's open: its post, what to tell of it to the feed it came from, and its row's light. */
-private data class OpenMenu(val post: PostView, val tell: FeedTell?, val light: PostLight)
+private data class OpenMenu(val post: PostView, val tell: FeedTell?, val light: PostLight, val by: AccountContext)
 
 /** Where a finger last came down on the screen: not state, so noting it draws nothing again. */
 private class PressSpot {

@@ -72,6 +72,7 @@ import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
 import social.parfait.android.AppModel
 import social.parfait.android.trouble
+import social.parfait.kit.AuthorSection
 import social.parfait.kit.FeedPage
 import social.parfait.kit.FeedSlice
 import social.parfait.kit.FeedSlices
@@ -90,7 +91,6 @@ import social.parfait.kit.findPosts
 import social.parfait.kit.isLongOwnThread
 import social.parfait.kit.listFeed
 import social.parfait.kit.quietly
-import social.parfait.kit.thread
 import social.parfait.kit.timeline
 
 /** A feed as it's read: its entries as they came, grouped into rows, and where the next page starts. */
@@ -182,8 +182,9 @@ class FeedState(
         if (!started && !loading) refresh(account)
     }
 
-    suspend fun refresh(account: AccountContext) {
-        if (refreshing) return
+    /** From the top again; `anew`, whatever read of it is under way, as that one's of something else (another order). */
+    suspend fun refresh(account: AccountContext, anew: Boolean = false) {
+        if (refreshing && !anew) return
         val mine = ++reading
         refreshing = slices.isNotEmpty()
         loading = true
@@ -323,10 +324,10 @@ class FeedState(
             FeedState(FeedTuning.CUSTOM, offersNew = true) { account, cursor -> account.client.feed(uri, langs(), cursor) }
         fun list(uri: String) = FeedState(FeedTuning.FOLLOWING, offersNew = true) { account, cursor -> account.client.listFeed(uri, cursor) }
         /** Someone's posts of a kind: new ones offered on their posts and replies, past their pinned post, as on the web. */
-        fun author(actor: String, filter: String) = FeedState(
-            FeedTuning.NONE, asked = true, offersNew = filter != "posts_with_media",
+        fun author(actor: String, section: AuthorSection) = FeedState(
+            FeedTuning.NONE, asked = true, offersNew = section != AuthorSection.MEDIA,
             ownCount = { account -> actor == account.did || actor == account.profile?.handle },
-        ) { account, cursor -> account.client.authorFeed(actor, filter, cursor) }
+        ) { account, cursor -> account.client.authorFeed(actor, section, cursor) }
         fun search(words: String, sort: SearchSort) = FeedState(FeedTuning.NONE) { account, cursor ->
             findPosts(account.client.takeIf { !account.isGuest }, words, sort, account.viewer, cursor)
         }

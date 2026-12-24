@@ -65,6 +65,8 @@ class EditingTest {
         assertEquals("jul" to 3, Compose.mentionBeingTyped("hi @jul", 7))
         assertEquals("", Compose.mentionBeingTyped("hi @", 4)?.first)
         assertNull(Compose.mentionBeingTyped("mail a@b", 8))
+        assertEquals("Zoë" to 3, Compose.mentionBeingTyped("hi @Zoë", 7))
+        assertEquals("日本", Compose.mentionBeingTyped("@日本", 3)?.first)
         assertNull(Compose.mentionBeingTyped("hi @jul ", 8))
     }
 
@@ -122,8 +124,8 @@ class ThreadDraftTest {
         list.write("first", "d")
         list.write("x".repeat(301), second)
         assertFalse(list.canSend("d"))
-        // Posted already, it isn't looked at again.
-        list.update(second) { it.copy(sent = RecordRef("at://x", "c")) }
+        // Made to fit.
+        list.update(second) { it.copy(text = "short enough") }
         assertTrue(list.canSend("d"))
     }
 
@@ -207,8 +209,20 @@ class DraftSyncTest {
         list.merge(listOf(view("r1", listOf("v2"), 2_000)), me, emptySet(), device)
         assertEquals("v2", list["d"]?.text)
         list.write("mine", "d")
-        list.merge(listOf(view("r1", listOf("v3"), 3_000)), me, emptySet(), device)
+        assertTrue(list.merge(listOf(view("r1", listOf("v3"), 3_000)), me, emptySet(), device).push.isEmpty())
         assertEquals("mine", list["d"]?.text)
+    }
+
+    @Test
+    fun aChangeHereThatNeverGotThereIsSentAgain() {
+        val list = DraftList()
+        val there = listOf(view("r1", listOf("v1"), 1_000))
+        list.merge(there, me, emptySet(), device, newId = { "d" })
+        assertTrue(list.merge(there, me, emptySet(), device).push.isEmpty())
+        // Written with no network, say: Bluesky still has it as it was.
+        list.write("v1, and more", "d")
+        assertEquals(listOf("d"), list.merge(there, me, emptySet(), device).push)
+        assertEquals("v1, and more", list["d"]?.text)
     }
 
     @Test
