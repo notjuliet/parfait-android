@@ -81,7 +81,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -95,6 +94,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -165,7 +165,9 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -994,13 +996,15 @@ private fun ViewerThread(state: ThreadState, from: MediaPost, interactions: Inte
 private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
     val images = opened.images
     val pager = rememberPagerState(initialPage = opened.start) { images.size }
-    val zooms = remember { mutableStateMapOf<Int, Float>() }
+    val closeness = remember { images.map { Closeness() } }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val told = remember { Told() }
     val say: (String) -> Unit = { told.words = it }
     val current = pager.currentPage
-    val zoomed = (zooms[current] ?: 1f) > 1.01f
+    val zoomed by remember { derivedStateOf { closeness[pager.currentPage].isZoomed } }
+    // Gone from, one looked at closer is its own size again when it's next come to.
+    LaunchedEffect(pager.settledPage) { closeness.forEachIndexed { index, it -> if (index != pager.settledPage) it.reset() } }
     MediaViewer(
         stage, opened, images[current].aspectRatio?.ratio, opened.places.getOrNull(current), pullable = !zoomed, told,
         holds = listOf(
@@ -1015,7 +1019,7 @@ private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
                 userScrollEnabled = !zoomed,
                 beyondViewportPageCount = 1,
             ) { index ->
-                ZoomablePicture(images[index], room.size, onTap = tapped, onHold = held, onScale = { zooms[index] = it })
+                ZoomablePicture(images[index], closeness[index], room.size, onTap = tapped, onHold = held)
             }
             if (flight != null) {
                 val veiled = LocalMediaVeiled.current
@@ -1088,61 +1092,98 @@ private fun Description(text: String) {
 }
 
 /**
+ * How closely a picture's looked at. Said in this one place, so what's drawn and whether it's swiped past or pulled away
+ * can't come to differ.
+ */
+@Stable
+private class Closeness {
+    var scale by mutableFloatStateOf(1f)
+    var offset by mutableStateOf(Offset.Zero)
+
+    /** The size a double tap's taking it to, until it's there. */
+    var heading by mutableStateOf<Float?>(null)
+        private set
+    private var going: Job? = null
+
+    /** Bigger than its own size, or about to be: at its own size as soon as it's on its way back there. */
+    val isZoomed: Boolean get() = (heading ?: scale) > 1.01f
+
+    fun goTo(target: Float, end: Offset, scope: CoroutineScope) {
+        stop()
+        heading = target
+        val from = scale
+        val start = offset
+        going = scope.launch {
+            animate(0f, 1f, animationSpec = tween(220, easing = FastOutSlowInEasing)) { t, _ ->
+                scale = from + (target - from) * t
+                offset = start + (end - start) * t
+            }
+            heading = null
+        }
+    }
+
+    /** Left where it is, for fingers to take it from there. */
+    fun stop() {
+        going?.cancel()
+        heading = null
+    }
+
+    fun reset() {
+        stop()
+        scale = 1f
+        offset = Offset.Zero
+    }
+}
+
+/**
  * One picture to look at closely: pinched, or double tapped, to look closer, and moved about while it's bigger than the
  * screen. At its own size, it takes no drag of one finger: that's for swiping to the next, or pulling it away.
  */
 @Composable
-private fun ZoomablePicture(image: Embed.Image, screen: Size, onTap: () -> Unit, onHold: (Offset) -> Unit, onScale: (Float) -> Unit) {
+private fun ZoomablePicture(image: Embed.Image, near: Closeness, screen: Size, onTap: () -> Unit, onHold: (Offset) -> Unit) {
     val tap by rememberUpdatedState(onTap)
     val hold by rememberUpdatedState(onHold)
     // Under its cover: blurred past making out, and not looked at closer.
     val veiled = LocalMediaVeiled.current
     val veiledNow by rememberUpdatedState(veiled)
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
     val scope = rememberCoroutineScope()
-    val fit = fitted(image.aspectRatio?.ratio, Rect(Offset.Zero, screen)).size
-    val middle = Offset(screen.width / 2, screen.height / 2)
+    // As it is now, for the fingers below: turned sideways, or with the conversation up, it's another shape.
+    val room by rememberUpdatedState(screen)
+
+    fun middle() = Offset(room.width / 2, room.height / 2)
 
     fun clamped(at: Offset, size: Float): Offset {
-        val x = max(0f, (fit.width * size - screen.width) / 2)
-        val y = max(0f, (fit.height * size - screen.height) / 2)
+        val fit = fitted(image.aspectRatio?.ratio, Rect(Offset.Zero, room))
+        val x = max(0f, (fit.width * size - room.width) / 2)
+        val y = max(0f, (fit.height * size - room.height) / 2)
         return Offset(at.x.coerceIn(-x, x), at.y.coerceIn(-y, y))
     }
 
-    fun zoomTo(target: Float, about: Offset) {
-        val from = scale
-        val start = offset
-        val end = clamped((about - middle) * (1 - target), target)
-        onScale(target)
-        scope.launch {
-            animate(0f, 1f, animationSpec = tween(220, easing = FastOutSlowInEasing)) { t, _ ->
-                scale = from + (target - from) * t
-                offset = start + (end - start) * t
-            }
-        }
-    }
+    LaunchedEffect(screen) { near.offset = clamped(near.offset, near.scale) }
 
     Box(
         Modifier
             .fillMaxSize()
+            // None of it over the one beside it.
+            .clipToBounds()
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     do {
                         val event = awaitPointerEvent()
                         val fingers = event.changes.count { it.pressed }
-                        if (!veiledNow && (fingers > 1 || scale > 1.01f)) {
-                            val now = scale
+                        // One finger moves it about, but not while a double tap's taking it somewhere; two take over from that.
+                        if (!veiledNow && (fingers > 1 || (fingers == 1 && near.heading == null && near.isZoomed))) {
+                            near.stop()
+                            val now = near.scale
                             val next = (now * event.calculateZoom()).coerceIn(1f, 5f)
                             val change = next / now
                             val centroid = event.calculateCentroid(useCurrent = false)
-                            var moved = offset
-                            if (centroid.isSpecified) moved = (centroid - middle) * (1 - change) + moved * change
+                            var moved = near.offset
+                            if (centroid.isSpecified) moved = (centroid - middle()) * (1 - change) + moved * change
                             moved += event.calculatePan()
-                            scale = next
-                            offset = clamped(moved, next)
-                            onScale(next)
+                            near.scale = next
+                            near.offset = clamped(moved, next)
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         }
                     } while (event.changes.any { it.pressed })
@@ -1150,7 +1191,13 @@ private fun ZoomablePicture(image: Embed.Image, screen: Size, onTap: () -> Unit,
             }
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onDoubleTap = { at -> if (veiledNow) tap() else if (scale > 1.01f) zoomTo(1f, middle) else zoomTo(2.5f, at) },
+                    onDoubleTap = { at ->
+                        when {
+                            veiledNow -> tap()
+                            near.isZoomed -> near.goTo(1f, Offset.Zero, scope)
+                            else -> near.goTo(2.5f, clamped((at - middle()) * (1 - 2.5f), 2.5f), scope)
+                        }
+                    },
                     onTap = { tap() },
                     onLongPress = { hold(it) },
                 )
@@ -1162,10 +1209,10 @@ private fun ZoomablePicture(image: Embed.Image, screen: Size, onTap: () -> Unit,
             remember(image.fullsize) { ImageRequest.Builder(context).data(image.fullsize).size(coil3.size.Size.ORIGINAL).build() },
             image.alt.ifEmpty { null },
             Modifier.fillMaxSize().graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                translationX = offset.x
-                translationY = offset.y
+                scaleX = near.scale
+                scaleY = near.scale
+                translationX = near.offset.x
+                translationY = near.offset.y
             }.then(if (veiled) Modifier.blur(40.dp) else Modifier),
             // The picture already shown small, until the whole of it's here.
             placeholder = rememberAsyncImagePainter(image.thumb),
