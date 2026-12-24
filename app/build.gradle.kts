@@ -92,7 +92,7 @@ androidComponents {
         variant.outputs.forEach { it.versionCode.set(code) }
         tasks.register<Deploy>("deploy") {
             group = "publishing"
-            description = "Tests the kit, builds a release and sends it to Google Play's internal test."
+            description = "Tests the kit, builds a release and sends it to Google Play's closed test."
             dependsOn(":kit:test")
             bundle.set(variant.artifacts.get(SingleArtifact.BUNDLE))
             app.set(variant.applicationId)
@@ -103,7 +103,7 @@ androidComponents {
 }
 
 /**
- * A release sent to Google Play's internal test through Play's own API, with nothing but what Java has: as a service
+ * A release sent to Google Play's closed test through Play's own API, with nothing but what Java has: as a service
  * account Play lets release to testing tracks only. With -Pdry, it only checks it can, and sends nothing.
  */
 abstract class Deploy : DefaultTask() {
@@ -123,9 +123,9 @@ abstract class Deploy : DefaultTask() {
         var sent = false
         try {
             if (dry.get()) {
-                val releases = call(http, token, "GET", "$edits/$edit/tracks/internal")["releases"] as? List<*>
+                val releases = call(http, token, "GET", "$edits/$edit/tracks/alpha")["releases"] as? List<*>
                 val now = releases.orEmpty().joinToString { (it as Map<*, *>).let { r -> "${r["versionCodes"]} ${r["status"]}" } }
-                logger.lifecycle("Google Play's internal test has ${now.ifEmpty { "nothing" }}. Nothing sent.")
+                logger.lifecycle("Google Play's closed test has ${now.ifEmpty { "nothing" }}. Nothing sent.")
                 return
             }
             val upload = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${app.get()}" +
@@ -135,10 +135,10 @@ abstract class Deploy : DefaultTask() {
                 .POST(HttpRequest.BodyPublishers.ofFile(bundle.get().asFile.toPath())).build()
             val code = answer(http.send(request, HttpResponse.BodyHandlers.ofString()))["versionCode"].toString()
             val release = mapOf("versionCodes" to listOf(code), "status" to "completed")
-            call(http, token, "PUT", "$edits/$edit/tracks/internal", JsonOutput.toJson(mapOf("track" to "internal", "releases" to listOf(release))))
+            call(http, token, "PUT", "$edits/$edit/tracks/alpha", JsonOutput.toJson(mapOf("track" to "alpha", "releases" to listOf(release))))
             call(http, token, "POST", "$edits/$edit:commit")
             sent = true
-            logger.lifecycle("Sent $code to Google Play's internal test.")
+            logger.lifecycle("Sent $code to Google Play's closed test.")
         } finally {
             if (!sent) runCatching { call(http, token, "DELETE", "$edits/$edit") }
         }

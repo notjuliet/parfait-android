@@ -37,12 +37,12 @@ adb reverse tcp:2470 tcp:2470
 ## Releasing
 
 ```sh
-./gradlew deploy          # tests, builds and sends a release to Google Play's internal test
+./gradlew deploy          # tests, builds and sends a release to Google Play's closed test
 ./gradlew deploy -Pdry    # only checks it could
 ```
 
-A release's version code is the minutes since 2026 began, so it never needs raising. From the internal
-test, promote it in Play Console.
+A release's version code is the minutes since 2026 began, so it never needs raising. Google looks it over
+before testers get it.
 
 It's signed with the upload key named in `keystore.properties`, kept out of the repo:
 
