@@ -588,6 +588,27 @@ class ThreadShapeTest {
     }
 
     @Test
+    fun repliesToBeHiddenGoApartWithWhatsUnderThem() {
+        val shape = ThreadShape.of(
+            page(item(3, 0, "did:plc:op"), item(4, 1, "did:plc:bot"), item(5, 2), item(6, 1), item(7, 2, "did:plc:bot"), item(8, 3, more = 2), item(9, 2), item(10, 1)).thread
+        )
+        fun text(posts: List<PostView>) = posts.map { it.record.text }
+        val hides = { post: PostView -> post.author.did == "did:plc:bot" }
+        // As conversations: one that starts with it goes whole, one with it further down ends before it.
+        val (talk, apart) = shape.without(asTree = false, hides)
+        assertEquals(listOf(listOf("6"), listOf("10")), talk.branches.map { text(it.posts) })
+        assertEquals(listOf(0, 0), talk.branches.map { it.more })
+        assertEquals(listOf("4", "7"), text(apart))
+        // As a tree, the other replies to the same post stay.
+        val (tree, under) = shape.without(asTree = true, hides)
+        assertEquals(listOf("6", "10"), text(tree.tree.map { it.post }))
+        assertEquals(listOf("9"), text(tree.tree[0].replies.map { it.post }))
+        assertEquals(listOf("4", "7"), text(under))
+        // With none to hide, it's the same.
+        assertEquals(shape to emptyList(), shape.without(asTree = false) { false })
+    }
+
+    @Test
     fun aThreadIsReadAsATree() {
         val tree = ThreadShape.of(
             page(

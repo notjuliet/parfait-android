@@ -130,6 +130,24 @@ class ModerationTest {
         assertTrue(shown.authorBadges.all { it.onAccount && it.labeler == other })
     }
 
+    /** A labeler's label that covers nothing by itself, only pointed out, as one for bots does. */
+    @Test
+    fun aLabelSetToHideHidesWhateverItCovers() {
+        fun set(preference: LabelPreference) = options { copy(preferencesByLabeler = preferencesByLabeler + (other to mapOf("undisclosed-bot" to preference))) }
+            .copy(definitions = mapOf(other to LabelDefinition.definitions(listOf("undisclosed-bot"), listOf(LabelDefinition.Described("undisclosed-bot", "alert", "none", "warn")))))
+        val onAccount = post(author = mapOf("labels" to listOf(mapOf("src" to other, "uri" to author, "val" to "undisclosed-bot"))))
+        val onPost = post(labels = listOf(other to "undisclosed-bot"))
+        for (post in listOf(onAccount, onPost)) {
+            assertEquals("undisclosed-bot", PostModeration.hiding(post, set(LabelPreference.HIDE))?.label)
+            assertNull(PostModeration.hiding(post, set(LabelPreference.WARN)))
+            assertNull(PostModeration.hiding(post, set(LabelPreference.IGNORE)))
+            // Never one's own.
+            assertNull(PostModeration.hiding(post, set(LabelPreference.HIDE).copy(viewer = author)))
+        }
+        // Not for a muted account or a muted word: those are folded where they are.
+        assertNull(PostModeration.hiding(post(author = mapOf("viewer" to mapOf("muted" to true))), options()))
+    }
+
     @Test
     fun aProfilesLabelsComeAsBadgesWithTheirLabeler() {
         var options = options { copy(preferencesByLabeler = preferencesByLabeler + (other to emptyMap())) }

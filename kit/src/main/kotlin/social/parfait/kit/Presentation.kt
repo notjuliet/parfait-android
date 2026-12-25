@@ -64,8 +64,8 @@ data class PostModeration(
             val decision = Moderation.decide(post, options)
             val shown = decision.restrictions(context)
             // Causes that come from a quoted post fold only the quote's card. A label that would leave a post out
-            // of a feed doesn't fold it where it's kept anyway: what it covers is its media. Mutes, muted words and
-            // hidden posts still fold it.
+            // of a feed doesn't fold it where it was asked for: what it covers is its media. Mutes, muted words and
+            // hidden posts still fold it. Among others' replies it's kept out as well (see [hiding]).
             val own = (shown.filters.filter { it.label == null } + shown.blurs).filter { !it.downgraded && !(asked && it.isOwnChoice) }
             val content = decision.restrictions(DisplayContext.CONTENT_VIEW)
             val all = labelBadges(listOf(content.alerts to true, content.informs to false))
@@ -77,6 +77,16 @@ data class PostModeration(
                 badges = all.filter { it.alert || !it.onAccount },
                 authorBadges = all.filter { !it.alert && it.onAccount },
             )
+        }
+
+        /**
+         * Why a post isn't to be shown among others in a thread, as in a feed: a label the account has set to hide, on it or
+         * on its author, whatever else the label would cover. None where there's no such label.
+         */
+        fun hiding(post: PostView, options: ModerationOptions): ModerationCover? {
+            if (post.labels.isEmpty() && post.author.labels.isEmpty()) return null
+            val shown = Moderation.byLabels(post, options).restrictions(DisplayContext.CONTENT_LIST)
+            return shown.filters.firstOrNull { it.label != null }?.let { ModerationCover(it.name, !shown.noOverride) }
         }
 
         /** A quoted post, as the card it's shown as inside another. */

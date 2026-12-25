@@ -143,6 +143,26 @@ data class ThreadShape(
         return copy(branches = sorted(branches) { it.id }, tree = sorted(tree) { it.id })
     }
 
+    /**
+     * The thread without the replies the account would have hidden, nor what's under them, as Bluesky's app leaves them out;
+     * and those replies, top to bottom as it's shown (`asTree` or not), for when they're asked for. What the post answers
+     * stays: it's what it's about.
+     */
+    fun without(asTree: Boolean, hides: (PostView) -> Boolean): Pair<ThreadShape, List<PostView>> {
+        val apart = mutableListOf<PostView>()
+        fun kept(post: PostView, noted: Boolean): Boolean {
+            val hidden = hides(post)
+            if (hidden && noted) apart += post
+            return !hidden
+        }
+        fun nodes(from: List<Node>): List<Node> = from.mapNotNull { node -> if (kept(node.post, asTree)) node.copy(replies = nodes(node.replies)) else null }
+        val talk = branches.mapNotNull { branch ->
+            val shown = branch.posts.takeWhile { kept(it, !asTree) }
+            if (shown.size == branch.posts.size) branch else if (shown.isEmpty()) null else Branch(shown, 0)
+        }
+        return copy(branches = talk, tree = nodes(tree)) to apart
+    }
+
     companion object {
         /** How many steps down a thread shown as a tree goes, before "Continue thread". */
         const val TREE_DEPTH = 6

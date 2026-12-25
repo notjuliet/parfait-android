@@ -312,6 +312,13 @@ object Moderation {
         return decision.merged(decide(post.author, options), post.embed?.quote?.let { decideQuote(it, options) }?.downgraded())
     }
 
+    /** A post by its labels and its author alone: quick, for a whole thread at once, its words not looked through. */
+    internal fun byLabels(post: PostView, options: ModerationOptions): ModerationDecision {
+        val decision = ModerationDecision(post.author.did, options.viewer)
+        decision.considerLabels(post.labels, LabelTarget.CONTENT, options)
+        return decision.merged(decide(post.author, options))
+    }
+
     /** A quoted post, shown as a card inside another: as a post of its own would be decided. */
     fun decide(quoted: Embed.QuotedPost, options: ModerationOptions): ModerationDecision {
         val decision = ModerationDecision(quoted.author.did, options.viewer)

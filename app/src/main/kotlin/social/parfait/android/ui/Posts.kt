@@ -435,6 +435,8 @@ fun PostRow(
     small: Boolean = false,
     /** What it answers, where it's known here: shown above it at once, opened. */
     answers: PostView? = null,
+    /** Kept for what's said under it, though a label on it is set to hide: folded, then. */
+    foldsHidden: Boolean = false,
 ) {
     // As it is now: edited here since it was loaded, if it was.
     val post = interactions.asEdited(given)
@@ -443,7 +445,10 @@ fun PostRow(
         return
     }
     val stands = interactions.changed(post.author.did)
-    val moderation = remember(post, stands, actions.account.moderation) { PostModeration.of(interactions.asSeen(post), actions.account.moderation) }
+    val moderation = remember(post, stands, actions.account.moderation, foldsHidden) {
+        val by = actions.account.moderation
+        PostModeration.of(interactions.asSeen(post), by).let { if (foldsHidden && it.fold == null) it.copy(fold = PostModeration.hiding(post, by)) else it }
+    }
     // Replies sent from here, under it at once, joined by the thread's line, as the iOS app has them. Not under a post
     // the line carries on from (the conversation goes on under it there already, and its count says it's been
     // answered), nor under one folded away, nor where the page shows them already, nor in notifications, which are what

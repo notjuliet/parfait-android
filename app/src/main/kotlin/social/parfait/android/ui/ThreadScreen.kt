@@ -69,6 +69,7 @@ import social.parfait.android.ThreadPages
 import social.parfait.android.trouble
 import social.parfait.kit.FeedTuning
 import social.parfait.kit.Page
+import social.parfait.kit.PostModeration
 import social.parfait.kit.PostView
 import social.parfait.kit.ReplySort
 import social.parfait.kit.Route
@@ -174,9 +175,10 @@ class ThreadState(
         readAs = sort to asTree
         order = read.replyOrder
         ownThreadLength = page.ownThreadLength
+        // Those kept apart stay as they're read again, but for any that's among the rest now; not if there are some for the
+        // first time, still to be asked for.
+        others = if (page.hasOtherReplies && !hasOthers) null else shownUris(read).let { shown -> others?.filter { it.uri !in shown } }
         hasOthers = page.hasOtherReplies
-        // Those kept apart stay as they're read again, but for any that's among the rest now.
-        others = if (page.hasOtherReplies) shownUris(read).let { shown -> others?.filter { it.uri !in shown } } else null
         shape = read
     }
 
@@ -197,9 +199,13 @@ class ThreadState(
     var othersFailed by mutableStateOf(false)
         private set
 
-    /** The replies Bluesky keeps apart, without any already shown. */
+    /** The replies Bluesky keeps apart, without any already shown: none, where those kept apart are only so here. */
     suspend fun loadOthers(account: AccountContext) {
         if (loadingOthers || others != null) return
+        if (!hasOthers) {
+            others = emptyList()
+            return
+        }
         loadingOthers = true
         othersFailed = false
         try {
@@ -406,6 +412,12 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
             ThreadState.Section.REPLIES -> null
         }
     }) { if (section == ThreadState.Section.QUOTES) state.quotes.more(account) else people.more(account) }
+    // Without the replies by a label the account's set to hide, as feeds are: behind the same row as those Bluesky keeps
+    // apart. Not those of whoever wrote the post it's open on, asked for by opening it.
+    val author = shape.focus?.post?.author?.did
+    val (laid, apart) = remember(shape, account.moderation, model.threadTree) {
+        shape.without(model.threadTree) { it.author.did != author && PostModeration.hiding(it, account.moderation) != null }
+    }
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalShownHere provides shows) {
             LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = pagePadding(bottom)) {
@@ -416,7 +428,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                         val why = (item.content as? ThreadItem.Content.Unavailable)?.why ?: "unavailable"
                         ThreadGap("Post $why")
                     } else {
-                        PostRow(post, actions, interactions, above = item != shape.above.first() || shape.startsHigher, below = true)
+                        PostRow(post, actions, interactions, above = item != shape.above.first() || shape.startsHigher, below = true, foldsHidden = post.author.did != author)
                     }
                 }
                 shape.focus?.post?.let { post ->
@@ -457,12 +469,12 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                         // Each leaning with a swipe between sections, the post over them still, as the iOS app has it.
                         items(sent, key = { "sent" + it.uri }) { reply -> Arriving(state) { PostRow(reply, actions, interactions) } }
                         // As a tree: every reply under the one it answers, each root apart from the next.
-                        if (model.threadTree) items(shape.tree.filter { interactions.gone(it.post) == null }, key = { "tree" + it.id }) { node ->
+                        if (model.threadTree) items(laid.tree.filter { interactions.gone(it.post) == null }, key = { "tree" + it.id }) { node ->
                             Arriving(state) {
                                 ReplyTree(node, depth = 1, steps = 1, most = most, actions = actions, interactions = interactions)
                                 Hairline()
                             }
-                        } else for (branch in shape.branches) {
+                        } else for (branch in laid.branches) {
                             branch.posts.forEachIndexed { index, post ->
                                 item(post.uri) {
                                     Arriving(state) {
@@ -474,9 +486,10 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                                 }
                             }
                         }
-                        // The replies Bluesky keeps apart: behind a quiet row, fetched only when asked for.
-                        if (state.hasOthers) {
-                            val others = state.others
+                        // The replies kept apart, by Bluesky or by a label set to hide: behind a quiet row, Bluesky's fetched
+                        // only when asked for.
+                        if (state.hasOthers || apart.isNotEmpty()) {
+                            val others = state.others?.let { others -> apart + others.filter { other -> apart.none { it.uri == other.uri } } }
                             if (others == null) {
                                 item("others") { Arriving(state) {
                                     val scope = rememberCoroutineScope()
