@@ -968,67 +968,66 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
     val haptics = LocalHapticFeedback.current
     fun felt(on: Boolean) = haptics.performHapticFeedback(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
     Row(modifier.fillMaxWidth().bleed(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) {
-            Row(Modifier.widthIn(max = (3 * 92).dp).fillMaxWidth()) {
-                Count(Icons.Comment, interactions.replyCount(post), Modifier.weight(1f), enabled = !guest && post.viewer?.replyDisabled != true, label = "Reply") {
-                    actions.onReply(post)
+        CountSteps(Modifier.weight(1f)) {
+            Count(Icons.Comment, interactions.replyCount(post), Modifier, enabled = !guest && post.viewer?.replyDisabled != true, label = "Reply") {
+                actions.onReply(post)
+            }
+            // Reposted, or quoted: asked which, as on the web and the iOS app.
+            var choosing by remember { mutableStateOf(false) }
+            Box {
+                Count(Icons.Repost, done.repostCount, Modifier, on = done.repost != null, enabled = !guest, label = "Repost or quote", lit = "Reposted") {
+                    choosing = true
                 }
-                // Reposted, or quoted: asked which, as on the web and the iOS app.
-                var choosing by remember { mutableStateOf(false) }
-                Box(Modifier.weight(1f)) {
-                    Count(Icons.Repost, done.repostCount, Modifier, on = done.repost != null, enabled = !guest, label = "Repost or quote", lit = "Reposted") {
-                        choosing = true
-                    }
-                    if (choosing) Lights(light)
-                    Menu(choosing, { choosing = false }) {
-                        DropdownMenuItem(
-                            { MenuText(if (done.repost != null) "Undo repost" else "Repost") },
-                            {
-                                choosing = false
-                                felt(done.repost == null)
-                                actions.model.act { interactions.toggleRepost(post, account) }
-                            },
-                            leadingIcon = { Icon(Icons.Repost, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
-                        )
-                        DropdownMenuItem(
-                            { MenuText(if (post.viewer?.embeddingDisabled == true) "Quotes are off for this post" else "Quote post") },
-                            { choosing = false; actions.onQuote(post) },
-                            enabled = post.viewer?.embeddingDisabled != true,
-                            leadingIcon = { Icon(Icons.Quote, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
-                        )
-                    }
+                if (choosing) Lights(light)
+                Menu(choosing, { choosing = false }) {
+                    DropdownMenuItem(
+                        { MenuText(if (done.repost != null) "Undo repost" else "Repost") },
+                        {
+                            choosing = false
+                            felt(done.repost == null)
+                            actions.model.act { interactions.toggleRepost(post, account) }
+                        },
+                        leadingIcon = { Icon(Icons.Repost, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
+                    )
+                    DropdownMenuItem(
+                        { MenuText(if (post.viewer?.embeddingDisabled == true) "Quotes are off for this post" else "Quote post") },
+                        { choosing = false; actions.onQuote(post) },
+                        enabled = post.viewer?.embeddingDisabled != true,
+                        leadingIcon = { Icon(Icons.Quote, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
+                    )
                 }
-                // Held, liked as another of your accounts instead: tapped, as this one.
-                var likingAs by remember { mutableStateOf(false) }
-                val others = actions.likeAsAccounts
-                Box(Modifier.weight(1f)) {
-                    Count(
-                        Icons.Like, done.likeCount + OthersLikes.change(post, account.did), Modifier,
-                        on = done.like != null, enabled = !guest, label = "Like", lit = "Liked",
-                        hold = if (others.isNotEmpty()) ({ likingAs = true }) else null, holdLabel = "Like as another account",
-                        filled = Icons.LikeFilled, flourish = Flourish.LIKE,
-                    ) {
-                        felt(done.like == null)
-                        actions.model.act { interactions.toggleLike(post, account) }
-                    }
-                    if (likingAs) Lights(light)
-                    Menu(likingAs, { likingAs = false }) {
-                        MenuHeading("Like as")
-                        for (other in others) {
-                            DropdownMenuItem(
-                                { MenuText(other.called, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                { likingAs = false; actions.likeAs(post, other) },
-                                leadingIcon = { Avatar(other.profile?.avatar, 24) },
-                            )
-                        }
+            }
+            // Held, liked as another of your accounts instead: tapped, as this one.
+            var likingAs by remember { mutableStateOf(false) }
+            val others = actions.likeAsAccounts
+            Box {
+                Count(
+                    Icons.Like, done.likeCount + OthersLikes.change(post, account.did), Modifier,
+                    on = done.like != null, enabled = !guest, label = "Like", lit = "Liked",
+                    hold = if (others.isNotEmpty()) ({ likingAs = true }) else null, holdLabel = "Like as another account",
+                    filled = Icons.LikeFilled, flourish = Flourish.LIKE,
+                ) {
+                    felt(done.like == null)
+                    actions.model.act { interactions.toggleLike(post, account) }
+                }
+                if (likingAs) Lights(light)
+                Menu(likingAs, { likingAs = false }) {
+                    MenuHeading("Like as")
+                    for (other in others) {
+                        DropdownMenuItem(
+                            { MenuText(other.called, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            { likingAs = false; actions.likeAs(post, other) },
+                            leadingIcon = { Avatar(other.profile?.avatar, 24) },
+                        )
                     }
                 }
             }
+            // A pencil while a post of yours can still be edited, gone once the time's up: counting only for a post of
+            // yours not edited yet, for anyone else's nothing runs.
+            if (post.author.did == account.viewer && post.editedAt == null) EditPencil(post, actions, interactions)
         }
-        // At the far end, as on the web and the iOS app: a pencil while a post of yours can still be edited, gone once the
-        // time's up (counting only for a post of yours not edited yet: for anyone else's, nothing runs); the post's menu,
-        // for a guest too, who can still share it; then the bookmark, last so it's in the same place on every post.
-        if (post.author.did == account.viewer && post.editedAt == null) EditPencil(post, actions, interactions)
+        // At the far end, as on the web and the iOS app: the post's menu, for a guest too, who can still share it; then the
+        // bookmark, last so it's in the same place on every post.
         Plain(Icons.More, "More") { actions.onMenu(post, tell, light) }
         if (!guest) {
             // Filled from its top as it's saved, its ribbon tugged and swinging, as the iOS app and the web have it.
@@ -1044,6 +1043,31 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
                     modifier = Modifier.size(18.dp).flourish(Flourish.BOOKMARK, saved), fromTop = true,
                 )
             }
+        }
+    }
+}
+
+/**
+ * A post's three counts, each a step from the last, and after them, at the far end, its pencil when it has one. The pencil
+ * stands in the room the last count leaves, so the counts are in the same place on every post, with it or without, as on
+ * the iOS app. Only where it would be over that count (a reply deep in a tree) do they close up to make room for it.
+ */
+@Composable
+private fun CountSteps(modifier: Modifier, content: @Composable () -> Unit) {
+    Layout(content, modifier) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val pencil = measurables.getOrNull(3)?.measure(Constraints())
+        val most = 92.dp.roundToPx()
+        var step = minOf(most, width / 3)
+        // How far into the pencil's room for a finger the last count can come, clear of its sign.
+        if (pencil != null && step * 2 + measurables[2].maxIntrinsicWidth(Constraints.Infinity) > width - pencil.width + 10.dp.roundToPx()) {
+            step = minOf(most, (width - pencil.width) / 3)
+        }
+        val counts = measurables.take(3).map { it.measure(Constraints(maxWidth = step.coerceAtLeast(0))) }
+        val height = maxOf(counts.maxOf { it.height }, pencil?.height ?: 0)
+        layout(width, height) {
+            counts.forEachIndexed { index, count -> count.placeRelative(step * index, (height - count.height) / 2) }
+            pencil?.placeRelative(width - pencil.width, (height - pencil.height) / 2)
         }
     }
 }
