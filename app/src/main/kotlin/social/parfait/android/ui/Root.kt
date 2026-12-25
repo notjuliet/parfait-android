@@ -395,28 +395,31 @@ fun ParfaitRoot(model: AppModel) {
         }
     }
 
-    /** Something sent: a reply counted on the post it answers at once; then said once Bluesky has it. */
-    fun afterSending(sending: Sending, sent: RecordRef) {
+    /** Something sent, a post or a thread: a reply counted on the post it answers at once; then said once Bluesky has it. */
+    fun afterSending(sending: Sending, sent: List<RecordRef>) {
         val from = sending.writer.account
         val page = sending.page
         // Sent as another of yours than the page's: said whose it went as, as the iOS app does.
         val carried = from.did != page.did
         val answered = sending.writer.replyTo
         val noted = page.interactions
-        if (answered != null) noted.noteReply(sent.uri, answered.uri, had = noted.replyCount(answered))
+        if (answered != null) noted.noteReply(sent.first().uri, answered.uri, had = noted.replyCount(answered))
+        // Each of a thread after its first answers the one before, which had no replies.
+        val counted = if (answered != null) noted else from.interactions
+        for ((before, next) in sent.zipWithNext()) counted.noteReply(next.uri, before.uri, had = 0)
         // Answered or quoted, a post from a feed that asks: told, as the account it was seen as.
         answered?.let { page.telling?.interacted(it.uri, FeedEvent.REPLY) }
         sending.quoted?.let { page.telling?.interacted(it, FeedEvent.QUOTE) }
         // Said once Bluesky has it, as the iOS app does: a new post's then at the top of Following, a reply under the
-        // post it answers, and View opens it. Said without View if it's slow to come.
+        // post it answers, a thread whole, and View opens it. Said without View if it's slow to come.
         model.act {
-            val made = from.client.arrived(sent.uri)
+            val made = from.client.arrived(sent.map { it.uri })
             if (answered == null) {
-                made?.let { model.posted(it, from) }
-                tell(if (carried) "Posted as ${from.called}" else "Posted", made)
+                model.posted(made, from)
+                tell(if (carried) "Posted as ${from.called}" else "Posted", made.firstOrNull())
             } else {
-                made?.let { noted.noteSent(it, under = answered.uri) }
-                tell(if (carried) "Replied as ${from.called}" else "Reply sent", made)
+                made.forEachIndexed { index, reply -> noted.noteSent(reply, under = if (index == 0) answered.uri else made[index - 1].uri) }
+                tell(if (carried) "Replied as ${from.called}" else "Reply sent", made.firstOrNull())
             }
         }
     }
@@ -427,10 +430,10 @@ fun ParfaitRoot(model: AppModel) {
         val writer = sending.writer
         val replyHere = replying?.let { Draft.replyId(it.uri) } == writer.id
         val postHere = writing?.draft == writer.id
-        if (sending.ref != null) {
+        if (sending.refs != null) {
             if (replyHere) replying = null
             if (postHere) writing = null
-            afterSending(sending, sending.ref)
+            afterSending(sending, sending.refs)
         } else if (!replyHere && !postHere) {
             val answered = writer.replyTo
             tell(

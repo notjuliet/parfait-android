@@ -249,10 +249,10 @@ sealed interface Arrival {
 }
 
 /**
- * A post that's been on its way: where it went, or not at all; from what it was written in, seen as `page`; what it quoted,
- * by address.
+ * A post that's been on its way, or a thread: where each of its posts went, in order, or not at all; from what it was
+ * written in, seen as `page`; what it quoted, by address.
  */
-class Sending(val writer: Writer, val page: AccountContext, val quoted: String?, val ref: RecordRef?)
+class Sending(val writer: Writer, val page: AccountContext, val quoted: String?, val refs: List<RecordRef>?)
 
 /** What the activity is asked to open for a sign-in: the server's own page, in Auth Tab (or a Custom Tab, in a browser without it). */
 data class SignInPage(val url: String)

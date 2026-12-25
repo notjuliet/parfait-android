@@ -403,6 +403,12 @@ data class FeedViewPost(
             )
         }
 
+        /** A thread's posts, in order, as a feed brings them: newest first, each with what it answers. */
+        fun ofThread(posts: List<PostView>): List<FeedViewPost> = posts.mapIndexed { index, post ->
+            val reply = if (index == 0) null else ReplyContext(Node.Post(posts[0]), Node.Post(posts[index - 1]), posts.getOrNull(index - 2)?.author)
+            FeedViewPost(post, reply = reply)
+        }.reversed()
+
         /**
          * The feed with each post counted alike wherever it shows in it. Bluesky hands a post over once for each
          * place (reposted, say, and again above a reply to it), and one copy can lag behind another: each count

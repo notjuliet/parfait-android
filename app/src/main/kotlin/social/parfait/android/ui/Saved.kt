@@ -44,6 +44,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
 import social.parfait.kit.FeedTuning
+import social.parfait.kit.FeedViewPost
 import social.parfait.kit.ListInfo
 import social.parfait.kit.PackLimits
 import social.parfait.kit.PostView
@@ -116,7 +117,7 @@ fun KeptPosts(state: FeedState, kept: List<Interactions.Kept>, gone: (PostView) 
     fun stays(post: PostView) = !gone(post) && interactions.gone(post) != Interactions.Gone.DELETED
     LaunchedEffect(state, kept, ready) {
         // Bluesky can take a moment to list one: those from just before are looked for too.
-        if (ready) for (each in kept.filter { it.at.isAfter(state.readAt.minusSeconds(30)) && stays(it.post) }.reversed()) state.prepend(each.post, actions.account)
+        if (ready) for (each in kept.filter { it.at.isAfter(state.readAt.minusSeconds(30)) && stays(it.post) }.reversed()) state.prepend(listOf(FeedViewPost(each.post)), actions.account)
     }
     FeedList(state, actions, interactions, bottom = bottom) { slices -> slices.filter { stays(it.item.post) } }
 }

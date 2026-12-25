@@ -370,6 +370,37 @@ class FeedSliceTest {
     }
 
     @Test
+    fun aThreadJustSentIsOneRowOverWhatWasThere() {
+        val me = "did:plc:me"
+        val thread = listOf(post(1, me), post(2, me, answering = 1), post(3, me, answering = 2, root = 1))
+        val entries = FeedViewPost.ofThread(thread)
+        assertEquals(listOf("3", "2", "1"), entries.map { it.post.n })
+        // Kept by Following, with replies hidden too: it's one's own.
+        assertTrue(entries.all { FeedTuning.FOLLOWING.keeps(it, me, HomeView(hideReplies = true)) })
+        val before = FeedSlices.group(listOf(entry(post(9))))
+        val slices = FeedSlices.group(entries + entry(post(9)), before)
+        assertEquals(listOf("3", "9"), slices.map { it.item.post.n })
+        assertTrue(slices[0].above.map { it.n } == listOf("1", "2") && !slices[0].skipped && slices[0].topAnswers == null)
+        // One post alone, as it is.
+        assertEquals(listOf(FeedViewPost(thread[0])), FeedViewPost.ofThread(thread.take(1)))
+    }
+
+    @Test
+    fun aThreadJustSentIsWaitedForWhole() = runTest {
+        fun view(n: Int) = """{ "uri": "at://x/app.bsky.feed.post/$n", "cid": "c", "author": { "did": "did:plc:me", "handle": "h.test" },
+            "record": { "text": "$n", "createdAt": "2026-11-27T05:00:00.000Z" }, "indexedAt": "2026-11-27T05:00:00.000Z" }"""
+        val uris = listOf(1, 2, 3).map { "at://x/app.bsky.feed.post/$it" }
+        // Nothing yet, then all but the second, then all, in no order.
+        val answers = ArrayDeque(listOf(emptyList(), listOf(3, 1), listOf(3, 2, 1)))
+        val server = Recorder { 200 to """{ "posts": [${answers.removeFirst().joinToString { view(it) }}] }""" }
+        assertEquals(listOf("1", "2", "3"), XrpcClient(server).arrived(uris).map { it.n })
+        assertEquals(3, server.sent.size)
+        // One that never comes: those before it.
+        val short = Recorder { 200 to """{ "posts": [${view(3)}, ${view(1)}] }""" }
+        assertEquals(listOf("1"), XrpcClient(short).arrived(uris).map { it.n })
+    }
+
+    @Test
     fun aGapIsMarkedAndWhatIsLeftOutEndsTheChain() {
         val one = post(1)
         val five = post(5, answering = 4, root = 1)

@@ -239,12 +239,12 @@ class FeedState(
     }
 
     /**
-     * A post just made here, put at the top, as the iOS app does: what's been read keeps its place under it. Not
+     * A post just made here, or a thread, newest first, put at the top: what's been read keeps its place under it. Not
      * where the feed hasn't loaded yet (it'll come with it), nor twice.
      */
-    fun prepend(post: PostView, account: AccountContext) {
-        if (!started || items.any { it.post.uri == post.uri }) return
-        items = listOf(FeedViewPost(post)) + items
+    fun prepend(entries: List<FeedViewPost>, account: AccountContext) {
+        if (!started || items.any { item -> entries.any { it.post.uri == item.post.uri } }) return
+        items = entries + items
         slices = group(account, slices)
     }
 
@@ -575,18 +575,20 @@ const val MOST_SHAPES = 8
 private const val SHAPE_HEIGHT = 106
 
 /**
- * A post made here has arrived at Bluesky: at the top of its account's Following wherever that's open, as the iOS
- * app does, and of the account's own posts where its profile is open.
+ * A post made here has arrived at Bluesky, or a thread, its posts in order: at the top of its account's Following wherever
+ * that's open, and of the account's own posts where its profile is open; a thread whole, in one row.
  */
-fun AppModel.posted(post: PostView, account: AccountContext) {
-    val did = post.author.did
+fun AppModel.posted(posts: List<PostView>, account: AccountContext) {
+    val author = posts.firstOrNull()?.author ?: return
+    val did = author.did
+    val entries = FeedViewPost.ofThread(posts)
     for (tab in tabs.tabs.filter { it.account == did }) {
         for (page in listOf(tab.root) + tab.path) {
             when (val state = pageStates["$did ${page.id}"]) {
-                is FeedState -> if (page.route == Route.Following) state.prepend(post, account)
-                is ProfileState -> if (state.actor == did || state.actor.equals(post.author.handle, ignoreCase = true)) {
-                    state.feeds.getValue(ProfileState.Section.POSTS).prepend(post, account)
-                    state.feeds.getValue(ProfileState.Section.REPLIES).prepend(post, account)
+                is FeedState -> if (page.route == Route.Following) state.prepend(entries, account)
+                is ProfileState -> if (state.actor == did || state.actor.equals(author.handle, ignoreCase = true)) {
+                    state.feeds.getValue(ProfileState.Section.POSTS).prepend(entries, account)
+                    state.feeds.getValue(ProfileState.Section.REPLIES).prepend(entries, account)
                 }
             }
         }

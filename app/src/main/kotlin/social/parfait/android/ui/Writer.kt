@@ -614,10 +614,10 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         error = null
         val quoted = first?.quote?.ref?.uri
         model.act {
-            var ref: RecordRef? = null
+            var refs: List<RecordRef>? = null
             try {
-                ref = go()
-                sent = ref != null
+                refs = go()
+                sent = refs != null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -627,18 +627,18 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
                 sending = false
             }
             // Thrown away as it was going: nothing to say.
-            if (ref == null && first == null) return@act
-            model.whenSent(Sending(this, page, quoted, ref))
-            if (ref != null) discard()
+            if (refs == null && first == null) return@act
+            model.whenSent(Sending(this, page, quoted, refs))
+            if (refs != null) discard()
         }
     }
 
     /**
      * Sends the whole of it, as the iOS app does: every post made ready first (pictures, video and cards with Bluesky
-     * before any post goes out), then all of them in one write, whole or not at all. Where the first went; nothing if it's
+     * before any post goes out), then all of them in one write, whole or not at all. Where each went; nothing if it's
      * thrown away before it goes.
      */
-    private suspend fun go(): RecordRef? {
+    private suspend fun go(): List<RecordRef>? {
         val going = model.drafts.outgoing(id)
         val langs = langs()
         val chosen = interaction()
@@ -648,7 +648,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         lateinit var attempt: Pair<List<String>, Boolean>
         model.changeDrafts { attempt = attempt(id, going) }
         val (keys, again) = attempt
-        if (again) quietly { account.client.posted(keys, account.did) }?.let { return it.first() }
+        if (again) quietly { account.client.posted(keys, account.did) }?.let { return it }
         val ready = going.mapIndexed { index, part ->
             // Only the first says who may reply, for the whole thread; whether it can be quoted is said on each.
             val interaction = when {
@@ -687,7 +687,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         if (first == null) return null
         val sent = account.client.postOnce(ready, going.first().reply, account.did, keys, again, account.client)
         model.lastLangs = langs
-        return sent.first()
+        return sent
     }
 
     /** A card's picture, fetched and handed to the account's server: none if it can't be. */

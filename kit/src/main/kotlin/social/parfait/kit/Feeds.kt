@@ -185,22 +185,29 @@ suspend fun XrpcClient.posts(uris: List<String>): List<PostView> =
     query("app.bsky.feed.getPosts", "uris" to uris) { it.arr("posts").lenient(PostView::read) }
 
 /**
- * A post just made, once Bluesky has it to show: it takes a moment to get there, so it's asked for again, a
- * little longer apart each time, for about eleven seconds, as the iOS app does. Null if it hasn't come by then.
+ * A post just made, or a thread's posts in order, once Bluesky has them to show: it takes a moment to get there, so
+ * they're asked for again, a little longer apart each time, for about eleven seconds, as the iOS app does. Those that
+ * have come by then, up to the first that hasn't.
  */
-suspend fun XrpcClient.arrived(uri: String): PostView? {
+suspend fun XrpcClient.arrived(uris: List<String>): List<PostView> {
+    var come = emptyList<PostView>()
     repeat(8) { attempt ->
         delay(400L + attempt * 300L)
         try {
-            posts(listOf(uri)).firstOrNull()?.let { return it }
+            val found = uris.chunked(MOST_POSTS).flatMap { posts(it) }.associateBy { it.uri }
+            come = uris.map { found[it] }.takeWhile { it != null }.filterNotNull()
+            if (come.size == uris.size) return come
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // Asked again next time round.
         }
     }
-    return null
+    return come
 }
+
+/** How many posts Bluesky gives at a time by their addresses. */
+private const val MOST_POSTS = 25
 
 /** The account's Following feed. */
 suspend fun XrpcClient.timeline(cursor: String? = null, limit: Int = 30): FeedPage =
