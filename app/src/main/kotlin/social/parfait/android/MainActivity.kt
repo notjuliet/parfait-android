@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
         }
         model.open()
         // Made again (turned, say), it's the same intent it was opened with: acted on already.
-        if (savedInstanceState == null) handle(intent)
+        if (savedInstanceState == null && !startedAgain) handle(intent)
         setContent {
             val dark = when (model.theme) {
                 Theme.SYSTEM -> isSystemInDarkTheme()
@@ -133,6 +133,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         handle(intent)
     }
+
+    /**
+     * Started again by Android itself, once an update's in: with what it was opened with before that, a link or a
+     * notification it went to long since, which would be gone to again.
+     */
+    private val startedAgain: Boolean
+        get() = intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0 && referrer?.host == "com.android.systemui"
 
     /**
      * What the app was opened with: a sign-in's answer, opened as a link where Auth Tab wasn't there to take it; a
