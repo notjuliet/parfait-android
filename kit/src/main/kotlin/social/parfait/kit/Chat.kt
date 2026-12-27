@@ -204,15 +204,20 @@ object ChatLayout {
         }
     }
 
-    /** The line above a day's messages: Today and Yesterday, the weekday for the rest of the past week, then the date. */
-    fun day(date: Instant, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+    /**
+     * The line above a day's messages: Today and Yesterday, the weekday for the rest of the past week, then the date, as the
+     * place the phone's set to writes one (`pattern`, given what's to be in it).
+     */
+    fun day(
+        date: Instant, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(),
+        pattern: (String) -> String = { if ('y' in it) "d MMMM yyyy" else "d MMMM" },
+    ): String {
         val day: LocalDate = date.atZone(zone).toLocalDate()
         val today: LocalDate = now.atZone(zone).toLocalDate()
         if (day == today) return "Today"
         if (day == today.minusDays(1)) return "Yesterday"
         if (ChronoUnit.DAYS.between(day, today) in 0..6) return day.dayOfWeek.getDisplayName(TextStyle.FULL, locale)
-        val pattern = if (day.year == today.year) "d MMMM" else "d MMMM yyyy"
-        return DateTimeFormatter.ofPattern(pattern, locale).format(day)
+        return DateTimeFormatter.ofPattern(pattern(if (day.year == today.year) "dMMMM" else "dMMMMy"), locale).format(day)
     }
 }
 

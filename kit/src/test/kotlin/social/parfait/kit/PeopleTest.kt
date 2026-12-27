@@ -87,6 +87,10 @@ class ChatTest {
         assertEquals(listOf(false, true, true, false, true), placed.map { it.endsRun })
         val now = ATProtoDate.parse("2026-11-28T12:00:00.000Z")!!
         assertEquals("Today", ChatLayout.day(now, now, ZoneOffset.UTC))
+        // The date as the phone writes one, the year only when it's another.
+        val written = { what: String -> if ('y' in what) "MMMM d, yyyy" else "MMMM d" }
+        assertEquals("November 1", ChatLayout.day(ATProtoDate.parse("2026-11-01T12:00:00.000Z")!!, now, ZoneOffset.UTC, java.util.Locale.ENGLISH, written))
+        assertEquals("November 1, 2025", ChatLayout.day(ATProtoDate.parse("2025-11-01T12:00:00.000Z")!!, now, ZoneOffset.UTC, java.util.Locale.ENGLISH, written))
         assertEquals("Yesterday", ChatLayout.day(start, now, ZoneOffset.UTC))
         assertEquals("Tuesday", ChatLayout.day(ATProtoDate.parse("2026-11-24T12:00:00.000Z")!!, now, ZoneOffset.UTC, java.util.Locale.ENGLISH))
     }

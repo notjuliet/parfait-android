@@ -620,7 +620,7 @@ fun ParfaitRoot(model: AppModel) {
                                         fade = !shows.state.editing,
                                     )
                                 }
-                                is Foot.Chat -> ChatBar(shows.state, shows.actions) { model.tabs.activeTab?.let(model::goBack) }
+                                is Foot.Chat -> ChatBar(shows.state, shows.actions)
                                 Foot.Bar -> {
                                     // Out of the way while the tabs are up: their own row of search and Saved stands in its
                                     // place, and the bar's wider pills would show round it.

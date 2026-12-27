@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.icu.lang.UCharacter
 import android.icu.lang.UProperty
 import android.icu.text.BreakIterator
+import android.text.format.DateFormat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,10 +64,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -76,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -84,6 +91,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -400,10 +408,37 @@ fun ConversationScreen(state: ConversationState, actions: PostActions, interacti
     }
     val convo = state.convo
     val placed = remember(state.messages, state.pending) { ChatLayout.place(state.messages + state.pending).reversed() }
+    // At its foot, it's kept there as more is said; your own, sent, brought into sight wherever you'd read back to, as the
+    // iOS app has it. Before the list's laid out again, or the new one would come in under the field.
+    val newest = placed.firstOrNull()?.id
+    val sent = state.pending.lastOrNull()?.id
+    val was = remember(state) { arrayOf(newest, sent) }
+    SideEffect {
+        val list = state.list
+        val atFoot = list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 40
+        if (newest != was[0] && atFoot || sent != null && sent != was[1]) list.requestScrollToItem(0)
+        was[0] = newest
+        was[1] = sent
+    }
     ReadsOn(remember(state) { Scrolled(state.list) }, 6, { state.messages.size.takeIf { it > 0 } }) { state.older() }
     Column(Modifier.fillMaxSize()) {
-        ConvoHeader(state, actions, interactions)
+        ConvoHeader(state, actions, interactions) {
+            // Its own tab, where two are side by side.
+            val model = actions.model
+            (model.tabs.tabs.firstOrNull { it.current.id == pageId } ?: model.tabs.activeTab)?.let(model::goBack)
+        }
         Hairline()
+        // How far down from the list's top an item starts: it's laid out from its foot.
+        fun fromTop(item: LazyListItemInfo) = state.list.layoutInfo.viewportEndOffset - (item.offset + item.size)
+        // The day of what's at the top, once its own label's gone past there; and the message under that label, where that's the
+        // one at the top: its own isn't shown as well.
+        val reading by remember(state.list, placed) {
+            derivedStateOf {
+                val top = state.list.layoutInfo.visibleItemsInfo.filter { it.index < placed.size }.maxByOrNull { it.index } ?: return@derivedStateOf null
+                val each = placed.getOrNull(top.index) ?: return@derivedStateOf null
+                if (each.startsDay && fromTop(top) >= 0) null else chatDay(each.message.sentAt) to each.id.takeIf { each.startsDay }
+            }
+        }
         // The page's whole width, so what's in its middle (waiting, a failure) is in the page's.
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
@@ -413,12 +448,14 @@ fun ConversationScreen(state: ConversationState, actions: PostActions, interacti
                     Modifier.fillMaxSize(), state = state.list, reverseLayout = true,
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = (bottom + 12).dp),
                 ) {
-                    if (convo.awaitsAnswer(me)) item("request") { RequestCard(state, actions) }
                     items(placed, key = { it.id }) { each ->
                         Column {
                             if (each.startsDay) {
-                                Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
-                                    DayLabel(ChatLayout.day(each.message.sentAt))
+                                Box(
+                                    Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp).graphicsLayer { alpha = if (reading?.second == each.id) 0f else 1f },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    DayLabel(chatDay(each.message.sentAt))
                                 }
                             }
                             MessageRow(
@@ -426,7 +463,7 @@ fun ConversationScreen(state: ConversationState, actions: PostActions, interacti
                                 // What a reply answers, brought into sight, where it's among those read.
                                 show = { answered ->
                                     val at = placed.indexOfFirst { it.id == answered }
-                                    if (at >= 0) scope.launch { state.list.animateScrollToItem(at + if (convo.awaitsAnswer(me)) 1 else 0) }
+                                    if (at >= 0) scope.launch { state.list.animateScrollToItem(at) }
                                 },
                             ) { emoji -> state.react(each.message, emoji, actions.say) }
                         }
@@ -441,27 +478,18 @@ fun ConversationScreen(state: ConversationState, actions: PostActions, interacti
                     }
                 }
             }
-            // The day being read, floating at the top while its own label's scrolled up out of sight, as the iOS app's stay:
-            // gone where that label shows.
-            val reading by remember(state.list, placed) {
-                derivedStateOf {
-                    val info = state.list.layoutInfo
-                    val top = info.visibleItemsInfo.filter { it.index < placed.size + if (convo?.awaitsAnswer(me) == true) 1 else 0 }
-                        .maxByOrNull { it.index } ?: return@derivedStateOf null
-                    val at = top.index - if (convo?.awaitsAnswer(me) == true) 1 else 0
-                    val each = placed.getOrNull(at) ?: return@derivedStateOf null
-                    // Laid out from the foot: how far down from the list's top the item starts.
-                    val starts = info.viewportEndOffset - (top.offset + top.size)
-                    if (each.startsDay && starts >= 0) null else ChatLayout.day(each.message.sentAt)
+            // The day being read, held at the top once its own label's scrolled up to there, till the next day's pushes it out,
+            // as the iOS app's are.
+            reading?.let { (day) ->
+                Box(Modifier.matchParentSize().clipToBounds()) {
+                    DayLabel(
+                        day,
+                        Modifier.align(Alignment.TopCenter).offset {
+                            val next = state.list.layoutInfo.visibleItemsInfo.filter { placed.getOrNull(it.index)?.startsDay == true }.map(::fromTop).filter { it > 0 }.minOrNull()
+                            IntOffset(0, minOf(0, (next ?: Int.MAX_VALUE) - 36.dp.roundToPx()))
+                        }.padding(top = 10.dp),
+                    )
                 }
-            }
-            androidx.compose.animation.AnimatedVisibility(
-                reading != null && convo != null, Modifier.align(Alignment.TopCenter).padding(top = 10.dp),
-                enter = fadeIn(), exit = fadeOut(),
-            ) {
-                var shown by remember { mutableStateOf("") }
-                reading?.let { shown = it }
-                DayLabel(shown)
             }
             // Back down to the newest, once you've scrolled up to read back: in the middle, over the field, as a feed's
             // new posts are at its top, as the iOS app has it.
@@ -480,63 +508,73 @@ fun ConversationScreen(state: ConversationState, actions: PostActions, interacti
 }
 
 /**
- * Who it's with, and what can be done with the conversation itself, as the iOS app has it: their profile, or a group's
- * members, or each of several people's; muting it, leaving it.
+ * The way back, who it's with, and what can be done with the conversation itself, as the iOS app has it: their profile, or a
+ * group's members, or each of several people's; muting it, leaving it. The way back alone till it's read.
  */
 @Composable
-private fun ConvoHeader(state: ConversationState, actions: PostActions, interactions: Interactions) {
+private fun ConvoHeader(state: ConversationState, actions: PostActions, interactions: Interactions, back: () -> Unit) {
     val account = actions.account
-    val chat = account.chat ?: return
     val colors = Parfait.colors
-    val convo = state.convo ?: return
-    val me = account.did
+    Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = LocalPageTop.current + 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(back) { Icon(Icons.Back, "Back", Modifier.size(20.dp), tint = colors.ink) }
+        val convo = state.convo
+        val chat = account.chat
+        if (convo != null && chat != null) ConvoTitle(state, convo, chat, actions, interactions)
+    }
+}
+
+@Composable
+private fun RowScope.ConvoTitle(state: ConversationState, convo: ChatConvo, chat: XrpcClient, actions: PostActions, interactions: Interactions) {
+    val colors = Parfait.colors
+    val me = actions.account.did
     var menu by remember { mutableStateOf(false) }
     var seeingMembers by remember { mutableStateOf(false) }
     val others = convo.others(me)
     val request = convo.awaitsAnswer(me)
     if (seeingMembers) GroupMembers(convo.id, convo.memberCount, convo.memberLimit, chat, actions, interactions) { seeingMembers = false }
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = LocalPageTop.current + 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Its name, as the iOS app has it: one person's picture beside it, and a muted one's sign after it.
-        val single = others.size == 1 && !convo.isGroupKind
-        Row(
-            Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = single) { others.firstOrNull()?.let(actions::openProfile) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (single) {
-                PersonPicture(others[0], 28)
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(convo.title(me), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (state.muted) {
-                Spacer(Modifier.width(6.dp))
-                Icon(Icons.BellOff, "Muted", Modifier.size(15.dp), tint = colors.faint)
-            }
+    // Its name, as the iOS app has it: one person's picture beside it, and a muted one's sign after it.
+    val single = others.size == 1 && !convo.isGroupKind
+    Row(
+        Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(enabled = single) { others.firstOrNull()?.let(actions::openProfile) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (single) {
+            PersonPicture(others[0], 28)
+            Spacer(Modifier.width(8.dp))
         }
-        Box {
-            IconButton({ menu = true }) { Icon(Icons.More, "Conversation options", tint = colors.muted) }
-            Menu(menu, { menu = false }) {
-                when {
-                    single -> MenuRow(Icons.Person, "View profile") { menu = false; actions.openProfile(others[0]) }
-                    // A group: its members as Bluesky's app lists them, roles and all.
-                    convo.isGroupKind -> MenuRow(Icons.People, "Members") { menu = false; seeingMembers = true }
-                    // Several people, not made as a group: each a way to their profile.
-                    others.isNotEmpty() -> {
-                        Text("People", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
-                        for (who in others) DropdownMenuItem(
-                            { MenuText(who.called, maxLines = 1, overflow = TextOverflow.Ellipsis) }, { menu = false; actions.openProfile(who) },
-                            leadingIcon = { PersonPicture(who, 24) },
-                        )
-                    }
+        Text(convo.title(me), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (state.muted) {
+            Spacer(Modifier.width(6.dp))
+            Icon(Icons.BellOff, "Muted", Modifier.size(15.dp), tint = colors.faint)
+        }
+    }
+    Box {
+        IconButton({ menu = true }) { Icon(Icons.More, "Conversation options", tint = colors.muted) }
+        Menu(menu, { menu = false }) {
+            when {
+                single -> MenuRow(Icons.Person, "View profile") { menu = false; actions.openProfile(others[0]) }
+                // A group: its members as Bluesky's app lists them, roles and all.
+                convo.isGroupKind -> MenuRow(Icons.People, "Members") { menu = false; seeingMembers = true }
+                // Several people, not made as a group: each a way to their profile.
+                others.isNotEmpty() -> {
+                    Text("People", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
+                    for (who in others) DropdownMenuItem(
+                        { MenuText(who.called, maxLines = 1, overflow = TextOverflow.Ellipsis) }, { menu = false; actions.openProfile(who) },
+                        leadingIcon = { PersonPicture(who, 24) },
+                    )
                 }
-                // A request: nothing to mute yet, and declined rather than left, as the iOS app has it.
-                if (!request) {
-                    MenuRow(if (state.muted) Icons.Bell else Icons.BellOff, if (state.muted) "Unmute" else "Mute") {
-                        menu = false
-                        actions.model.act { state.setMuted(!state.muted, actions.say) }
-                    }
-                }
-                MenuRow(Icons.SignOut, if (request) "Decline" else "Leave", danger = true) { menu = false; state.askingToLeave = true }
             }
+            // A request: nothing to mute yet, and declined rather than left, as the iOS app has it.
+            if (!request) {
+                MenuRow(if (state.muted) Icons.Bell else Icons.BellOff, if (state.muted) "Unmute" else "Mute") {
+                    menu = false
+                    actions.model.act { state.setMuted(!state.muted, actions.say) }
+                }
+            }
+            MenuRow(Icons.SignOut, if (request) "Decline" else "Leave", danger = true) { menu = false; state.askingToLeave = true }
         }
     }
     if (state.askingToLeave) {
@@ -575,14 +613,14 @@ private fun GroupMembers(convo: String, count: Int?, limit: Int?, chat: XrpcClie
     }
 }
 
-/** A request someone sent: take it, or leave it, which they aren't told. Replying takes it too. */
+/** A request someone sent, over the field: take it, or leave it, which they aren't told. Replying takes it too. */
 @Composable
 private fun RequestCard(state: ConversationState, actions: PostActions) {
     val colors = Parfait.colors
     var accepting by remember { mutableStateOf(false) }
     // One line, then declining quietly and accepting filled, as the iOS app's request bar.
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 12.dp).clip(RoundedCornerShape(22.dp)).background(colors.raised).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().padding(bottom = 6.dp).lifted(RoundedCornerShape(22.dp)).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("They won't know if you decline.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.muted)
@@ -636,14 +674,18 @@ private fun MessageRow(
         }
         Row(verticalAlignment = Alignment.Bottom) {
             if (group && !mine) {
-                Box(Modifier.width(28.dp)) { if (each.endsRun) sender?.let { PersonPicture(it, 28) } ?: Avatar(null, 28) }
+                Box(Modifier.width(28.dp)) {
+                    if (each.endsRun) sender?.let {
+                        PersonPicture(it, 28, Modifier.roundClickable(28) { actions.openProfile(it) }.semantics { contentDescription = it.name })
+                    } ?: Avatar(null, 28)
+                }
                 Spacer(Modifier.width(8.dp))
             }
             Box {
                 // The words in their bubble; a post sent with them under it, out of it, as the iOS app and the web have it;
                 // a post sent alone in the bubble's place.
                 Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val hold = Modifier.combinedClickable(onLongClickLabel = "Message options", onLongClick = { if (!sending) holding = true }) {}
+                    val hold = Modifier.combinedClickable(onLongClickLabel = "Message options", onLongClick = { if (!sending && !message.isDeleted) holding = true }) {}
                     if (message.isDeleted || message.text.isNotEmpty() || message.answers != null || message.embed == null) {
                         Column(
                             Modifier.widthIn(max = 300.dp).clip(shape).background(if (mine) colors.bubble else colors.raised).then(hold)
@@ -721,16 +763,19 @@ private fun MessageRow(
     }
 }
 
+/** The day a message was said, its date as the phone writes dates. */
+private fun chatDay(at: Instant): String = ChatLayout.day(at) { DateFormat.getBestDateTimePattern(Locale.getDefault(), it) }
+
 /** A message's time of day, as the phone says times: "3:42 PM", or "15:42". */
 private fun clockTime(at: Instant): String =
     DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(at)
 
 /**
- * Where a conversation is written in, in the bar's place at the foot, rising with the keyboard: a way back, the field,
- * and sending; what a reply answers on a line of its own over it.
+ * Where a conversation is written in, in the bar's place at the foot, rising with the keyboard: the field, and sending;
+ * what a reply answers on a line of its own over it. Over that, a request to be answered.
  */
 @Composable
-fun ChatBar(state: ConversationState, actions: PostActions, back: () -> Unit) {
+fun ChatBar(state: ConversationState, actions: PostActions) {
     val account = actions.account
     val colors = Parfait.colors
     // A post link written: its post read, to attach, a moment after the typing stops.
@@ -740,72 +785,81 @@ fun ChatBar(state: ConversationState, actions: PostActions, back: () -> Unit) {
         delay(300)
         state.lookUpLinked()
     }
+    // A message chosen to reply to: ready to be typed at once, as the iOS app has it. Not one there as the page is come to.
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val answering = state.answering?.id
+    val was = remember { arrayOf(answering) }
+    LaunchedEffect(answering) {
+        if (answering == was[0]) return@LaunchedEffect
+        was[0] = answering
+        if (answering == null) return@LaunchedEffect
+        // Once the message's menu has gone, which holds the focus as it closes.
+        delay(250)
+        quietly { focus.requestFocus() }
+        keyboard?.show()
+    }
     Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
         // What went wrong, over the field, as the iOS app has it; one that couldn't be loaded says so in its page's middle.
         state.failure?.takeIf { state.convo != null }?.let {
             Text(it, Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk)
         }
-        Row(verticalAlignment = Alignment.Bottom) {
-            Box(Modifier.size(52.dp).liftedButton().clickable(onClickLabel = "Back", onClick = back), contentAlignment = Alignment.Center) {
-                Icon(Icons.Back, "Back", Modifier.size(20.dp), tint = colors.ink)
+        if (state.convo?.awaitsAnswer(account.did) == true) RequestCard(state, actions)
+        val reacting = state.reactingTo
+        if (reacting != null) ReactingBar(state, reacting, actions.say, Modifier.fillMaxWidth())
+        else Column(Modifier.fillMaxWidth().heightIn(min = 52.dp).lifted(RoundedCornerShape(26.dp))) {
+            // What it answers, on a line of its own over the words, in the same pill, as the iOS app has it.
+            state.answering?.let { answered ->
+                val who = answered.sender.let { sender -> if (sender == account.did) "You" else state.convo?.members?.firstOrNull { it.did == sender }?.name ?: "Someone" }
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Reply, null, Modifier.size(15.dp), tint = colors.faint)
+                    Spacer(Modifier.width(6.dp))
+                    Text("$who: ${answered.line}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.size(30.dp).clip(CircleShape).clickable(onClickLabel = "Don't reply to it") { state.answering = null }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Close, "Don't reply to it", Modifier.size(15.dp), tint = colors.faint)
+                    }
+                }
             }
-            Spacer(Modifier.width(8.dp))
-            val reacting = state.reactingTo
-            if (reacting != null) ReactingBar(state, reacting, actions.say, Modifier.weight(1f))
-            else Column(Modifier.weight(1f).heightIn(min = 52.dp).lifted(RoundedCornerShape(26.dp))) {
-                // What it answers, on a line of its own over the words, in the same pill, as the iOS app has it.
-                state.answering?.let { answered ->
-                    val who = answered.sender.let { sender -> if (sender == account.did) "You" else state.convo?.members?.firstOrNull { it.did == sender }?.name ?: "Someone" }
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Reply, null, Modifier.size(15.dp), tint = colors.faint)
-                        Spacer(Modifier.width(6.dp))
-                        Text("$who: ${answered.line}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Box(Modifier.size(30.dp).clip(CircleShape).clickable(onClickLabel = "Don't reply to it") { state.answering = null }, contentAlignment = Alignment.Center) {
-                            Icon(Icons.Close, "Don't reply to it", Modifier.size(15.dp), tint = colors.faint)
-                        }
+            // The post its link attaches, as it will show under the message, with a way not to.
+            state.attaching?.let { post ->
+                Box(Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp)) {
+                    Removable({ state.declined = state.postLink }, "Don't attach it") {
+                        QuotedDraft(post)
                     }
                 }
-                // The post its link attaches, as it will show under the message, with a way not to.
-                state.attaching?.let { post ->
-                    Box(Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp)) {
-                        Removable({ state.declined = state.postLink }, "Don't attach it") {
-                            QuotedDraft(post)
+            }
+            // Sending at the end of its last line, in the same pill: what it sends is what's in it.
+            Row(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                BasicTextField(
+                    state.box,
+                    Modifier.weight(1f).focusRequester(focus).padding(vertical = 10.dp),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.ink),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
+                    cursorBrush = SolidColor(colors.gold),
+                    decorator = { inner ->
+                        Box {
+                            if (state.typed.isEmpty()) Text("Message", style = MaterialTheme.typography.bodyLarge, color = colors.faint)
+                            inner()
                         }
-                    }
-                }
-                // Sending at the end of its last line, in the same pill: what it sends is what's in it.
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.Bottom,
+                    },
+                )
+                // More than Bluesky takes, how much more is said, and it isn't sent: never cut short, as what's pasted would be.
+                val over = remember(state.typed) { Characters.count(state.typed.trim()) - ConversationState.MOST }
+                if (over > 0) Text("-$over", Modifier.padding(start = 8.dp, bottom = 13.dp), style = MaterialTheme.typography.labelMedium, color = colors.liveInk)
+                val ready = state.typed.isNotBlank() && over <= 0
+                // Something to send: gold, filled, as it says it's ready; nothing yet, faint.
+                val fill by animateColorAsState(if (ready) colors.gold else Color.Transparent, label = "send")
+                Box(
+                    Modifier.size(44.dp).clip(CircleShape)
+                        .clickable(enabled = ready, onClickLabel = "Send", onClick = state::send),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    BasicTextField(
-                        state.box,
-                        Modifier.weight(1f).padding(vertical = 10.dp),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.ink),
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
-                        cursorBrush = SolidColor(colors.gold),
-                        decorator = { inner ->
-                            Box {
-                                if (state.typed.isEmpty()) Text("Message", style = MaterialTheme.typography.bodyLarge, color = colors.faint)
-                                inner()
-                            }
-                        },
-                    )
-                    // More than Bluesky takes, how much more is said, and it isn't sent: never cut short, as what's pasted would be.
-                    val over = remember(state.typed) { Characters.count(state.typed.trim()) - ConversationState.MOST }
-                    if (over > 0) Text("-$over", Modifier.padding(start = 8.dp, bottom = 13.dp), style = MaterialTheme.typography.labelMedium, color = colors.liveInk)
-                    val ready = state.typed.isNotBlank() && over <= 0
-                    // Something to send: gold, filled, as it says it's ready; nothing yet, faint.
-                    val fill by animateColorAsState(if (ready) colors.gold else Color.Transparent, label = "send")
-                    Box(
-                        Modifier.size(44.dp).clip(CircleShape)
-                            .clickable(enabled = ready, onClickLabel = "Send", onClick = state::send),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(Modifier.size(34.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Icons.SendUp, "Send", Modifier.size(18.dp), tint = if (ready) colors.paper else colors.faint)
-                        }
+                    Box(Modifier.size(34.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.SendUp, "Send", Modifier.size(18.dp), tint = if (ready) colors.paper else colors.faint)
                     }
                 }
             }
@@ -876,9 +930,9 @@ private fun firstEmoji(typed: String): String? {
 
 /** A day in a conversation, over its first message, and floating at the top while it's read: a small capsule, as the iOS app's. */
 @Composable
-private fun DayLabel(day: String) {
+private fun DayLabel(day: String, modifier: Modifier = Modifier) {
     Text(
-        day, Modifier.lifted(CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
+        day, modifier.lifted(CircleShape).padding(horizontal = 12.dp, vertical = 5.dp),
         style = MaterialTheme.typography.titleSmall, color = Parfait.colors.muted,
     )
 }
