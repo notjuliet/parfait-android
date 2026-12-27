@@ -1,6 +1,7 @@
 package social.parfait.android.ui
 
 import android.net.Uri
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
@@ -1282,6 +1283,9 @@ private fun TabSign(tab: Tab?) {
     Icon(sign, null, Modifier.size(20.dp), tint = colors.ink)
 }
 
+/** How long after the arrow's left the bar's pill a tap on the picture, now where it was, is taken for one meant for it. */
+private const val ARROW_GRACE_MS = 500L
+
 /** How the bar's pill moves as the way back comes and goes: a quick spring that settles without a bounce. */
 private val BAR_SPRING_SIZE = spring<IntSize>(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
 private val BAR_SPRING_OFFSET = spring<IntOffset>(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
@@ -1323,6 +1327,9 @@ private fun Bar(
     val canGoBack = tab != null && (tab.path.isNotEmpty() || tab.place != null)
     // Nowhere back to, and well down the page: the way back up, where back would be, as the iOS app has it.
     val farUp = tab != null && !canGoBack && tab.current.id in LocalFarDown.current.pages
+    // When that arrow last left the pill: the picture slides into its place, where a tap meant for it can still come.
+    val arrowLeft = remember { longArrayOf(0L) }
+    if (canGoBack || farUp) DisposableEffect(Unit) { onDispose { arrowLeft[0] = SystemClock.uptimeMillis() } }
     Row(
         Modifier
             .fillMaxWidth()
@@ -1419,7 +1426,11 @@ private fun Bar(
                 Avatar(
                     account.profile?.avatar, 36,
                     modifier = Modifier.padding(start = pictureStart).then(motion.picture).clip(CircleShape).semantics { contentDescription = "Your profile" }
-                        .combinedClickable(onClickLabel = "Your profile", onClick = openProfile, onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() }),
+                        .combinedClickable(
+                            // Nothing for a tap too soon after the arrow's gone, rather than the pill's own under it.
+                            onClickLabel = "Your profile", onClick = { if (SystemClock.uptimeMillis() - arrowLeft[0] >= ARROW_GRACE_MS) openProfile() },
+                            onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() },
+                        ),
                 )
             }
             // The page's name, slid a little the way it's gone: in from the end going in, from the start coming back.
