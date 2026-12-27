@@ -6,6 +6,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.os.PersistableBundle
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -71,7 +72,9 @@ class PushJob : JobService() {
         fun start(context: Context, pushed: PushedNotification) {
             val scheduler = context.getSystemService(JobScheduler::class.java)
             fun job(urgent: Boolean) = JobInfo.Builder((pushed.recipient + pushed.uri).hashCode(), ComponentName(context, PushJob::class.java))
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setExpedited(urgent)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                // Before Android 12, none can be hurried.
+                .apply { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setExpedited(urgent) }
                 .setExtras(PersistableBundle().apply { putString(PUSHED, pushed.json) }).build()
             try {
                 // Too many lately for one more to be hurried: as soon as Android will.

@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -276,8 +277,9 @@ class AppModel(private val context: Context) {
         tellTheme()
     }
 
-    /** Android told it too, for what it draws of the app itself: its splash, as it opens. */
+    /** Android told it too, from 12, for what it draws of the app itself: its splash, as it opens. */
     private fun tellTheme() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val mode = when (theme) {
             Theme.SYSTEM -> UiModeManager.MODE_NIGHT_AUTO
             Theme.LIGHT -> UiModeManager.MODE_NIGHT_NO

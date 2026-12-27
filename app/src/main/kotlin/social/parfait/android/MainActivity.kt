@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             // The accent: its hue as chosen here, or Android's own.
-            val accent = if (model.systemAccent) {
+            val accent = if (model.systemAccent && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 Accent.hueOf(getColor(android.R.color.system_accent1_500))
             } else {
                 model.accentHue

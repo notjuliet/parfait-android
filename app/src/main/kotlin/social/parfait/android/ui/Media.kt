@@ -92,7 +92,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -1033,7 +1032,7 @@ private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
             }
             if (flight != null) {
                 val veiled = LocalMediaVeiled.current
-                AsyncImage(images[current].thumb, null, flight.then(if (veiled) Modifier.blur(40.dp) else Modifier), contentScale = ContentScale.Crop)
+                AsyncImage(images[current].thumb, null, flight.then(if (veiled) Modifier.unseen(40.dp) else Modifier), contentScale = ContentScale.Crop)
             }
         },
         above = { PictureCaption(images, current, opened.post, stage.generatedAlt) { work -> opened.act(scope, work) } },
@@ -1222,7 +1221,7 @@ private fun ZoomablePicture(image: Embed.Image, near: Closeness, screen: Size, o
                 scaleY = near.scale
                 translationX = near.offset.x
                 translationY = near.offset.y
-            }.then(if (veiled) Modifier.blur(40.dp) else Modifier),
+            }.then(if (veiled) Modifier.unseen(40.dp) { fitted(image.aspectRatio?.ratio, Rect(Offset.Zero, it)) } else Modifier),
             // The picture already shown small, until the whole of it's here.
             placeholder = rememberAsyncImagePainter(image.thumb),
             contentScale = ContentScale.Fit,
@@ -1364,7 +1363,7 @@ private fun VideoFull(stage: Stage, opened: Stage.Opened.Video) {
             // The one frame, flying or at rest, so what plays in it never starts again.
             Box((flight ?: Modifier.at(rest)).then(if (veiled) Modifier else Modifier.keepScreenOn())) {
                 if (LocalMediaVeiled.current) {
-                    AsyncImage(video.thumbnail, null, Modifier.fillMaxSize().blur(40.dp), contentScale = ContentScale.Crop)
+                    AsyncImage(video.thumbnail, null, Modifier.fillMaxSize().unseen(40.dp), contentScale = ContentScale.Crop)
                 } else {
                     ContentFrame(
                         player, Modifier.fillMaxSize(), surfaceType = SURFACE_TYPE_TEXTURE_VIEW, contentScale = ContentScale.Crop, keepContentOnReset = true,

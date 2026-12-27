@@ -1,5 +1,6 @@
 package social.parfait.android.ui
 
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -475,8 +476,8 @@ private fun Appearance(model: AppModel) {
     // As the iOS app has it: one group, each a row of its own.
     SettingsGroup {
         SegmentedChoice("Theme", null, listOf(Theme.SYSTEM to "System", Theme.LIGHT to "Light", Theme.DARK to "Dark"), model.theme) { model.chooseTheme(it) }
-        // Android's own: the hue of the phone's colours, the rest parfait's paper and ink.
-        Toggle("Android's colour", model.systemAccent) { model.chooseSystemAccent(it) }
+        // Android's own, from 12: the hue of the phone's colours, the rest parfait's paper and ink.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Toggle("Use system accent colour", model.systemAccent) { model.chooseSystemAccent(it) }
         if (!model.systemAccent) AccentHue(model)
         Toggle("Autoplay videos and GIFs", model.autoplay) { model.chooseAutoplay(it) }
         Toggle("Left-handed", model.leftHanded) { model.chooseLeftHanded(it) }

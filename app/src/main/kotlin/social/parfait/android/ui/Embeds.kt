@@ -1,5 +1,6 @@
 package social.parfait.android.ui
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -50,6 +51,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.AlignmentLine
@@ -134,6 +139,17 @@ fun EmbedView(embed: Embed, actions: PostActions, cover: ModerationCover? = null
 
 /** Whether the pictures drawn here are under a cover: each blurred in its own frame. */
 val LocalMediaVeiled = staticCompositionLocalOf { false }
+
+/**
+ * A picture under its cover: blurred past making out. Android 11 can't blur, and would show it as it is: there it isn't
+ * drawn, only a shade where it'd be (`within`, of the room it's given).
+ */
+fun Modifier.unseen(radius: Dp, within: (Size) -> Rect = { Rect(Offset.Zero, it) }): Modifier =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) blur(radius)
+    else drawWithContent { within(size).let { drawRect(UnseenShade, it.topLeft, it.size) } }
+
+/** Dark enough for a cover's white words, and seen on the viewer's black. */
+private val UnseenShade = Color(0xFF6B6862)
 
 /**
  * Media as the web covers it: in its place and at its shape, blurred past making out, with why over it and the way to
@@ -382,7 +398,7 @@ private fun Tile(url: String?, alt: String, modifier: Modifier, badge: String? =
             .then(if (open != null && !veiled) Modifier.clickable(onClickLabel = "Open picture", onClick = open) else Modifier),
     ) {
         AsyncImage(
-            url, if (veiled) null else alt.ifBlank { if (open != null) "Picture" else null }, Modifier.matchParentSize().then(if (veiled) Modifier.blur(28.dp) else Modifier),
+            url, if (veiled) null else alt.ifBlank { if (open != null) "Picture" else null }, Modifier.matchParentSize().then(if (veiled) Modifier.unseen(28.dp) else Modifier),
             contentScale = ContentScale.Crop,
             onSuccess = { arrived = true },
         )

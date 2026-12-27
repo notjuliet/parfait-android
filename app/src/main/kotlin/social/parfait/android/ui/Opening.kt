@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.content.pm.verify.domain.DomainVerificationManager
 import android.content.pm.verify.domain.DomainVerificationUserState
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
@@ -43,9 +44,13 @@ private const val BLUESKY = "bsky.app"
 
 /**
  * Whether bsky.app's links open in this app: Android lets an app open another's links only once the person has said
- * so in its settings, as only parfait.social's are the app's own to verify.
+ * so in its settings, as only parfait.social's are the app's own to verify. Android 11 only says which app one opens in.
  */
 fun Context.opensBlueskyLinks(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+        val link = Intent(Intent.ACTION_VIEW, Uri.parse("https://$BLUESKY/profile/bsky.app")).addCategory(Intent.CATEGORY_BROWSABLE)
+        return packageManager.resolveActivity(link, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == packageName
+    }
     val manager = getSystemService(DomainVerificationManager::class.java) ?: return false
     val state = runCatching { manager.getDomainVerificationUserState(packageName) }.getOrNull() ?: return false
     if (!state.isLinkHandlingAllowed) return false
@@ -53,12 +58,11 @@ fun Context.opensBlueskyLinks(): Boolean {
     return bsky == DomainVerificationUserState.DOMAIN_STATE_SELECTED || bsky == DomainVerificationUserState.DOMAIN_STATE_VERIFIED
 }
 
-/** Android's own page for which links this app opens, where bsky.app's are ticked. */
+/** Android's own page for which links this app opens, where bsky.app's are ticked: before 12, a tap into the app's own. */
 fun Context.openLinkSettings() {
-    val asked = Intent(Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS, Uri.parse("package:$packageName"))
-    runCatching { startActivity(asked) }.onFailure {
-        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-    }
+    val app = Uri.parse("package:$packageName")
+    val links = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Settings.ACTION_APP_OPEN_BY_DEFAULT_SETTINGS else Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+    runCatching { startActivity(Intent(links, app)) }.onFailure { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app)) }
 }
 
 /** Android's own page for this app's notifications. */

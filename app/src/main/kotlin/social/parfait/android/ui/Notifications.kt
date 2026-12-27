@@ -37,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -474,7 +473,7 @@ private fun thumb(post: PostView, actions: PostActions): Pair<String, Boolean>? 
 }
 
 /** A small picture the account's settings cover: blurred, too much to make out, as the web shows one. */
-private fun Modifier.veiled(covered: Boolean): Modifier = if (covered) blur(8.dp) else this
+private fun Modifier.veiled(covered: Boolean): Modifier = if (covered) unseen(8.dp) else this
 
 /** The faces of who did it, newest first, overlapping a little: as many as fit. */
 @Composable

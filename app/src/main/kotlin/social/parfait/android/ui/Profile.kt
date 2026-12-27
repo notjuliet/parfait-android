@@ -61,7 +61,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -547,7 +546,7 @@ private fun MediaTileView(tile: MediaTile, actions: PostActions, interactions: I
             AsyncImage(
                 // With no description of its own, what it is.
                 tile.thumb, tile.alt.ifEmpty { tile.kind.said }.takeIf { veil == null },
-                Modifier.fillMaxSize().then(if (veil != null) Modifier.blur(24.dp) else Modifier),
+                Modifier.fillMaxSize().then(if (veil != null) Modifier.unseen(24.dp) else Modifier),
                 contentScale = ContentScale.Crop,
             )
         }
