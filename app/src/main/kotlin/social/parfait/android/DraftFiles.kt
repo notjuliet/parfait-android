@@ -14,6 +14,7 @@ import kotlin.math.roundToInt
 import social.parfait.kit.Draft
 import social.parfait.kit.ImageLimits
 import social.parfait.kit.ProfilePicture
+import social.parfait.kit.VideoTraces
 
 /**
  * The files drafts hold, pictures and videos, each by the id its draft knows it by: kept apart from the drafts
@@ -142,9 +143,13 @@ fun gifIn(file: File): PickedVideo {
     return PickedVideo(bounds.outWidth, bounds.outHeight, "image/gif")
 }
 
-/** Copies a picked video in among the draft's files, before the picker takes its copy back, and reads its size. */
+/**
+ * Copies a picked video in among the draft's files, before the picker takes its copy back, without where it was filmed, and
+ * reads its size.
+ */
 fun Context.keepVideo(uri: Uri, into: File): PickedVideo {
     contentResolver.openInputStream(uri)?.use { input -> into.outputStream().use { input.copyTo(it) } } ?: error("Couldn't read the video.")
+    VideoTraces.remove(into)
     val mime = contentResolver.getType(uri) ?: "video/mp4"
     val reader = MediaMetadataRetriever()
     try {
