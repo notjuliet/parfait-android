@@ -39,6 +39,7 @@ import kotlinx.coroutines.sync.withPermit
 import social.parfait.android.AccountContext
 import social.parfait.android.AppModel
 import social.parfait.android.trouble
+import social.parfait.kit.DisplayContext
 import social.parfait.kit.PostLanguages
 import social.parfait.kit.PostModeration
 import social.parfait.kit.PostView
@@ -154,7 +155,7 @@ private fun ReadingPost(given: PostView, actions: PostActions, interactions: Int
     // As it is now: edited here since it was loaded, if it was.
     val post = interactions.asEdited(given)
     val stands = interactions.changed(post.author.did)
-    val moderation = remember(post, stands, actions.account.moderation) { PostModeration.of(interactions.asSeen(post), actions.account.moderation) }
+    val moderation = remember(post, stands, actions.account.moderation) { PostModeration.of(interactions.asSeen(post), actions.account.moderation, DisplayContext.CONTENT_VIEW) }
     var uncovered by remember(post.uri) { mutableStateOf(false) }
     val fold = moderation.fold
     Column(modifier.fillMaxWidth()) {

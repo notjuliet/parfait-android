@@ -509,11 +509,11 @@ fun QuoteCard(quote: Embed.Quote, actions: PostActions) {
         is Embed.Quote.Blocked -> Note(frame, "Post blocked")
         is Embed.Quote.Unavailable -> Note(frame, "Post ${quote.why}")
         is Embed.Quote.Feed -> Shared(frame, quote.feed.avatar, Icons.Feed, quote.feed.displayName, "Feed by @${quote.feed.creator.handle}") {
-            actions.model.push(Route.Feed(quote.feed.uri), quote.feed.displayName, quote.feed.avatar)
+            actions.model.openFeed(Route.Feed(quote.feed.uri), quote.feed.displayName, quote.feed.avatar)
         }
         is Embed.Quote.List -> Shared(
             frame, quote.list.avatar, Icons.List, quote.list.name, "${if (quote.list.isModeration) "Moderation list" else "List"} by @${quote.list.creator.handle}",
-        ) { actions.model.push(Route.FeedList(quote.list.uri), quote.list.name, quote.list.avatar) }
+        ) { actions.model.openFeed(Route.FeedList(quote.list.uri), quote.list.name, quote.list.avatar) }
         is Embed.Quote.StarterPack -> Shared(
             frame, null, Icons.StarterPack, quote.pack.name,
             listOfNotNull("Starter pack by @${quote.pack.creator.handle}", quote.pack.people?.let { if (it == 1) "1 person" else "${NumberFormat.getIntegerInstance().format(it)} people" }).joinToString(" · "),

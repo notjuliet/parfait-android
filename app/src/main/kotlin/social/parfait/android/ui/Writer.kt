@@ -603,6 +603,12 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
     /** Whether it can go: something in its first post, none too long, and nothing still being made ready. */
     val canSend: Boolean get() = model.drafts.canSend(id) && !preparingAny && !sending
 
+    /** The post it quotes, where it was started from it: for how many quotes that has. */
+    var quoting: PostView? = null
+
+    /** What it went out quoting, by address, and how many quotes that had, if that's known. */
+    private var quoted: Pair<String, Int?>? = null
+
     /**
      * Sends it, seen as `page`: carried through whether or not its bar's still there, and the model told how it went (see
      * [AppModel.whenSent]). Not sent, it's kept as it was, with why.
@@ -612,7 +618,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         if (!canSend) return
         sending = true
         error = null
-        val quoted = first?.quote?.ref?.uri
+        quoted = first?.quote?.ref?.uri?.let { uri -> uri to quoting?.takeIf { it.uri == uri }?.quoteCount }
         model.act {
             var refs: List<RecordRef>? = null
             try {
@@ -661,6 +667,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
             val linked = (found as? Found.Quote)?.takeIf { it.post.viewer?.embeddingDisabled != true }
             val ownQuote = if (index == 0) part.quote?.ref else null
             val quote = ownQuote ?: linked?.post?.let { RecordRef(it.uri, it.cid) }
+            if (index == 0 && ownQuote == null) quoted = linked?.post?.let { it.uri to it.quoteCount }
             // A post linked and quoted: its link goes from the words when it opens or closes them.
             val text = if (ownQuote == null && linked != null) withoutEdgeLink(part.text, linked.link) else part.text
             val images = part.images.map { picture ->

@@ -412,6 +412,22 @@ class TabList(
         update(id) { it.copy(path = it.path + page) }
     }
 
+    /**
+     * Opens a feed or a list over the page in front, as a link to it does; one of the account's pinned feeds in its own tab,
+     * as on the web and the iOS app, at the feed itself, whatever was opened over it there. Nothing where it's in front
+     * already.
+     */
+    fun openFeed(page: Page) {
+        val front = activeTab ?: return
+        val pinned = tabsHeld.firstOrNull { it.account == front.account && it.pinned && it.root.route == page.route }
+        if (pinned != null) {
+            setPath(emptyList(), pinned.id)
+            activate(pinned.id)
+        } else if (front.current.route != page.route) {
+            push(page)
+        }
+    }
+
     /** Goes back a page in the tab in front, if there's one to go back to. Whether it went. */
     fun pop(): Boolean {
         val tab = activeTab ?: return false

@@ -510,7 +510,9 @@ private fun TabRow(
 private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> Unit, settings: () -> Unit) {
     val colors = Parfait.colors
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // More than fit slid along, faded at an end with more past it, from the one whose tabs these are.
+            val strip = rememberScrollState()
             // Held, then slid along the row into another order, as the iOS app has it: the others making way, kept between
             // launches. Each set at its place in the row, going there when it changes.
             val step = with(LocalDensity.current) { 56.dp.toPx() }
@@ -534,7 +536,13 @@ private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> 
                 }
             }
             fun moved(did: String, to: Int): List<String> = idsNow.toMutableList().apply { remove(did); add(to, did) }
-            Box(Modifier.width((ids.size * 56 - 8).coerceAtLeast(0).dp).height(48.dp)) {
+            val at = ids.indexOf(account.did)
+            LaunchedEffect(account.did, strip.viewportSize) {
+                if (at >= 0 && strip.viewportSize > 0) strip.keepInMiddle(at * step, step)
+            }
+            if (ids.isNotEmpty()) Box(
+                Modifier.weight(1f, fill = false).fadesAtEnds(strip).horizontalScroll(strip).width((ids.size * 56 - 8).dp).height(48.dp),
+            ) {
                 for (each in model.accounts) key(each.did) {
                     val front = each.did == account.did
                     val news = !front && each.unread + each.chatUnread > 0
@@ -612,6 +620,7 @@ private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> 
                     }
                 }
             }
+            // Another to add, past the strip, so it's always in sight however many there are, as the iOS app has it.
             Box(
                 Modifier.size(48.dp).clip(CircleShape).clickable(onClick = signIn),
                 contentAlignment = Alignment.Center,

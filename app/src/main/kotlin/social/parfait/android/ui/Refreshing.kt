@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import social.parfait.kit.ScrolledPast
@@ -168,6 +169,12 @@ fun ReadsOn(scrolled: Scrolled, within: Int, has: () -> Int?, more: suspend () -
             if (scrolled.nearEnd(within)) read()
         }
     }
+}
+
+/** Two things read at once, done when both are. */
+suspend fun together(one: suspend () -> Unit, other: suspend () -> Unit) = coroutineScope {
+    launch { one() }
+    other()
 }
 
 /** Signing in, asked for from inside a page: the welcome atop a signed-out one. */

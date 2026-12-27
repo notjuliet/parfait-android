@@ -673,7 +673,7 @@ fun FeedRow(feed: FeedInfo, actions: PostActions) {
     val colors = Parfait.colors
     val type = MaterialTheme.typography
     Row(
-        Modifier.fillMaxWidth().clickable { actions.model.push(Route.Feed(feed.uri), feed.displayName, feed.avatar) }
+        Modifier.fillMaxWidth().clickable { actions.model.openFeed(Route.Feed(feed.uri), feed.displayName, feed.avatar) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Box(Modifier.size(PostSize.AVATAR.dp).clip(RoundedCornerShape(10.dp)).background(colors.raised), contentAlignment = Alignment.Center) {

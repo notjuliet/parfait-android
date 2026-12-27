@@ -171,6 +171,20 @@ class FeedState(
         return verdicts.getOrPut(post.uri + post.cid) { PostModeration.of(post, by).isFiltered }
     }
 
+    /**
+     * Whether a row's gone from it by something changed here since it was read, as it would be read again: its thread muted,
+     * or someone's reposts hidden, where it's a feed; or someone in it muted or blocked, where they weren't asked for.
+     */
+    fun leftOutNow(slice: FeedSlice, interactions: Interactions): Boolean {
+        val item = slice.item
+        if (tuning.isFeed) {
+            if (interactions.isThreadMuted(item.post)) return true
+            val by = (item.reason as? FeedViewPost.Reason.Repost)?.by
+            if (by != null && interactions.changed(by.did)?.mutedOnlyReposts == true) return true
+        }
+        return !asked && (slice.above + item.post).any { post -> interactions.changed(post.author.did)?.let { it.muted || it.blocking != null } == true }
+    }
+
     private val verdicts = HashMap<String, Boolean>()
     private var judgedBy: ModerationOptions? = null
 
@@ -341,8 +355,10 @@ fun FeedList(
     state: FeedState, actions: PostActions, interactions: Interactions, header: (@Composable () -> Unit)? = null, bottom: Int = 0,
     /** Its rows as they stand now, changed here since it was read: one let go of, or pinned at its top. */
     asLeft: (List<FeedSlice>) -> List<FeedSlice> = { it },
+    /** What else is read again as it's refreshed: what the page is about. */
+    alsoRefresh: suspend () -> Unit = {},
 ) {
-    val slices = asLeft(state.slices)
+    val slices = asLeft(state.slices.filterNot { state.leftOutNow(it, interactions) })
     val scope = rememberCoroutineScope()
     val account = actions.account
     // Read once it's shown. Already being read for the first time (made ready ahead, as the section beside the one shown),
@@ -375,7 +391,7 @@ fun FeedList(
         }
     }
     Box(Modifier.fillMaxSize()) {
-        Refreshing(state.refreshing, { state.refresh(account) }, scrolled = scrolled) {
+        Refreshing(state.refreshing, { together(alsoRefresh) { state.refresh(account) } }, scrolled = scrolled) {
             // The first page, outside the list: a row kept by its key would hold the list where it was as the
             // posts come in above it, and open it scrolled down to the end.
             if (slices.isEmpty() && header == null) {

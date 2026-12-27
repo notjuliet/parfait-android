@@ -85,6 +85,8 @@ class NotificationsState {
         /** Whether reading on from its end failed: tried again when asked. */
         var stuck by mutableStateOf(false)
         var started by mutableStateOf(false)
+        /** Something's come in since it was read: read again when it's next looked at. */
+        var behind by mutableStateOf(false)
         /** Being read ahead, before it's shown (see prepare). */
         var preparing by mutableStateOf(false)
         var ended by mutableStateOf(false)
@@ -138,12 +140,15 @@ class NotificationsState {
         val filter = filter
         val listing = lists.getValue(filter)
         listing.started = true
+        listing.behind = false
         loading = true
         try {
             val page = account.client.notifications(filter, null, did, account.moderation)
             val (rows, keptFurther) = NotificationRow.lay(page.rows, listing.rows)
             listing.rows = rows
             listing.failure = null
+            // Something new: the other kinds' lists are behind now, not only this one.
+            if (page.rows.any { !it.isRead }) lists.forEach { (kind, other) -> if (kind != filter && other.started) other.behind = true }
             if (!keptFurther) {
                 listing.cursor = page.cursor
                 listing.ended = page.cursor == null
@@ -269,7 +274,7 @@ fun NotificationsScreen(state: NotificationsState, actions: PostActions, interac
     LaunchedEffect(state, state.filter, account.did) {
         // After any read of it already under way: made ready ahead, or stopped as the page was drawn again.
         snapshotFlow { state.loading || listing.preparing }.first { !it }
-        if (!listing.started || (state.filter == NotificationFilter.ALL && account.unread > 0)) state.refresh(account)
+        if (!listing.started || listing.behind || account.unread > 0) state.refresh(account)
     }
     val scrolled = remember(listing) { Scrolled(listing.list) }
     ReadsOn(scrolled, 5, { listing.rows.size.takeIf { !state.loading && !state.loadingMore && !listing.stuck } }) { state.more(account) }

@@ -121,6 +121,7 @@ import social.parfait.kit.deleteRecord
 import social.parfait.kit.feeds
 import social.parfait.kit.lists
 import social.parfait.kit.listsWith
+import social.parfait.kit.likes
 import social.parfait.kit.ownLikes
 import social.parfait.kit.profileDetailed
 import social.parfait.kit.quietly
@@ -415,25 +416,36 @@ fun MadeRow(picture: String?, sign: ImageVector, name: String, about: String, op
     }
 }
 
-/** What someone's made, one under another, under their profile: still being read, or a word where there's none. */
+/** What someone's made, one under another, under their profile, more of it as its end nears: still being read, or a word where there's none. */
 @Composable
-fun <T> MadeList(made: Fetched<List<T>>, empty: String, header: @Composable () -> Unit, bottom: Int, again: () -> Unit, row: @Composable (T) -> Unit) {
+fun <T : Any> MadeList(
+    made: Paged<T>, empty: String, header: @Composable () -> Unit, bottom: Int, account: AccountContext, alsoRefresh: suspend () -> Unit, row: @Composable (T) -> Unit,
+) {
     val colors = Parfait.colors
-    val shown = made.value
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom)) {
-        item("header") { header() }
-        when {
-            shown == null -> item("waiting") {
-                if (made.failed) TryAgain("Couldn't load them.", Modifier.fillMaxWidth().padding(24.dp), again) else OnItsWay()
+    val scope = rememberCoroutineScope()
+    val shown = made.items
+    LaunchedEffect(made, account.did) { made.start(account) }
+    val scrolled = remember(made) { Scrolled(made.list) }
+    ReadsOn(scrolled, 6, { made.items?.size?.takeIf { it > 0 && !made.loading && !made.failed } }) { made.more(account) }
+    Refreshing(false, { together(alsoRefresh) { made.refresh(account) } }, scrolled = scrolled) {
+        LazyColumn(Modifier.fillMaxSize(), state = made.list, contentPadding = pagePadding(bottom)) {
+            item("header") { header() }
+            when {
+                shown == null -> item("waiting") {
+                    if (made.failed) TryAgain("Couldn't load them.", Modifier.fillMaxWidth().padding(24.dp)) { scope.launch { made.refresh(account) } } else OnItsWay()
+                }
+                shown.isEmpty() -> item("none") {
+                    Text(
+                        empty, Modifier.fillMaxWidth().padding(32.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
-            shown.isEmpty() -> item("none") {
-                Text(
-                    empty, Modifier.fillMaxWidth().padding(32.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint,
-                    textAlign = TextAlign.Center,
-                )
+            items(shown.orEmpty()) { row(it) }
+            if (made.failed && !shown.isNullOrEmpty()) item("stuck") {
+                TryAgain("Couldn't load more.", Modifier.fillMaxWidth().padding(16.dp)) { scope.launch { made.more(account) } }
             }
         }
-        items(shown.orEmpty()) { row(it) }
     }
 }
 
@@ -447,6 +459,8 @@ fun <T> MadeList(made: Fetched<List<T>>, empty: String, header: @Composable () -
 fun MediaWall(
     state: FeedState, actions: PostActions, interactions: Interactions, header: @Composable () -> Unit, bottom: Int,
     grid: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
+    /** What else is read again as it's refreshed: whose it is. */
+    alsoRefresh: suspend () -> Unit = {},
 ) {
     val account = actions.account
     val colors = Parfait.colors
@@ -459,7 +473,7 @@ fun MediaWall(
     val tiles = remember(state.slices) { state.slices.mapNotNull { MediaTile.of(it.item.post) }.distinctBy { it.id } }
     val scrolled = remember(grid) { Scrolled(grid) }
     ReadsOn(scrolled, 9, { state.slices.size.takeIf { !state.loading && state.error == null } }) { state.more(account) }
-    Refreshing(state.refreshing, { state.refresh(account) }, scrolled = scrolled) {
+    Refreshing(state.refreshing, { together(alsoRefresh) { state.refresh(account) } }, scrolled = scrolled) {
         LazyVerticalStaggeredGrid(
             StaggeredGridCells.Fixed(3), Modifier.fillMaxSize(), state = grid,
             contentPadding = pagePadding(bottom), verticalItemSpacing = 2.dp,
@@ -579,7 +593,7 @@ private fun MediaTileView(tile: MediaTile, actions: PostActions, interactions: I
 }
 
 /**
- * Someone's profile: who they are, and, chosen over the bar, their posts, replies and media; your own likes, on your own;
+ * Someone's profile: who they are, and, chosen over the bar, their posts, replies and media, and what they've liked;
  * and the feeds, lists and starter packs they've made, where they've made any, as the web and the iOS app show them.
  */
 class ProfileState(val actor: String) {
@@ -629,13 +643,18 @@ class ProfileState(val actor: String) {
     /** Where the wall of their media is read to. */
     val wall = LazyStaggeredGridState()
 
-    /** What the account's liked: Bluesky shows an account its own likes alone. */
-    val likes = FeedState(FeedTuning.NONE, asked = true) { account, cursor -> account.client.ownLikes(account.did, cursor) }
+    /**
+     * What they've liked: Bluesky lists an account's likes to itself alone, but anyone's are there to read on their own
+     * server. Other people's posts, left out as in any feed.
+     */
+    val likes = FeedState(FeedTuning.NONE) { account, cursor ->
+        if (actor == account.did || profile?.basic?.did == account.did) account.client.ownLikes(account.did, cursor) else account.client.likes(actor, cursor)
+    }
 
     /** What they've made, read once its section is looked at. */
-    val madeFeeds = Fetched<List<FeedInfo>>()
-    val madeLists = Fetched<List<ListInfo>>()
-    val madePacks = Fetched<List<StarterPackInfo>>()
+    val madeFeeds = Paged<FeedInfo>({ it.uri }) { account, cursor -> account.client.feeds(actor, cursor) }
+    val madeLists = Paged<ListInfo>({ it.uri }) { account, cursor -> account.client.lists(actor, cursor) }
+    val madePacks = Paged<StarterPackInfo>({ it.uri }) { account, cursor -> account.client.starterPacks(actor, cursor) }
 
     suspend fun load(account: AccountContext) {
         val labelers = account.preferences?.labelers
@@ -676,13 +695,12 @@ class ProfileState(val actor: String) {
         }
     }
 
-    /** The sections this profile has: their likes on your own only, what they've made where there's any. */
-    fun sections(me: String): List<Section> {
+    /** The sections this profile has: what they've made only where there's any. */
+    fun sections(): List<Section> {
         val shown = profile
         return Section.entries.filter { section ->
             when (section) {
                 Section.LABELS -> shown?.isLabeler == true
-                Section.LIKES -> shown != null && shown.basic.did == me
                 Section.FEEDS -> (shown?.feedCount ?: 0) > 0
                 Section.LISTS -> (shown?.listCount ?: 0) > 0
                 Section.PACKS -> (shown?.starterPackCount ?: 0) > 0
@@ -691,29 +709,14 @@ class ProfileState(val actor: String) {
         }
     }
 
-    /** What's being read of what they've made: read once, whether shown or made ready ahead. */
-    private val readingMade = mutableSetOf<Section>()
-
-    suspend fun loadMade(account: AccountContext, section: Section) {
-        if (!readingMade.add(section)) return
-        try {
-            when (section) {
-                Section.FEEDS -> if (madeFeeds.value == null) madeFeeds.read { account.client.feeds(actor).first }
-                Section.LISTS -> if (madeLists.value == null) madeLists.read { account.client.lists(actor).first }
-                Section.PACKS -> if (madePacks.value == null) madePacks.read { account.client.starterPacks(actor).first }
-                else -> Unit
-            }
-        } finally {
-            readingMade.remove(section)
-        }
-    }
-
     /** A section made ready before it's shown, as the one beside the one shown. */
     suspend fun prepare(account: AccountContext, section: Section) {
         when (section) {
             Section.POSTS, Section.REPLIES, Section.MEDIA -> feeds.getValue(section).prepare(account)
             Section.LIKES -> likes.prepare(account)
-            Section.FEEDS, Section.LISTS, Section.PACKS -> loadMade(account, section)
+            Section.FEEDS -> madeFeeds.start(account)
+            Section.LISTS -> madeLists.start(account)
+            Section.PACKS -> madePacks.start(account)
             Section.LABELS -> Unit
         }
     }
@@ -735,10 +738,10 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
         ProfileUnavailable(state, account)
         return
     }
-    val shown = state.sections(account.did)
+    val shown = state.sections()
     val section = state.section.takeIf { it in shown } ?: ProfileState.Section.POSTS
-    LaunchedEffect(section) { state.loadMade(account, section) }
-    val readMade = { actions.model.act { state.loadMade(account, section) } }
+    // Pulled down in any section, who they are is read again with it.
+    val whoToo: suspend () -> Unit = { state.load(account) }
     LaunchedEffect(state.profile?.isLabeler) {
         if (state.profile?.isLabeler == true && !state.openedOnLabels) {
             state.openedOnLabels = true
@@ -780,18 +783,24 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
     val none: @Composable () -> Unit = {}
     var makingPack by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
-        when (section) {
+        // Asked for by coming here: what your own choices would fold in a feed, a mute, shown at once.
+        CompositionLocalProvider(LocalAskedFor provides true) { when (section) {
             ProfileState.Section.LABELS -> state.profile?.let { LabelerLabels(it.basic.did, actions, none, bottom) }
-            ProfileState.Section.POSTS -> FeedList(state.feeds.getValue(section), actions, interactions, bottom = bottom) { slices ->
-                // Yours: a pin changed here shows at once, as on the web and the iOS app.
-                val change = interactions.pinChange.takeIf { state.profile?.basic?.did == account.did }
-                if (change == null) slices else FeedSlice.pinning(slices, change.post)
-            }
-            ProfileState.Section.REPLIES -> FeedList(state.feeds.getValue(section), actions, interactions, bottom = bottom)
-            ProfileState.Section.MEDIA -> MediaWall(state.feeds.getValue(section), actions, interactions, none, bottom, state.wall)
-            ProfileState.Section.LIKES -> KeptPosts(state.likes, interactions.likedHere, interactions::isUnliked, actions, interactions, bottom)
-            ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "No feeds.", none, bottom, readMade) { feed -> FeedRow(feed, actions) }
-            ProfileState.Section.LISTS -> MadeList(state.madeLists, "No lists.", none, bottom, readMade) { list ->
+            ProfileState.Section.POSTS -> FeedList(
+                state.feeds.getValue(section), actions, interactions, bottom = bottom, alsoRefresh = whoToo,
+                asLeft = { slices ->
+                    // Yours: a pin changed here shows at once, as on the web and the iOS app.
+                    val change = interactions.pinChange.takeIf { state.profile?.basic?.did == account.did }
+                    if (change == null) slices else FeedSlice.pinning(slices, change.post)
+                },
+            )
+            ProfileState.Section.REPLIES -> FeedList(state.feeds.getValue(section), actions, interactions, bottom = bottom, alsoRefresh = whoToo)
+            ProfileState.Section.MEDIA -> MediaWall(state.feeds.getValue(section), actions, interactions, none, bottom, state.wall, whoToo)
+            ProfileState.Section.LIKES ->
+                if (state.profile?.basic?.did == account.did) KeptPosts(state.likes, interactions.likedHere, interactions::isUnliked, actions, interactions, bottom, whoToo)
+                else FeedList(state.likes, actions, interactions, bottom = bottom, alsoRefresh = whoToo)
+            ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "No feeds.", none, bottom, account, whoToo) { feed -> FeedRow(feed, actions) }
+            ProfileState.Section.LISTS -> MadeList(state.madeLists, "No lists.", none, bottom, account, whoToo) { list ->
                 MadeRow(list.avatar, if (list.isModeration) Icons.Block else Icons.List, list.name, if (list.isModeration) "Moderation list" else "List") {
                     actions.model.push(Route.FeedList(list.uri), list.name, list.avatar)
                 }
@@ -803,22 +812,19 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
                     NewRow("New starter pack") { makingPack = true }
                     Hairline()
                 }),
-                bottom, readMade,
+                bottom, account, whoToo,
             ) { pack ->
                 MadeRow(null, Icons.StarterPack, pack.name, pack.people?.let { if (it == 1) "1 person" else "$it people" } ?: "Starter pack") {
                     actions.model.push(Route.StarterPack(pack.uri), pack.name)
                 }
             }
-        }
+        } }
         RisingCard(state.showsCard, bottom, close = { state.showsCard = false }) { header(true) }
         if (makingPack) {
             PackEditor(null, actions) { made ->
                 makingPack = false
                 // Made: read again, the new one among them.
-                if (made) {
-                    state.madePacks.value = null
-                    actions.model.act { state.loadMade(account, ProfileState.Section.PACKS) }
-                }
+                if (made) actions.model.act { state.madePacks.refresh(account) }
             }
         }
         val who = state.profile?.basic ?: preview

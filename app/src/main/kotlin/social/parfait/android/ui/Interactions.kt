@@ -64,7 +64,10 @@ object OthersLikes {
 
 /** What an account has done here, ahead of Bluesky's copy catching up: posts liked, reposted, saved; people followed, muted, blocked. */
 class Interactions {
-    /** What the account's done with a post, as it shows: where its like and repost are, how many there are, whether it's saved. */
+    /**
+     * What the account's done with a post, as it shows: where its like and repost are, how many there are (reposts and quotes
+     * together, both ways of passing it on, as on the web and the iOS app), whether it's saved.
+     */
     data class Done(val like: String?, val repost: String?, val likeCount: Int, val repostCount: Int, val bookmarked: Boolean)
 
     /** Something made or taken back here: where it is, or none once it's taken back. */
@@ -83,7 +86,7 @@ class Interactions {
         val repost = reposts[post.uri].let { if (it != null) it.uri else seenRepost }
         fun count(counted: Int, seen: String?, now: String?) = maxOf(0, counted + (if (now != null) 1 else 0) - if (seen != null) 1 else 0)
         return Done(
-            like, repost, count(post.likeCount, seenLike, like), count(post.repostCount, seenRepost, repost),
+            like, repost, count(post.likeCount, seenLike, like), count(post.repostCount, seenRepost, repost) + quoteCount(post),
             bookmarks[post.uri] ?: (post.viewer?.bookmarked == true),
         )
     }
@@ -210,6 +213,27 @@ class Interactions {
         sentAnswering[reply] = to
     }
 
+    // Quotes sent from here, counted as replies are.
+    private val quotesSent = mutableStateMapOf<String, Int>()
+    private val quotesFrom = mutableMapOf<String, Int>()
+    private val quotesGone = mutableStateMapOf<String, Int>()
+    private val sentQuoting = mutableMapOf<String, String>()
+
+    /** A quote went out, `quote` quoting `uri`, which counted `had` when it went, if that's known: counted on it at once. */
+    fun noteQuote(quote: String, of: String, had: Int?) {
+        if (had != null && of !in quotesFrom && of !in quotesSent) quotesFrom[of] = had
+        quotesSent[of] = (quotesSent[of] ?: 0) + 1
+        sentQuoting[quote] = of
+    }
+
+    /** How many quotes a post has: as loaded, and those sent from here since, less those of them deleted. */
+    fun quoteCount(post: PostView): Int {
+        val sent = quotesSent[post.uri] ?: 0
+        val gone = quotesGone[post.uri] ?: 0
+        val from = quotesFrom[post.uri] ?: return maxOf(0, post.quoteCount + sent - gone)
+        return maxOf(0, maxOf(post.quoteCount, from + sent) - gone)
+    }
+
     /** A reply sent from here has arrived: shown under the post it answers, wherever that is. */
     fun noteSent(reply: PostView, under: String) {
         if (sentReplies[under].orEmpty().any { it.uri == reply.uri }) return
@@ -275,7 +299,10 @@ class Interactions {
 
     fun gone(post: PostView): Gone? = gone[post.uri]
 
-    fun isThreadMuted(post: PostView): Boolean = threadMuted[post.uri] ?: (post.viewer?.threadMuted == true)
+    /** By its first post, so every post of a thread muted here says so, not only the one it was muted from. */
+    fun isThreadMuted(post: PostView): Boolean = threadMuted[post.threadRoot] ?: (post.viewer?.threadMuted == true)
+
+    private val PostView.threadRoot: String get() = record.reply?.root?.uri ?: uri
 
     fun isPinned(post: PostView): Boolean = pinChange?.let { it.post?.uri == post.uri } ?: (post.viewer?.pinned == true)
 
@@ -347,10 +374,10 @@ class Interactions {
 
     suspend fun toggleThreadMute(post: PostView, account: AccountContext, say: (String) -> Unit) {
         val now = isThreadMuted(post)
-        threadMuted[post.uri] = !now
-        val root = post.record.reply?.root?.uri ?: post.uri
-        trying({ threadMuted[post.uri] = now }, say, if (now) "unmute the thread" else "mute the thread") { account.client.muteThread(root, !now) }
-        if (threadMuted[post.uri] == !now) say(if (now) "Thread unmuted" else "Thread muted")
+        val root = post.threadRoot
+        threadMuted[root] = !now
+        trying({ threadMuted[root] = now }, say, if (now) "unmute the thread" else "mute the thread") { account.client.muteThread(root, !now) }
+        if (threadMuted[root] == !now) say(if (now) "Thread unmuted" else "Thread muted")
     }
 
     /** Posts hidden or shown again from here, by address: over what the account's preferences said as they were read. */
@@ -395,8 +422,9 @@ class Interactions {
         if (gone[post.uri] == Gone.DELETED) letGo(post)
     }
 
-    /** One of the replies sent from here, deleted: no longer under the post it answered, nor counted on it. */
+    /** One of the replies or quotes sent from here, deleted: no longer under the post it answered, nor counted on it. */
     private fun letGo(post: PostView) {
+        sentQuoting.remove(post.uri)?.let { quotesGone[it] = (quotesGone[it] ?: 0) + 1 }
         val parent = sentAnswering.remove(post.uri) ?: return
         sentReplies[parent] = sentReplies[parent].orEmpty().filter { it.uri != post.uri }
         repliesGone[parent] = (repliesGone[parent] ?: 0) + 1

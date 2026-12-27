@@ -104,6 +104,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -461,11 +462,14 @@ fun Modifier.bleed(horizontal: Dp): Modifier = layout { measurable, constraints 
     layout(constraints.maxWidth, placeable.height) { placeable.place(-extra, 0) }
 }
 
-/** A menu dropped from what it's opened by, as the app's all look: rounded, lifted off the page. */
+/**
+ * A menu dropped from what it's opened by, as the app's all look: rounded, lifted off the page. `over`, from a button at the
+ * page's foot, which it's always above: how far it stays from it, and from those beside it.
+ */
 @Composable
-fun Menu(open: Boolean, close: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+fun Menu(open: Boolean, close: () -> Unit, modifier: Modifier = Modifier, over: Dp = 0.dp, content: @Composable ColumnScope.() -> Unit) =
     DropdownMenu(
-        open, close, modifier, shape = RoundedCornerShape(18.dp), containerColor = Parfait.colors.lifted, border = BorderStroke(1.dp, Parfait.colors.rim),
+        open, close, modifier, offset = DpOffset(0.dp, -over), shape = RoundedCornerShape(18.dp), containerColor = Parfait.colors.lifted, border = BorderStroke(1.dp, Parfait.colors.rim),
         content = content,
     )
 

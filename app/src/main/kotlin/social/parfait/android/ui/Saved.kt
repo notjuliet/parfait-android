@@ -112,14 +112,17 @@ class SavedState {
  * those let go of since, gone from it.
  */
 @Composable
-fun KeptPosts(state: FeedState, kept: List<Interactions.Kept>, gone: (PostView) -> Boolean, actions: PostActions, interactions: Interactions, bottom: Int) {
+fun KeptPosts(
+    state: FeedState, kept: List<Interactions.Kept>, gone: (PostView) -> Boolean, actions: PostActions, interactions: Interactions, bottom: Int,
+    alsoRefresh: suspend () -> Unit = {},
+) {
     val ready = state.started && !state.loading
     fun stays(post: PostView) = !gone(post) && interactions.gone(post) != Interactions.Gone.DELETED
     LaunchedEffect(state, kept, ready) {
         // Bluesky can take a moment to list one: those from just before are looked for too.
         if (ready) for (each in kept.filter { it.at.isAfter(state.readAt.minusSeconds(30)) && stays(it.post) }.reversed()) state.prepend(listOf(FeedViewPost(each.post)), actions.account)
     }
-    FeedList(state, actions, interactions, bottom = bottom) { slices -> slices.filter { stays(it.item.post) } }
+    FeedList(state, actions, interactions, bottom = bottom, asLeft = { slices -> slices.filter { stays(it.item.post) } }, alsoRefresh = alsoRefresh)
 }
 
 @Composable
@@ -266,13 +269,13 @@ private fun SavedFeeds(state: SavedState, actions: PostActions, bottom: Int) {
             when (item) {
                 is SavedFeed.Following -> SavedRow(
                     null, Icons.Home, "Following", "Posts from people you follow", item.pinned,
-                    open = { actions.model.push(Route.Following, "Following") },
+                    open = { actions.model.openFeed(Route.Following, "Following") },
                     togglePin = { changePin(state, actions, "timeline", null, item) },
                     remove = null,
                 )
                 is SavedFeed.Feed -> SavedRow(
                     item.feed.avatar, Icons.Feed, item.feed.displayName, "Feed by @${item.feed.creator.handle}", item.pinned,
-                    open = { actions.model.push(Route.Feed(item.feed.uri), item.feed.displayName, item.feed.avatar) },
+                    open = { actions.model.openFeed(Route.Feed(item.feed.uri), item.feed.displayName, item.feed.avatar) },
                     togglePin = { changePin(state, actions, "feed", item.feed.uri, item) },
                     remove = { removeSaved(state, actions, "feed", item.feed.uri, item) },
                 )
@@ -316,7 +319,7 @@ private fun ListRow(list: ListInfo, saved: SavedFeed.OfList?, state: SavedState,
         "${if (list.isModeration) "Moderation list" else "List"}${if (own) "" else " by @${list.creator.handle}"}",
         // A moderation list mutes or blocks; there's no feed of it to pin.
         pinned = if (list.isModeration) null else saved?.pinned ?: false,
-        open = { actions.model.push(Route.FeedList(list.uri), list.name, list.avatar) },
+        open = { actions.model.openFeed(Route.FeedList(list.uri), list.name, list.avatar) },
         togglePin = { changePin(state, actions, "list", list.uri, saved ?: SavedFeed.OfList(list, false)) },
         // Only what's saved can be taken out: one of your own you haven't saved stays, being yours.
         remove = saved?.let { { removeSaved(state, actions, "list", list.uri, it) } },
@@ -456,6 +459,7 @@ fun StarterPackScreen(state: StarterPackState, page: String, actions: PostAction
                 PeopleList(
                     people, actions, interactions, bottom = bottom,
                     remove = if (own) ({ who -> takeOff(people, who, actions) }) else null,
+                    alsoRefresh = { state.load(account) },
                 )
             }
             StarterPackState.Section.FEEDS -> LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom)) {

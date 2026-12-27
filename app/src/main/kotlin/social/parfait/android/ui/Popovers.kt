@@ -78,7 +78,7 @@ internal val LocalPopovers = compositionLocalOf<Popovers?> { null }
 @Composable
 internal fun MenuOverKeyboard(open: Boolean, close: () -> Unit, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val short = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height < 480.dp.roundToPx() }
-    val popovers = LocalPopovers.current?.takeIf { !short } ?: return Menu(open, close, modifier, content)
+    val popovers = LocalPopovers.current?.takeIf { !short } ?: return Menu(open, close, modifier, content = content)
     val closing by rememberUpdatedState(close)
     val shape by rememberUpdatedState(modifier)
     val inside by rememberUpdatedState(content)

@@ -251,9 +251,9 @@ sealed interface Arrival {
 
 /**
  * A post that's been on its way, or a thread: where each of its posts went, in order, or not at all; from what it was
- * written in, seen as `page`; what it quoted, by address.
+ * written in, seen as `page`; what it quoted, by address, and how many quotes that had then, if that's known.
  */
-class Sending(val writer: Writer, val page: AccountContext, val quoted: String?, val refs: List<RecordRef>?)
+class Sending(val writer: Writer, val page: AccountContext, val quoted: Pair<String, Int?>?, val refs: List<RecordRef>?)
 
 /** What the activity is asked to open for a sign-in: the server's own page, in Auth Tab (or a Custom Tab, in a browser without it). */
 data class SignInPage(val url: String)
@@ -498,7 +498,8 @@ class AppModel(private val context: Context) {
 
     /**
      * One of the account's places (its profile, notifications, chats), from its button: opened, or in front already, back
-     * to the place's own page, then its top, as on the web and the iOS app.
+     * to the place's own page, then its top, as on the web and the iOS app. Come back to, its notifications and what it's
+     * saved are at their own page again, and its chats at the last conversation looked at, or their list.
      */
     fun openPlace(place: Tab.Place, page: Page, account: String) {
         val open = tabs.place(place, account)
@@ -506,7 +507,15 @@ class AppModel(private val context: Context) {
             if (open.path.isEmpty()) scrollToTop(open.id) else changeTabs { setPath(emptyList(), open.id) }
             return
         }
-        changeTabs { openPlace(place, page, account) }
+        changeTabs {
+            openPlace(place, page, account)
+            if (open == null) return@changeTabs
+            when (place) {
+                Tab.Place.NOTIFICATIONS, Tab.Place.SAVED -> setPath(emptyList(), open.id)
+                Tab.Place.CHATS -> setPath(open.path.take(open.path.indexOfLast { it.route is Route.Conversation } + 1), open.id)
+                Tab.Place.PROFILE, Tab.Place.SETTINGS -> Unit
+            }
+        }
     }
 
     /** Back a page in a tab; from the first page of one of the account's places, to the tab it was come to from. */
@@ -936,6 +945,9 @@ class AppModel(private val context: Context) {
 
     /** Opens a page over the one in front, in its tab. */
     fun push(route: Route, title: String, image: String? = null) = changeTabs { push(Page(route, title, image)) }
+
+    /** Opens a feed or a list over the one in front, or one of the account's pinned ones in its own tab. */
+    fun openFeed(route: Route, title: String, image: String? = null) = changeTabs { openFeed(Page(route, title, image)) }
 
     /** The same, once something's been asked first: not if another account's come to the front meanwhile, as it'd open as that one. */
     fun pushAs(account: AccountContext, route: Route, title: String, image: String? = null) {

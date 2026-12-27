@@ -2,32 +2,29 @@ package social.parfait.android.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -58,6 +56,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,19 +66,24 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -88,8 +92,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
@@ -175,13 +184,13 @@ const val ROW_GAP = 11
  * left hand, at the end, clear of it at the start. As the iOS app's.
  */
 @Composable
-fun BoxScope.overBar(bottom: Int, clear: Boolean = true): Modifier {
+fun BoxScope.overBar(bottom: Int, clear: Boolean = true, /** How far it stays from the new post button. */ gap: Dp = 16.dp): Modifier {
     val left = LocalLeftHanded.current
     // With the bar aside, there's no new post's button over its end to keep clear of.
     val keepClear = clear && !LocalBarAside.current
     // Still while the page under it leans with a swipe across it; gone while the tabs or the accounts are up.
     return Modifier.align(if (left) Alignment.BottomEnd else Alignment.BottomStart).padding(
-        start = if (left && keepClear) 84.dp else 16.dp, end = if (!left && keepClear) 84.dp else 16.dp, bottom = overBarFoot(bottom).dp,
+        start = if (left && keepClear) 68.dp + gap else 16.dp, end = if (!left && keepClear) 68.dp + gap else 16.dp, bottom = overBarFoot(bottom).dp,
     ).stillOverPage().givesWayToBar()
 }
 
@@ -228,7 +237,6 @@ fun BoxScope.overBarEnd(bottom: Int): Modifier {
  * chosen with its name beside it, in gold, so it says where you are and the rest stay small enough to fit; those with
  * something new in them (`news`), a gold dot on their sign. Each sign's name is said to TalkBack, and shown held.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Sections(
     sections: List<Pair<String, ImageVector>>, selected: Int, choose: (Int) -> Unit, modifier: Modifier = Modifier, news: Set<Int> = emptySet(),
@@ -257,27 +265,31 @@ fun Sections(
     // that end; let go, that one's chosen. The page stays as it is till then. Where they don't all fit, a slide
     // scrolls them instead.
     var sliding by remember { mutableStateOf<Int?>(null) }
-    var row by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val places = remember { mutableMapOf<Int, LayoutCoordinates>() }
     val haptics = LocalHapticFeedback.current
     val selectedNow by rememberUpdatedState(selected)
     val chooseNow by rememberUpdatedState(choose)
     val lit = sliding ?: selected
+    val style = MaterialTheme.typography.titleMedium
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val titles = sections.map { it.first }
+    val turn = remember(titles, style, density, lead != null) {
+        SectionTurn(titles.map { measurer.measure(it, style, maxLines = 1).size.width.toFloat() }, lead != null, selected, density)
+    }
+    LaunchedEffect(turn, lit) { turn.to(lit) }
     // The one chosen kept in sight where they don't all fit: chosen, or come back to, the row slides as far as it shows
-    // whole, as the iOS app's does. Again as the chosen one widens with its name.
-    val inset = with(LocalDensity.current) { 4.dp.toPx() }
-    LaunchedEffect(selected, scroll.maxValue) {
-        if (scroll.maxValue == 0) return@LaunchedEffect
-        val frame = row?.takeIf { it.isAttached } ?: return@LaunchedEffect
-        val chip = places[selected]?.takeIf { it.isAttached } ?: return@LaunchedEffect
-        val start = frame.localPositionOf(chip, Offset.Zero).x
-        val end = start + chip.size.width
-        val by = when {
-            start < inset -> start - inset
-            end > frame.size.width - inset -> end - (frame.size.width - inset)
-            else -> 0f
-        }
-        if (by != 0f) scroll.animateScrollBy(by)
+    // whole, as the iOS app's does, by where it'll be once its name's out, along with it.
+    LaunchedEffect(turn, selected, scroll.viewportSize) {
+        val room = scroll.viewportSize - 2 * turn.inset
+        // Its picture alone, on a page with no sections to it: nothing to bring into sight.
+        if (room <= 0 || selected !in titles.indices) return@LaunchedEffect
+        val (start, end) = turn.restingPlace(selected)
+        val to = when {
+            start < scroll.value -> start
+            end > scroll.value + room -> end - room
+            else -> scroll.value.toFloat()
+        }.coerceIn(0f, maxOf(0f, turn.restingWidth(selected) - room))
+        if (to.roundToInt() != scroll.value) scroll.animateScrollTo(to.roundToInt(), SectionTurn.motion)
     }
     // Put away while reading on down, back on the way up (see [RowAway]): sliding off where it stands, and back.
     val away = LocalRowAway.current
@@ -286,12 +298,28 @@ fun Sections(
         enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
         exit = fadeOut(tween(150)) + slideOutVertically(tween(200)) { it / 2 },
     ) {
-        Row(
+        Layout(
+            content = {
+                lead?.let { lead ->
+                    Box(
+                        Modifier.fillMaxSize().clip(CircleShape)
+                            .background(if (lead.on) colors.ink.copy(alpha = 0.07f) else Color.Transparent)
+                            .clickable(onClickLabel = lead.label, role = Role.Button, onClick = lead.action)
+                            .semantics {
+                                this.selected = lead.on
+                                contentDescription = lead.label
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { LeadPicture(lead) }
+                }
+                sections.forEachIndexed { index, (title, sign) ->
+                    SectionChip(title, sign, index == lit, index in news, { turn.open(index) }) { choose(index) }
+                }
+            },
             Modifier.lifted(CircleShape)
-                .onGloballyPositioned { row = it }
                 .then(
-                    if (scroll.maxValue > 0) Modifier
-                    else Modifier.pointerInput(sections.size) {
+                    if (scroll.maxValue > 0 || titles.isEmpty()) Modifier
+                    else Modifier.pointerInput(turn) {
                         detectHorizontalDragGestures(
                             onDragEnd = {
                                 sliding?.let { if (it != selectedNow) chooseNow(it) }
@@ -299,94 +327,177 @@ fun Sections(
                             },
                             onDragCancel = { sliding = null },
                         ) { change, _ ->
-                            val from = row ?: return@detectHorizontalDragGestures
                             change.consume()
-                            val x = change.position.x
-                            val spans = sections.indices.mapNotNull { at ->
-                                places[at]?.takeIf { it.isAttached }?.let { at to from.localPositionOf(it, Offset.Zero).x.let { start -> start..(start + it.size.width) } }
-                            }
-                            val over = when {
-                                spans.isEmpty() -> return@detectHorizontalDragGestures
-                                x < spans.first().second.start -> spans.first().first
-                                x >= spans.last().second.endInclusive -> spans.last().first
-                                else -> spans.firstOrNull { x in it.second }?.first ?: return@detectHorizontalDragGestures
-                            }
+                            val over = turn.at(change.position.x - turn.inset)
                             if (over != sliding) {
                                 sliding = over
                                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                             }
                         }
-                    }
+                    },
                 )
+                .fadesAtEnds(scroll)
                 // Scrolled only where they don't fit: else it'd take the slide for itself.
-                .horizontalScroll(scroll, enabled = scroll.maxValue > 0).padding(4.dp).selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            lead?.let { lead ->
-                Box(
-                    Modifier.height(42.dp).width(46.dp).clip(CircleShape)
-                        .background(if (lead.on) colors.ink.copy(alpha = 0.07f) else Color.Transparent)
-                        .clickable(onClickLabel = lead.label, role = Role.Button, onClick = lead.action)
-                        .semantics {
-                            this.selected = lead.on
-                            contentDescription = lead.label
-                        },
-                    contentAlignment = Alignment.Center,
-                ) { LeadPicture(lead) }
+                .horizontalScroll(scroll, enabled = scroll.maxValue > 0).padding(4.dp).selectableGroup()
+                // Where you are, going from one to the next under them.
+                .drawBehind {
+                    val (start, width) = turn.highlight()
+                    drawRoundRect(colors.ink, Offset(start, 0f), Size(width, size.height), CornerRadius(size.height / 2), alpha = 0.07f)
+                },
+        ) { chips, _ ->
+            val height = 42.dp.roundToPx()
+            // Laid out by where each starts and ends, whole pixels only at the last: added up, what's rounded never shakes.
+            val places = chips.indices.map { turn.place(it) }
+            val placed = chips.mapIndexed { index, chip ->
+                chip.measure(Constraints.fixed(places[index].second.roundToInt() - places[index].first.roundToInt(), height))
             }
-            sections.forEachIndexed { index, (title, sign) ->
-                val chosen = index == lit
-                // Chosen and left gliding, as the iOS app's do: its name growing in beside its sign as the gold comes on.
-                val on by animateFloatAsState(if (chosen) 1f else 0f, spring(stiffness = Spring.StiffnessMediumLow), label = "chosen")
-                // Held, its name over it; tapped, chosen. Not both: a hold isn't a tap as it lifts.
-                val tip = rememberTooltipState()
-                val scope = rememberCoroutineScope()
-                TooltipBox(
-                    TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
-                    tooltip = { PlainTooltip { Text(title) } },
-                    state = tip,
-                    enableUserInput = false,
-                ) {
-                    Row(
-                        Modifier.onGloballyPositioned { places[index] = it }.height(42.dp).widthIn(min = 46.dp).clip(CircleShape)
-                            .background(colors.ink.copy(alpha = 0.07f * on))
-                            .combinedClickable(
-                                role = Role.Tab,
-                                onLongClick = if (chosen) null else ({ scope.launch { tip.show() } }),
-                                onLongClickLabel = "Show its name",
-                            ) { choose(index) }
-                            .semantics {
-                                this.selected = chosen
-                                contentDescription = title
-                            }
-                            .padding(horizontal = (13 * on).dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box {
-                            Icon(sign, null, Modifier.size(20.dp), tint = lerp(colors.ink, colors.goldInk, on))
-                            // Not chosen, the dot on its sign's corner.
-                            if (!chosen && index in news) {
-                                NewsDot(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp), 9.dp, colors.paper)
-                            }
-                        }
-                        AnimatedVisibility(
-                            chosen,
-                            enter = expandHorizontally(spring(stiffness = Spring.StiffnessMediumLow), expandFrom = Alignment.Start) + fadeIn(tween(160, delayMillis = 60)),
-                            exit = shrinkHorizontally(spring(stiffness = Spring.StiffnessMediumLow), shrinkTowards = Alignment.Start) + fadeOut(tween(100)),
-                        ) {
-                            Text(
-                                title, Modifier.padding(start = 7.dp).clearAndSetSemantics {}, maxLines = 1,
-                                style = MaterialTheme.typography.titleMedium, color = colors.goldInk,
-                            )
-                        }
-                    }
-                }
+            layout(places.lastOrNull()?.second?.roundToInt() ?: 0, height) {
+                placed.forEachIndexed { index, chip -> chip.place(places[index].first.roundToInt(), 0) }
             }
         }
     }
 }
+
+/**
+ * How a page's sections stand in their row: each a sign's width, the one chosen wider by its name. Going from one to the
+ * next is one movement for all of it: as one's name closes the other's opens by as much, so the row goes straight from as wide
+ * as it was to as wide as it'll be, and each sign from where it was to where it'll be, nothing giving way and coming back.
+ */
+@Stable
+private class SectionTurn(private val names: List<Float>, private val lead: Boolean, chosen: Int, density: Density) {
+    private val chip = with(density) { 46.dp.toPx() }
+    private val beside = with(density) { 7.dp.toPx() }
+
+    /** The row's room round them. */
+    val inset = with(density) { 4.dp.roundToPx() }
+
+    /** How open each was as this turn began, all of them together one; and how far it's gone. */
+    private var from by mutableStateOf(names.indices.map { if (it == chosen) 1f else 0f })
+    private var chosen by mutableIntStateOf(chosen)
+    private val gone = Animatable(1f)
+
+    /** To another section, from however they stand. */
+    suspend fun to(next: Int) {
+        if (next == chosen) return
+        val now = names.indices.map(::open)
+        gone.snapTo(0f)
+        from = now
+        chosen = next
+        gone.animateTo(1f, motion)
+    }
+
+    /** How open a section is: its name out beside its sign, at one. */
+    fun open(index: Int): Float = from[index] + ((if (index == chosen) 1f else 0f) - from[index]) * gone.value
+
+    /** Where each of the row's places starts and ends, the picture leading it among them. */
+    fun place(at: Int, open: (Int) -> Float = ::open): Pair<Float, Float> {
+        var start = 0f
+        for (before in 0 until at) start += width(before, open)
+        return start to start + width(at, open)
+    }
+
+    private fun width(at: Int, open: (Int) -> Float): Float {
+        val index = if (lead) at - 1 else at
+        return if (index < 0) chip else chip + (beside + names[index]) * open(index)
+    }
+
+    private fun placeOf(index: Int) = if (lead) index + 1 else index
+
+    /** The light under the one chosen: from its last place to its next, as wide as each. */
+    fun highlight(): Pair<Float, Float> {
+        var start = 0f
+        var width = 0f
+        for (index in names.indices) {
+            val open = open(index)
+            if (open == 0f) continue
+            start += place(placeOf(index)).first * open
+            width += (chip + beside + names[index]) * open
+        }
+        return start to width
+    }
+
+    /** Where a section is once it's the one chosen, and how wide the row is then. */
+    fun restingPlace(index: Int) = place(placeOf(index)) { if (it == index) 1f else 0f }
+    fun restingWidth(index: Int) = place(placeOf(names.lastIndex)) { if (it == index) 1f else 0f }.second
+
+    /** The section there, or past either end, the one at that end. */
+    fun at(x: Float): Int = names.indices.firstOrNull { x < place(placeOf(it)).second } ?: names.lastIndex
+
+    companion object {
+        val motion = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 550f)
+    }
+}
+
+/** One section in its row: its sign where it always is, and its name out beside it as far as it's `open`. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SectionChip(title: String, sign: ImageVector, chosen: Boolean, news: Boolean, open: () -> Float, choose: () -> Unit) {
+    val colors = Parfait.colors
+    // Held, its name over it; tapped, chosen. Not both: a hold isn't a tap as it lifts.
+    val tip = rememberTooltipState()
+    val scope = rememberCoroutineScope()
+    TooltipBox(
+        TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(title) } },
+        state = tip,
+        enableUserInput = false,
+    ) {
+        Box(
+            Modifier.fillMaxSize().clip(CircleShape)
+                .combinedClickable(
+                    role = Role.Tab,
+                    onLongClick = if (chosen) null else ({ scope.launch { tip.show() } }),
+                    onLongClickLabel = "Show its name",
+                    onClick = choose,
+                )
+                .semantics {
+                    this.selected = chosen
+                    contentDescription = title
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(Modifier.padding(start = 13.dp)) {
+                Icon(sign, null, Modifier.size(20.dp), tint = colors.ink)
+                // The gold coming on over it.
+                Icon(sign, null, Modifier.size(20.dp).graphicsLayer { alpha = open() }, tint = colors.goldInk)
+                // Not chosen, the dot on its sign's corner.
+                if (!chosen && news) NewsDot(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp), 9.dp, colors.paper)
+            }
+            // Its own width whatever room there is yet, coming clear as there's enough.
+            Text(
+                title,
+                Modifier.padding(start = 40.dp).wrapContentWidth(Alignment.Start, unbounded = true)
+                    .graphicsLayer { alpha = ((open() - 0.45f) / 0.55f).coerceIn(0f, 1f) }.clearAndSetSemantics {},
+                maxLines = 1, softWrap = false, style = MaterialTheme.typography.titleMedium, color = colors.goldInk,
+            )
+        }
+    }
+}
+
+/** Slides something in the row, so wide from there, to the middle of what's in sight, or as near it as the row goes. */
+suspend fun ScrollState.keepInMiddle(start: Float, width: Float) =
+    scrollTo((start + width / 2 - viewportSize / 2f).roundToInt().coerceIn(0, maxValue))
+
+/**
+ * Faded at an end with more past it, as the web and the iOS app have a row that slides: it reads as more that way, rather
+ * than as something cut off.
+ */
+fun Modifier.fadesAtEnds(scroll: ScrollState, reach: Dp = 28.dp): Modifier =
+    graphicsLayer { compositingStrategy = if (scroll.maxValue > 0) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
+        .drawWithContent {
+            drawContent()
+            val fade = reach.toPx()
+            // In step with how much there is past it, so it comes and goes as the row slides.
+            val before = min(scroll.value.toFloat(), fade)
+            val after = min((scroll.maxValue - scroll.value).toFloat(), fade)
+            if (before > 0f) drawRect(
+                Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), 0f, before), size = Size(before, size.height), blendMode = BlendMode.DstIn,
+            )
+            if (after > 0f) drawRect(
+                Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), size.width - after, size.width),
+                Offset(size.width - after, 0f), Size(after, size.height), blendMode = BlendMode.DstIn,
+            )
+        }
 
 /** Something new: a gold dot on the corner of what it's in, rimmed in the colour of what that's on. */
 @Composable

@@ -409,7 +409,11 @@ fun ParfaitRoot(model: AppModel) {
         for ((before, next) in sent.zipWithNext()) counted.noteReply(next.uri, before.uri, had = 0)
         // Answered or quoted, a post from a feed that asks: told, as the account it was seen as.
         answered?.let { page.telling?.interacted(it.uri, FeedEvent.REPLY) }
-        sending.quoted?.let { page.telling?.interacted(it, FeedEvent.QUOTE) }
+        // A quote's counted on what it quotes at once too, as on the web and the iOS app.
+        sending.quoted?.let { (uri, had) ->
+            page.telling?.interacted(uri, FeedEvent.QUOTE)
+            noted.noteQuote(sent.first().uri, uri, had)
+        }
         // Said once Bluesky has it, as the iOS app does: a new post's then at the top of Following, a reply under the
         // post it answers, a thread whole, and View opens it. Said without View if it's slow to come.
         model.act {
@@ -1478,8 +1482,8 @@ private fun Bar(
 
 /**
  * Your accounts, the whole bar theirs, grown out of its pill: each picture, the one you're on ringed in gold and something
- * new a gold dot; then another to add, and the settings of the one you're on at the far end. Slid along where they don't
- * all fit. As the iOS app's.
+ * new a gold dot; then another to add, and the settings of the one you're on at the far end. Where they don't all fit,
+ * the pictures slide along, the rest staying in sight.
  */
 @Composable
 private fun AccountsBar(model: AppModel, account: AccountContext, motion: BarMotion, close: () -> Unit, openProfile: () -> Unit, signIn: () -> Unit) {
@@ -1494,28 +1498,36 @@ private fun AccountsBar(model: AppModel, account: AccountContext, motion: BarMot
             Modifier.weight(1f).height(52.dp).then(motion.pill).lifted(CircleShape).then(motion.inside).padding(horizontal = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                for (each in model.switchable(account.did)) {
-                    val current = each.did == account.did
-                    // Something new, for any of them: the bell and chats are put away while this is up.
-                    val news = each.unread + each.chatUnread > 0
-                    PillButton(
-                        if (current) "Your profile" else "Switch to ${each.name}", 44.dp,
-                        modifier = Modifier.semantics { if (current) selected = true },
-                        onClick = {
-                            close()
-                            if (!current) model.switchAccount(each.did) else if (!each.isGuest) openProfile()
-                        },
-                        over = {
-                            if (news) {
-                                NewsDot(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 3.dp), 12.dp, colors.paper)
-                            }
-                        },
-                    ) {
-                        Avatar(
-                            each.profile?.avatar, 32,
-                            modifier = (if (current) motion.picture.border(2.dp, colors.gold, CircleShape) else Modifier).padding(2.5.dp),
-                        )
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                val accounts = model.switchable(account.did)
+                val strip = rememberScrollState()
+                val step = with(LocalDensity.current) { 44.dp.toPx() }
+                LaunchedEffect(account.did, strip.viewportSize) {
+                    if (strip.viewportSize > 0) strip.keepInMiddle(accounts.indexOfFirst { it.did == account.did } * step, step)
+                }
+                Row(Modifier.weight(1f, fill = false).fadesAtEnds(strip).horizontalScroll(strip), verticalAlignment = Alignment.CenterVertically) {
+                    for (each in accounts) {
+                        val current = each.did == account.did
+                        // Something new, for any of them: the bell and chats are put away while this is up.
+                        val news = each.unread + each.chatUnread > 0
+                        PillButton(
+                            if (current) "Your profile" else "Switch to ${each.name}", 44.dp,
+                            modifier = Modifier.semantics { if (current) selected = true },
+                            onClick = {
+                                close()
+                                if (!current) model.switchAccount(each.did) else if (!each.isGuest) openProfile()
+                            },
+                            over = {
+                                if (news) {
+                                    NewsDot(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 3.dp), 12.dp, colors.paper)
+                                }
+                            },
+                        ) {
+                            Avatar(
+                                each.profile?.avatar, 32,
+                                modifier = (if (current) motion.picture.border(2.dp, colors.gold, CircleShape) else Modifier).padding(2.5.dp),
+                            )
+                        }
                     }
                 }
                 AccountsRound(Icons.Add, "Add account") {

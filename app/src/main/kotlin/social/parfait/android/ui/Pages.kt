@@ -246,6 +246,8 @@ fun PeopleList(
     followable: Boolean = true,
     /** On one of the account's own lists: a way to take each off it. */
     remove: ((ProfileBasic) -> Unit)? = null,
+    /** What else is read again as it's refreshed: what the page is about. */
+    alsoRefresh: suspend () -> Unit = {},
 ) {
     val account = actions.account
     val scope = rememberCoroutineScope()
@@ -258,7 +260,7 @@ fun PeopleList(
     }
     val scrolled = remember(state) { Scrolled(state.list) }
     ReadsOn(scrolled, 8, { state.people.size.takeIf { it > 0 && !state.loading && !state.stuck } }) { state.more(account) }
-    Refreshing(state.refreshing, { state.refresh(account) }, scrolled = scrolled) {
+    Refreshing(state.refreshing, { together(alsoRefresh) { state.refresh(account) } }, scrolled = scrolled) {
         LazyColumn(Modifier.fillMaxSize(), state = state.list, contentPadding = pagePadding(bottom)) {
             header?.let { item("header") { it() } }
             items(state.people, key = { it.did }) { who ->
@@ -463,7 +465,7 @@ fun FeedScreen(state: FeedPageState, page: String, actions: PostActions, interac
         else -> null
     }
     Box(Modifier.fillMaxSize()) {
-        FeedList(state.posts, actions, interactions, header = header, bottom = bottom)
+        FeedList(state.posts, actions, interactions, header = header, bottom = bottom, alsoRefresh = { state.load(account) })
         val info = state.info
         if (info != null && !account.isGuest) {
             RisingCard(state.showsCard, bottom, close = { state.showsCard = false }) { FeedAbout(state, actions, line = false) }
@@ -567,10 +569,11 @@ fun ListScreen(state: ListPageState, page: String, actions: PostActions, interac
     val section = if (moderation) ListPageState.Section.PEOPLE else state.section
     Box(Modifier.fillMaxSize()) {
         when (section) {
-            ListPageState.Section.POSTS -> FeedList(state.posts, actions, interactions, bottom = bottom)
+            ListPageState.Section.POSTS -> FeedList(state.posts, actions, interactions, bottom = bottom, alsoRefresh = { state.load(account) })
             ListPageState.Section.PEOPLE -> PeopleList(
                 state.people, actions, interactions, bottom = bottom, followable = !moderation,
                 remove = if (ownList(state, actions)) ({ who -> takeOff(state.people, who, actions) }) else null,
+                alsoRefresh = { state.load(account) },
             )
         }
         val info = state.info

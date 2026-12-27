@@ -1,5 +1,6 @@
 package social.parfait.android.ui
 
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -51,8 +52,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -62,6 +61,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
@@ -84,8 +86,8 @@ import social.parfait.kit.reposters
 import social.parfait.kit.thread
 
 /**
- * Where a thread's posts are left out: its line, dotted, running on past them, and what's there, lined up with the
- * posts' words; tapped, them shown. `last`, it ends the thread with a hairline.
+ * Where a thread's posts are left out: three dots where its line would be, as on the web and the iOS app, and what's there,
+ * lined up with the posts' words; tapped, them shown. `last`, it ends the thread with a hairline.
  */
 @Composable
 fun ThreadGap(
@@ -101,14 +103,13 @@ fun ThreadGap(
             .then(if (open != null) Modifier.clickable(onClick = open) else Modifier)
             .drawBehind {
                 val x = (16 + PostSize.AVATAR / 2).dp.toPx()
-                val dots = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 4.dp.toPx()))
-                drawLine(colors.line, Offset(x, 0f), Offset(x, if (last) size.height / 2 else size.height), 2.dp.toPx(), StrokeCap.Round, dots)
+                for (dot in -1..1) drawCircle(colors.faint, 1.5.dp.toPx(), Offset(x, size.height / 2 + dot * 7.dp.toPx()))
                 if (last) drawLine(colors.line, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
             }
             .padding(start = PostSize.TEXT.dp, top = 8.dp, bottom = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text, style = MaterialTheme.typography.bodyMedium, color = if (open != null) colors.goldInk else colors.faint)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.faint)
             trailing?.invoke()
         }
     }
@@ -160,6 +161,28 @@ class ThreadState(
      */
     var tree = false
     var topQuotes = false
+
+    /** When it was last read. */
+    private var readAt = 0L
+
+    /**
+     * Come back to after a while (gone back to, its tab switched to, the app returned to): read again by itself, for its
+     * counts and new replies; once, not on a timer while it's read, and with nothing moving under you, as on the web and the
+     * iOS app.
+     */
+    suspend fun comeBack(account: AccountContext) {
+        if (shape == null || SystemClock.elapsedRealtime() - readAt >= STALE_MS) load(account)
+    }
+
+    /** Pulled down: the thread read again, and with it whatever of its is being looked at. */
+    suspend fun refresh(account: AccountContext) = together({ load(account) }) {
+        when (section) {
+            Section.REPLIES -> Unit
+            Section.QUOTES -> quotes.refresh(account)
+            Section.REPOSTS -> reposters.refresh(account)
+            Section.LIKES -> likers.refresh(account)
+        }
+    }
 
     /** How it was last read: in which order, and whether as a tree. */
     private var readAs: Pair<ReplySort, Boolean>? = null
@@ -252,8 +275,8 @@ class ThreadState(
         return Section.entries.filter { section ->
             when (section) {
                 Section.REPLIES -> true
-                Section.QUOTES -> post.quoteCount > 0
-                Section.REPOSTS -> done.repostCount > 0
+                Section.QUOTES -> interactions.quoteCount(post) > 0
+                Section.REPOSTS -> done.repostCount - interactions.quoteCount(post) > 0
                 Section.LIKES -> done.likeCount > 0
             }
         }
@@ -272,6 +295,7 @@ class ThreadState(
         error = null
         try {
             show(account.threadPages.load(key, account.client), sort, asTree)
+            readAt = SystemClock.elapsedRealtime()
         } catch (cancelled: CancellationException) {
             // The page left the screen meanwhile: not a failure, and loaded when it's back.
             throw cancelled
@@ -280,6 +304,9 @@ class ThreadState(
         }
     }
 }
+
+/** How long a thread's left as it is before coming back to it reads it again. */
+private const val STALE_MS = 30_000L
 
 /** How long a thread's replies take to come in, all of them, in milliseconds; and each, a little after the one above it. */
 private const val ARRIVING = 300
@@ -305,7 +332,8 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
     val model = actions.model
     state.tree = model.threadTree
     state.topQuotes = model.topQuotes
-    LaunchedEffect(state, account.did) { if (state.shape == null) state.load(account) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(state, account.did, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { state.comeBack(account) } }
     // Read again as asked for since: in another order, or as a tree or not.
     LaunchedEffect(account.replySort, model.threadTree) {
         if (state.shape != null && !state.readsAs(account.replySort, model.threadTree)) state.load(account)
@@ -371,7 +399,6 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
         }
     }
     val scrolled = remember(list) { Scrolled(list) }
-    TakesToTop(scrolled)
     val sections = focusPost?.let { state.sections(it, interactions) } ?: listOf(ThreadState.Section.REPLIES)
     val section = state.section.takeIf { it in sections } ?: ThreadState.Section.REPLIES
     // How much room the list's foot needs for the post to stand at the top, once that's been worked out: from where the
@@ -420,132 +447,147 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
     }
     Box(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalShownHere provides shows) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = pagePadding(bottom)) {
-                if (shape.startsHigher) item("higher") { ThreadGap("Earlier in the thread") }
-                items(shape.above, key = { "above" + it.uri }) { item ->
-                    val post = item.post
-                    if (post == null) {
-                        val why = (item.content as? ThreadItem.Content.Unavailable)?.why ?: "unavailable"
-                        ThreadGap("Post $why")
-                    } else {
-                        PostRow(post, actions, interactions, above = item != shape.above.first() || shape.startsHigher, below = true, foldsHidden = post.author.did != author)
+            Refreshing(
+                false,
+                {
+                    state.refresh(account)
+                    if (state.error != null) actions.say("Couldn't load this thread")
+                },
+                scrolled = scrolled,
+            ) {
+                LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = pagePadding(bottom)) {
+                    if (shape.startsHigher) item("higher") {
+                        val top = shape.above.firstNotNullOfOrNull { it.post }
+                        ThreadGap("View earlier posts", open = top?.let { post -> { actions.openThread(post) } })
                     }
-                }
-                shape.focus?.post?.let { post ->
-                    item("focus") {
-                        // A reply's rules for replying are its thread's first post's, where that's shown.
-                        val first = shape.above.firstOrNull()?.post?.takeIf { !shape.startsHigher }
-                        OpenPost(
-                            post, actions, interactions, above = shape.above.isNotEmpty(), gates = first,
-                            // Its author's own thread, long enough, and this one of it: not someone else's reply under a
-                            // thread that is.
-                            readable = state.ownThreadLength >= 3 && shape.focus?.opThread == true,
-                        )
-                        post.threadgate?.why(post.author.handle)?.takeIf { post.viewer?.replyDisabled == true }?.let {
+                    items(shape.above, key = { "above" + it.uri }) { item ->
+                        val post = item.post
+                        if (post == null) {
+                            val why = (item.content as? ThreadItem.Content.Unavailable)?.why ?: "unavailable"
+                            AwayRow("Post $why", above = item != shape.above.first() || shape.startsHigher, below = true, small = false)
+                        } else {
+                            PostRow(post, actions, interactions, above = item != shape.above.first() || shape.startsHigher, below = true, foldsHidden = post.author.did != author)
+                        }
+                    }
+                    shape.focus?.post?.let { post ->
+                        item("focus") {
+                            // A reply's rules for replying are its thread's first post's, where that's shown.
+                            val first = shape.above.firstOrNull()?.post?.takeIf { !shape.startsHigher }
+                            OpenPost(
+                                post, actions, interactions, above = shape.above.isNotEmpty(), gates = first,
+                                // Its author's own thread, long enough, and this one of it: not someone else's reply under a
+                                // thread that is.
+                                readable = state.ownThreadLength >= 3 && shape.focus?.opThread == true,
+                            )
+                            post.threadgate?.why(post.author.handle)?.takeIf { post.viewer?.replyDisabled == true }?.let {
+                                Text(
+                                    it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                    style = MaterialTheme.typography.bodyMedium, color = colors.faint,
+                                )
+                            }
+                        }
+                    }
+                    if (shape.focus?.post == null) {
+                        item("gone") {
+                            val why = (shape.focus?.content as? ThreadItem.Content.Unavailable)?.why
                             Text(
-                                it, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                                style = MaterialTheme.typography.bodyMedium, color = colors.faint,
+                                when (why) {
+                                    "blocked" -> "Post blocked"
+                                    "only shown to people signed in" -> "Post only shown to people signed in"
+                                    // Bluesky says the same of one deleted as of one never there.
+                                    else -> "Post not found"
+                                },
+                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                                style = MaterialTheme.typography.bodyMedium, color = colors.muted, textAlign = TextAlign.Center,
                             )
                         }
                     }
-                }
-                if (shape.focus?.post == null) {
-                    item("gone") {
-                        val why = (shape.focus?.content as? ThreadItem.Content.Unavailable)?.why
-                        Text(
-                            when (why) {
-                                "blocked" -> "Post blocked"
-                                "only shown to people signed in" -> "Post only shown to people signed in"
-                                // Bluesky says the same of one deleted as of one never there.
-                                else -> "Post not found"
-                            },
-                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
-                            style = MaterialTheme.typography.bodyMedium, color = colors.muted, textAlign = TextAlign.Center,
-                        )
-                    }
-                }
-                when (section) {
-                    ThreadState.Section.REPLIES -> {
-                        // Each leaning with a swipe between sections, the post over them still, as the iOS app has it.
-                        items(sent, key = { "sent" + it.uri }) { reply -> Arriving(state) { PostRow(reply, actions, interactions) } }
-                        // As a tree: every reply under the one it answers, each root apart from the next.
-                        if (model.threadTree) items(laid.tree.filter { interactions.gone(it.post) == null }, key = { "tree" + it.id }) { node ->
-                            Arriving(state) {
-                                ReplyTree(node, depth = 1, steps = 1, most = most, actions = actions, interactions = interactions)
-                                Hairline()
-                            }
-                        } else for (branch in laid.branches) {
-                            branch.posts.forEachIndexed { index, post ->
-                                item(post.uri) {
-                                    Arriving(state) {
-                                        PostRow(post, actions, interactions, above = index > 0, below = index < branch.posts.lastIndex || branch.more > 0)
-                                        if (index == branch.posts.lastIndex && branch.more > 0) {
-                                            ThreadGap("${branch.more} more ${if (branch.more == 1) "reply" else "replies"}", last = true) { actions.openThread(post) }
+                    when (section) {
+                        ThreadState.Section.REPLIES -> {
+                            // Each leaning with a swipe between sections, the post over them still, as the iOS app has it.
+                            items(sent, key = { "sent" + it.uri }) { reply -> Arriving(state) { PostRow(reply, actions, interactions) } }
+                            // As a tree: every reply under the one it answers, each root apart from the next.
+                            if (model.threadTree) items(laid.tree.filter { interactions.gone(it.post) == null }, key = { "tree" + it.id }) { node ->
+                                Arriving(state) {
+                                    ReplyTree(node, depth = 1, steps = 1, most = most, actions = actions, interactions = interactions)
+                                    Hairline()
+                                }
+                            } else for (branch in laid.branches) {
+                                branch.posts.forEachIndexed { index, post ->
+                                    item(post.uri) {
+                                        Arriving(state) {
+                                            PostRow(post, actions, interactions, above = index > 0, below = index < branch.posts.lastIndex || branch.more > 0)
+                                            if (index == branch.posts.lastIndex && branch.more > 0) {
+                                                ThreadGap("${branch.more} more ${if (branch.more == 1) "reply" else "replies"}", last = true) { actions.openThread(post) }
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                        // The replies kept apart, by Bluesky or by a label set to hide: behind a quiet row, Bluesky's fetched
-                        // only when asked for.
-                        if (state.hasOthers || apart.isNotEmpty()) {
-                            val others = state.others?.let { others -> apart + others.filter { other -> apart.none { it.uri == other.uri } } }
-                            if (others == null) {
-                                item("others") { Arriving(state) {
-                                    val scope = rememberCoroutineScope()
-                                    Row(
-                                        Modifier.fillMaxWidth().clickable(enabled = !state.loadingOthers) { scope.launch { state.loadOthers(account) } }
-                                            .padding(16.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            if (state.othersFailed) "Couldn't load more replies. Try again" else "Show more replies",
-                                            style = MaterialTheme.typography.bodyMedium, color = colors.faint,
-                                        )
-                                        if (state.loadingOthers) CircularProgressIndicator(Modifier.size(14.dp), color = colors.faint, strokeWidth = 1.5.dp)
-                                    }
-                                } }
-                            } else {
-                                items(others, key = { "other" + it.uri }) { post -> Leaning { PostRow(post, actions, interactions) } }
-                                if (others.isEmpty()) {
-                                    item("others-none") {
-                                        Leaning {
+                            // The replies kept apart, by Bluesky or by a label set to hide: behind a quiet row, Bluesky's fetched
+                            // only when asked for.
+                            if (state.hasOthers || apart.isNotEmpty()) {
+                                val others = state.others?.let { others -> apart + others.filter { other -> apart.none { it.uri == other.uri } } }
+                                if (others == null) {
+                                    item("others") { Arriving(state) {
+                                        val scope = rememberCoroutineScope()
+                                        Row(
+                                            Modifier.fillMaxWidth().clickable(enabled = !state.loadingOthers) { scope.launch { state.loadOthers(account) } }
+                                                .padding(16.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                                        ) {
                                             Text(
-                                                "No more replies.", Modifier.fillMaxWidth().padding(16.dp),
+                                                if (state.othersFailed) "Couldn't load more replies. Try again" else "Show more replies",
                                                 style = MaterialTheme.typography.bodyMedium, color = colors.faint,
                                             )
+                                            if (state.loadingOthers) CircularProgressIndicator(Modifier.size(14.dp), color = colors.faint, strokeWidth = 1.5.dp)
+                                        }
+                                    } }
+                                } else {
+                                    items(others, key = { "other" + it.uri }) { post ->
+                                        // Asked for: someone you've muted is read at once, not folded away again.
+                                        CompositionLocalProvider(LocalAskedFor provides true) { Leaning { PostRow(post, actions, interactions) } }
+                                    }
+                                    if (others.isEmpty()) {
+                                        item("others-none") {
+                                            Leaning {
+                                                Text(
+                                                    "No more replies.", Modifier.fillMaxWidth().padding(16.dp),
+                                                    style = MaterialTheme.typography.bodyMedium, color = colors.faint,
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    ThreadState.Section.QUOTES -> {
-                        items(state.quotes.slices, key = { "quote" + it.id }) { slice -> Leaning { PostRow(slice.item.post, actions, interactions) } }
-                        if (state.quotes.slices.isEmpty() || state.quotes.error != null) item("quotes-empty") {
-                            Leaning {
-                                SectionWaiting(state.quotes.loading || !state.quotes.started, "No quotes yet.", state.quotes.error) {
-                                    if (state.quotes.slices.isEmpty()) state.quotes.refresh(account) else state.quotes.more(account)
+                        ThreadState.Section.QUOTES -> {
+                            items(state.quotes.slices, key = { "quote" + it.id }) { slice -> Leaning { PostRow(slice.item.post, actions, interactions) } }
+                            if (state.quotes.slices.isEmpty() || state.quotes.error != null) item("quotes-empty") {
+                                Leaning {
+                                    SectionWaiting(state.quotes.loading || !state.quotes.started, "No quotes yet.", state.quotes.error) {
+                                        if (state.quotes.slices.isEmpty()) state.quotes.refresh(account) else state.quotes.more(account)
+                                    }
+                                }
+                            }
+                        }
+                        ThreadState.Section.REPOSTS, ThreadState.Section.LIKES -> {
+                            items(people.people, key = { section.name + it.did }) { who -> Leaning { PersonRow(who, actions, interactions, followable = true) } }
+                            if (people.people.isEmpty() || people.stuck) item("people-empty") {
+                                Leaning {
+                                    SectionWaiting(people.loading || !people.started, people.empty, if (people.stuck) "Couldn't load more." else people.failure) {
+                                        if (people.people.isEmpty()) people.refresh(account) else people.more(account)
+                                    }
                                 }
                             }
                         }
                     }
-                    ThreadState.Section.REPOSTS, ThreadState.Section.LIKES -> {
-                        items(people.people, key = { section.name + it.did }) { who -> Leaning { PersonRow(who, actions, interactions, followable = true) } }
-                        if (people.people.isEmpty() || people.stuck) item("people-empty") {
-                            Leaning {
-                                SectionWaiting(people.loading || !people.started, people.empty, if (people.stuck) "Couldn't load more." else people.failure) {
-                                    if (people.people.isEmpty()) people.refresh(account) else people.more(account)
-                                }
-                            }
-                        }
+                    // Room at the foot for the post to stand at the page's top, however little is under it: the screen's
+                    // height while it's put there, then only what it takes.
+                    item("room") {
+                        val px = state.room
+                        Spacer(if (px == null) Modifier.fillParentMaxHeight() else Modifier.height(with(LocalDensity.current) { px.toDp() }))
                     }
-                }
-                // Room at the foot for the post to stand at the page's top, however little is under it: the screen's
-                // height while it's put there, then only what it takes.
-                item("room") {
-                    val px = state.room
-                    Spacer(if (px == null) Modifier.fillParentMaxHeight() else Modifier.height(with(LocalDensity.current) { px.toDp() }))
                 }
             }
         }
@@ -568,10 +610,11 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
         if (sections.size > 1 || sorts) {
             val left = LocalLeftHanded.current
             Row(
-                overBar(bottom).graphicsLayer { alpha = (state.arrival.value * 2f).coerceAtMost(1f) }, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // As near the reply button as they are to each other, so all four sections still fit with it there.
+                overBar(bottom, gap = 8.dp).graphicsLayer { alpha = (state.arrival.value * 2f).coerceAtMost(1f) }, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (left && sorts) ThreadOrder(state, section, actions)
+                if (left && sorts) ThreadOrder(section, actions)
                 if (sections.size > 1) {
                     Sections(
                         sections.map { it.title to it.icon }, sections.indexOf(section), { state.section = sections[it] },
@@ -589,7 +632,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                         },
                     )
                 }
-                if (!left && sorts) ThreadOrder(state, section, actions)
+                if (!left && sorts) ThreadOrder(section, actions)
             }
         }
     }
@@ -618,7 +661,7 @@ private fun shownUris(shape: ThreadShape): Set<String> {
  * tree, and the quotes' order, kept on this phone.
  */
 @Composable
-private fun ThreadOrder(state: ThreadState, section: ThreadState.Section, actions: PostActions) {
+private fun ThreadOrder(section: ThreadState.Section, actions: PostActions) {
     if (LocalBarOpen.current) return
     val model = actions.model
     val account = actions.account
@@ -636,7 +679,7 @@ private fun ThreadOrder(state: ThreadState, section: ThreadState.Section, action
             Modifier.size(50.dp).liftedButton().clickable(onClickLabel = label) { open = true },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Filters, label, Modifier.size(20.dp), tint = colors.ink) }
-        Menu(open, { open = false }) {
+        Menu(open, { open = false }, over = 8.dp) {
             @Composable
             fun choice(name: String, on: Boolean, pick: () -> Unit) = DropdownMenuItem(
                 { Text(name, style = MaterialTheme.typography.bodyLarge, color = colors.ink) },
@@ -743,10 +786,10 @@ private fun Hanging(last: Boolean, toPicture: Boolean, fold: (() -> Unit)? = nul
             val x = TreeLine.X.dp.toPx()
             val width = 2.dp.toPx()
             if (!last) drawLine(colors.line, Offset(x, 0f), Offset(x, size.height), width)
-            // Down, then round to the right, stopping short of the picture's edge.
+            // Down, then round to the right, as far as the picture's edge.
             val y = into.dp.toPx()
             val r = TreeLine.CORNER.dp.toPx()
-            val end = (TreeLine.STEP + 16 - if (toPicture) 2 else 4).dp.toPx()
+            val end = (TreeLine.STEP + 16 - if (toPicture) 0 else 4).dp.toPx()
             val curve = Path().apply {
                 moveTo(x, 0f)
                 lineTo(x, y - r)

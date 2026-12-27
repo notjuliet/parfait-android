@@ -262,7 +262,7 @@ fun WritingBar(
             // Words shared with the app: what the new post starts with.
             writing.text?.let { shared -> if (drafts[id]?.text.isNullOrEmpty()) write(Trackers.untracked(shared), id) }
         }
-        model.writer(id, account, post)
+        model.writer(id, account, post).also { if (writing.quote != null) it.quoting = writing.quote }
     }
     // What's typed, kept in the draft as typing rests: there to come back to.
     LaunchedEffect(writer) {

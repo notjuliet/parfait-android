@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
@@ -109,6 +110,7 @@ import kotlinx.coroutines.delay
 import social.parfait.android.AccountContext
 import social.parfait.android.AppModel
 import social.parfait.android.ThreadPages
+import social.parfait.kit.DisplayContext
 import social.parfait.kit.Facet
 import social.parfait.kit.FeedEvent
 import social.parfait.kit.FeedViewPost
@@ -236,9 +238,9 @@ class PostActions(
                 model.push(if (target.read) Route.Reader(uri) else Route.Thread(uri), "")
             }
             // Bluesky reads a feed's or a list's address by its maker's DID alone: a handle in a link is looked up first.
-            is Links.Target.Feed -> byDid(target.actor) { did -> model.push(Route.Feed("at://$did/app.bsky.feed.generator/${target.rkey}"), "") }
+            is Links.Target.Feed -> byDid(target.actor) { did -> model.openFeed(Route.Feed("at://$did/app.bsky.feed.generator/${target.rkey}"), "") }
             is Links.Target.EditHistory -> byDid(target.actor) { did -> model.push(Route.EditHistory("at://$did/app.bsky.feed.post/${target.rkey}"), "Edit history") }
-            is Links.Target.List -> byDid(target.actor) { did -> model.push(Route.FeedList("at://$did/app.bsky.graph.list/${target.rkey}"), "") }
+            is Links.Target.List -> byDid(target.actor) { did -> model.openFeed(Route.FeedList("at://$did/app.bsky.graph.list/${target.rkey}"), "") }
             is Links.Target.StarterPack -> byDid(target.actor) { did ->
                 model.push(Route.StarterPack("at://$did/app.bsky.graph.starterpack/${target.rkey}"), "")
             }
@@ -441,20 +443,26 @@ fun PostRow(
     // As it is now: edited here since it was loaded, if it was.
     val post = interactions.asEdited(given)
     interactions.gone(post)?.let { gone ->
-        GoneRow(post, gone, actions, interactions, below)
+        GoneRow(post, gone, actions, interactions, above, below, small)
         return
     }
     val stands = interactions.changed(post.author.did)
-    val moderation = remember(post, stands, actions.account.moderation, foldsHidden) {
+    val asked = LocalAskedFor.current
+    val moderation = remember(post, stands, actions.account.moderation, foldsHidden, asked) {
         val by = actions.account.moderation
-        PostModeration.of(interactions.asSeen(post), by).let { if (foldsHidden && it.fold == null) it.copy(fold = PostModeration.hiding(post, by)) else it }
+        PostModeration.of(interactions.asSeen(post), by, asked = asked).let { if (foldsHidden && it.fold == null) it.copy(fold = PostModeration.hiding(post, by)) else it }
+    }
+    // Folded away, its author with it, until it's asked for.
+    var uncovered by remember(post.uri) { mutableStateOf(false) }
+    moderation.fold?.takeIf { !uncovered }?.let { fold ->
+        FoldedRow(fold, above, below, small) { uncovered = true }
+        return
     }
     // Replies sent from here, under it at once, joined by the thread's line, as the iOS app has them. Not under a post
     // the line carries on from (the conversation goes on under it there already, and its count says it's been
-    // answered), nor under one folded away, nor where the page shows them already, nor in notifications, which are what
-    // others have done.
+    // answered), nor where the page shows them already, nor in notifications, which are what others have done.
     val shows = LocalShownHere.current
-    val sent = if (below || said != null || moderation.fold != null) emptyList() else interactions.sentUnder(post.uri).filter { it.uri !in shows }
+    val sent = if (below || said != null) emptyList() else interactions.sentUnder(post.uri).filter { it.uri !in shows }
     if (sent.isEmpty()) {
         PostItself(post, moderation, actions, interactions, reason, replyingTo, above, below, said, small, answers)
         return
@@ -503,6 +511,12 @@ fun Modifier.keptInSight(uri: String): Modifier {
     }
     return bringIntoViewRequester(requester).onSizeChanged { size = it }
 }
+
+/**
+ * Whether the posts here were asked for: on their author's own profile, or the replies kept apart, once asked for. What the
+ * account's own choices would fold (a mute, a muted word, a post it hid) is then shown at once, as on the web and the iOS app.
+ */
+val LocalAskedFor = staticCompositionLocalOf { false }
 
 /** What the page shows already: a reply sent from here that it has isn't shown again under the post it answers. */
 val LocalShownHere = compositionLocalOf<Set<String>> { emptySet() }
@@ -607,11 +621,11 @@ private fun PostItself(
                 val x = (16 + picture / 2).dp.toPx()
                 val top = 12.dp.toPx() + if (note != null) noteHeight + 6.dp.toPx() else 0f
                 val width = 2.dp.toPx()
-                if (above) drawLine(colors.line, Offset(x, 0f), Offset(x, top - 4.dp.toPx()), width)
-                // The picture made smaller for the strip coming under it, from as far down as that can start: no bit of the
-                // line between the two.
-                val gap = (if (shrunk) 8.dp else 4.dp).toPx()
-                if (below) drawLine(colors.line, Offset(x, top + picture.dp.toPx() + gap), Offset(x, size.height), width)
+                // Unbroken from one picture to the next, as on the web and the iOS app: just under each picture's edge, and
+                // after its foot as it's made smaller for a strip coming under it.
+                val under = 1.dp.toPx()
+                if (above) drawLine(colors.line, Offset(x, 0f), Offset(x, top + under), width)
+                if (below) drawLine(colors.line, Offset(x, top + picture.dp.toPx() * shrink - under), Offset(x, size.height), width)
                 else if (!small) drawLine(colors.line, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
             }
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
@@ -675,7 +689,14 @@ fun OpenPost(
     // As it is now: edited here since it was loaded, if it was.
     val post = interactions.asEdited(given)
     val stands = interactions.changed(post.author.did)
-    val moderation = remember(post, stands, actions.account.moderation) { PostModeration.of(interactions.asSeen(post), actions.account.moderation) }
+    val moderation = remember(post, stands, actions.account.moderation) {
+        PostModeration.of(interactions.asSeen(post), actions.account.moderation, DisplayContext.CONTENT_VIEW)
+    }
+    var uncovered by remember(post.uri) { mutableStateOf(false) }
+    moderation.fold?.takeIf { !uncovered }?.let { fold ->
+        FoldedRow(fold, above, below = false, small = false) { uncovered = true }
+        return
+    }
     val light = remember { PostLight() }
     Column(
         Modifier
@@ -684,7 +705,8 @@ fun OpenPost(
             .lit(light)
             .drawBehind {
                 val x = (16 + PostSize.AVATAR / 2).dp.toPx()
-                if (above) drawLine(colors.line, Offset(x, 0f), Offset(x, 10.dp.toPx()), 2.dp.toPx())
+                // On behind its picture, which sits lower beside a name and handle taller than it, at a larger text size.
+                if (above) drawLine(colors.line, Offset(x, 0f), Offset(x, (14 + PostSize.AVATAR - 4).dp.toPx()), 2.dp.toPx())
                 drawLine(colors.line, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
             }
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
@@ -802,32 +824,62 @@ private fun InteractionLine(post: PostView, gates: PostView?, actions: PostActio
     }
 }
 
-/** A post hidden or deleted here: said so, in its place, a hidden one with the way to show it again. */
+/**
+ * A post not shown, in one slim row, as on the web and the iOS app: a sign where its picture would be, the thread's line
+ * on through it, and why.
+ */
 @Composable
-private fun GoneRow(post: PostView, gone: Interactions.Gone, actions: PostActions, interactions: Interactions, below: Boolean) {
+internal fun AwayRow(
+    why: String, above: Boolean, below: Boolean, small: Boolean, modifier: Modifier = Modifier, end: (@Composable () -> Unit)? = null,
+) {
     val colors = Parfait.colors
+    val picture = if (small) PostSize.SMALL_AVATAR else PostSize.AVATAR
+    val sign = if (small) PostSize.SMALL_AVATAR else 32
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
-            .drawBehind { if (!below) drawLine(colors.line, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f) }
-            .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            .drawBehind {
+                val x = (16 + picture / 2).dp.toPx()
+                val middle = size.height / 2
+                if (above) drawLine(colors.line, Offset(x, 0f), Offset(x, middle), 2.dp.toPx())
+                if (below) drawLine(colors.line, Offset(x, middle), Offset(x, size.height), 2.dp.toPx())
+                else if (!small) drawLine(colors.line, Offset(0f, size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1f)
+            }
+            // In a tree, its sign level with where the branch's line curves in to it.
+            .heightIn(min = if (small) 52.dp else 56.dp).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Hide, null, Modifier.size(16.dp), tint = colors.faint)
-        Spacer(Modifier.width(10.dp))
-        Text(
-            if (gone == Interactions.Gone.HIDDEN) "Post hidden" else "Post deleted", Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium, color = colors.faint,
-        )
-        if (gone == Interactions.Gone.HIDDEN) {
-            TextButton({ actions.model.act { interactions.setHidden(post, false, actions.account, actions.say) } }) { Text("Undo") }
-        } else {
-            Spacer(Modifier.height(40.dp))
+        Box(Modifier.width(picture.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(sign.dp).background(colors.raised, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(Icons.Hide, null, Modifier.size(16.dp), tint = colors.faint)
+            }
+        }
+        Spacer(Modifier.width(if (small) 10.dp else PostSize.GAP.dp))
+        Text(why, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        end?.invoke()
+    }
+}
+
+/** A post hidden or deleted here: said so, in its place, a hidden one with the way to show it again. */
+@Composable
+private fun GoneRow(post: PostView, gone: Interactions.Gone, actions: PostActions, interactions: Interactions, above: Boolean, below: Boolean, small: Boolean) {
+    val hidden = gone == Interactions.Gone.HIDDEN
+    AwayRow(if (hidden) "Post hidden" else "Post deleted", above, below, small) {
+        if (hidden) {
+            TextButton({ actions.model.act { interactions.setHidden(post, false, actions.account, actions.say) } }, Modifier.offset(x = 12.dp)) { Text("Undo") }
         }
     }
 }
 
-/** What a post says and carries, or why it's folded away. */
+/** A post folded away, by a mute, a block or a label: why, and, where that's allowed, anywhere on it shows it. */
+@Composable
+private fun FoldedRow(cover: ModerationCover, above: Boolean, below: Boolean, small: Boolean, show: () -> Unit) {
+    AwayRow(cover.label, above, below, small, Modifier.clickable(enabled = cover.canUncover, onClickLabel = "Show", onClick = show)) {
+        if (cover.canUncover) Text("Show", style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.muted)
+    }
+}
+
+/** What a post says and carries. */
 @Composable
 private fun PostBody(
     post: PostView, moderation: PostModeration, actions: PostActions, interactions: Interactions, style: TextStyle, textTop: Int, embedTop: Int,
@@ -837,12 +889,6 @@ private fun PostBody(
     /** Whether what's attached is shown. */
     embed: Boolean = true,
 ) {
-    var unfolded by remember(post.uri) { mutableStateOf(false) }
-    val fold = moderation.fold
-    if (fold != null && !unfolded) {
-        Folded(fold, Modifier.padding(top = 6.dp)) { unfolded = true }
-        return
-    }
     if (post.record.text.isNotEmpty()) {
         // As written, or, chosen to be read translated, its translation, its mentions, links and hashtags still the post's.
         val translations = actions.model.translations
@@ -937,7 +983,7 @@ internal fun Byline(
     }
 }
 
-/** A post folded away: the reason, and, where that's allowed, anywhere on it shows it. */
+/** A post folded away where it's a card (quoted) or read: the reason, and, where that's allowed, anywhere on it shows it. */
 @Composable
 fun Folded(cover: ModerationCover, modifier: Modifier = Modifier, show: () -> Unit) {
     val colors = Parfait.colors
