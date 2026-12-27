@@ -1167,7 +1167,8 @@ internal fun Count(
             ) { shown ->
                 Text(
                     if (shown > 0) compact(shown) else "", style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    color = if (on) colors.goldInk else colors.faint, maxLines = 1,
+                    // Its sign's own gold, as on the web and the iOS app, not the one for words: the two read as one.
+                    color = tint, maxLines = 1,
                 )
             }
         }
