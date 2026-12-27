@@ -1,6 +1,5 @@
 package social.parfait.kit
 
-import java.net.URLDecoder
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -104,7 +103,7 @@ object Links {
     fun targetOfPath(path: String): Target? {
         val bare = path.split('?', '#').first()
         val parts = bare.split("/").filter { it.isNotEmpty() }.map { part ->
-            runCatching { URLDecoder.decode(part.replace("+", "%2B"), Charsets.UTF_8) }.getOrNull() ?: return null
+            runCatching { part.replace("+", "%2B").formDecoded }.getOrNull() ?: return null
         }
         return when (parts.size) {
             // The app's own pages have no dot in their names.

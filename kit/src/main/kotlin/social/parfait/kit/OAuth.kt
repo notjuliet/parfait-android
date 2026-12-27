@@ -80,9 +80,16 @@ object OAuthScope {
     }
 }
 
-/** As a form or a query carries it: everything but letters, digits and `-._~` escaped. */
+/**
+ * As a form or a query carries it: everything but letters, digits and `-._~` escaped. UTF-8 by its name, here and in
+ * [formDecoded]: Android has the ones that take a `Charset` only from 13.
+ */
 internal val String.formEncoded: String
-    get() = URLEncoder.encode(this, Charsets.UTF_8).replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
+    get() = URLEncoder.encode(this, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
+
+/** Read back from a form or a query: throws where its escapes are broken. */
+internal val String.formDecoded: String
+    get() = URLDecoder.decode(this, "UTF-8")
 
 /** An authorization server, as it describes itself: where each step of a sign-in is made. */
 @Serializable
@@ -392,8 +399,8 @@ class OAuthFlow(
             val found = mutableMapOf<String, String>()
             for (part in (query.split('&') + fragment.split('&'))) {
                 if (part.isEmpty()) continue
-                val name = URLDecoder.decode(part.substringBefore('='), Charsets.UTF_8)
-                val value = URLDecoder.decode(part.substringAfter('=', ""), Charsets.UTF_8)
+                val name = part.substringBefore('=').formDecoded
+                val value = part.substringAfter('=', "").formDecoded
                 found.putIfAbsent(name, value)
             }
             return found

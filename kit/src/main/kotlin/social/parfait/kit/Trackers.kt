@@ -1,7 +1,6 @@
 package social.parfait.kit
 
 import java.net.URI
-import java.net.URLDecoder
 
 /**
  * What a link carries only to say where it was shared from, or to whom: left out when it's pasted into a post,
@@ -33,7 +32,7 @@ object Trackers {
         val pairs = query.split("&")
         val kept = pairs.filter { pair ->
             val raw = pair.split("=", limit = 2).first()
-            val name = runCatching { URLDecoder.decode(raw, Charsets.UTF_8) }.getOrDefault(raw)
+            val name = runCatching { raw.formDecoded }.getOrDefault(raw)
             !isTracker(name, host)
         }
         if (kept.size == pairs.size) return address
