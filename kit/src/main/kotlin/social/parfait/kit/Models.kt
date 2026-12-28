@@ -465,20 +465,31 @@ object DisplayName {
     /** Characters that show nothing, though they aren't space: fillers some use for a blank name. */
     private val blanks = setOf(0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800)
 
-    /** Characters that turn the direction of what follows: overrides, embeddings, isolates. */
-    private val turns = (0x202A..0x202E).toSet() + (0x2066..0x2069).toSet()
+    /**
+     * What's never part of a name, but does something to how it's drawn: characters that turn its direction (overrides,
+     * embeddings, isolates), and control codes. Taken out, as Bluesky's own app does: a name made of them reads backwards.
+     */
+    private val unwanted = Regex("[\\x00-\\x1F\\x7F-\\x9F\\u202A-\\u202E\\u2066-\\u2069]")
+    private val breaks = Regex("[\\t-\\r\\x85\\u2028\\u2029]")
 
-    /** A name with something to see in it, trimmed, and shut in between an isolate's marks if it turns the direction. */
+    /** Space after space, which would push the rest of the name along. */
+    private val spaces = Regex("[\\s\\p{Z}][\\s\\p{Z}\\u200B]+")
+    private val marks = setOf(Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK)
+
+    /** A name with something to see in it, on one line, without what would break the line it's on. */
     fun visible(name: String?): String? {
-        val trimmed = name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val flat = name?.replace(breaks, " ")?.replace(unwanted, "")?.replace(spaces, " ")?.trim() ?: return null
+        // An accent, say, with no letter before it to go on: drawn on a dotted circle.
+        var start = 0
+        while (start < flat.length && Character.getType(flat.codePointAt(start)).toByte() in marks) start += Character.charCount(flat.codePointAt(start))
+        val trimmed = flat.substring(start).trim().takeIf { it.isNotEmpty() } ?: return null
         val seen = Text.graphemes(trimmed).any { character ->
             val first = character.codePointAt(0)
             first !in blanks && !Text.isWhitespace(first) && character.codePoints().anyMatch { scalar ->
                 Character.getType(scalar).toByte() !in setOf(Character.FORMAT, Character.NON_SPACING_MARK, Character.ENCLOSING_MARK)
             }
         }
-        if (!seen) return null
-        return if (trimmed.codePoints().anyMatch { it in turns }) "⁨$trimmed⁩" else trimmed
+        return trimmed.takeIf { seen }
     }
 }
 

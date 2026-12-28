@@ -444,11 +444,23 @@ class AccountSettingsTest {
     }
 
     @Test
+    fun aNameDoesntBreakTheLineItsOn() {
+        assertEquals("evil", DisplayName.visible("\u202Eevil"))
+        // One someone has: turned round, coloured as in a terminal, and pushed along.
+        assertEquals("[01;31m threat oracle", DisplayName.visible("\u202E\u0F7A\u001B[01;31m\u202D" + "\u00A0".repeat(8) + "threat oracle"))
+        assertEquals("two lines", DisplayName.visible("two\n\tlines"))
+        assertNull(DisplayName.visible("\u202E\u001B\u0F7A \u2069"))
+        // What's part of a name stays: accents, joined emoji, a language read from the right, a mark that only settles its direction.
+        for (name in listOf("Zoe\u0308", "\uD83D\uDC69\u200D\uD83D\uDCBB dev", "\u0634\u0627\u062F\u064A", "\u05D3\u05E0\u05D4 (she)\u200F", "\u0939\u093F\u0928\u094D\u0926\u0940", "a\u00A0b")) {
+            assertEquals(name, DisplayName.visible(name))
+        }
+    }
+
+    @Test
     fun aNameWithNothingToSeeIsTheHandle() {
         assertEquals("julie", DisplayName.visible("  julie "))
         assertNull(DisplayName.visible("​ㅤ  "))
         assertNull(DisplayName.visible("⠀"))
-        assertEquals("⁨‮evil⁩", DisplayName.visible("‮evil"))
         assertEquals("Zoë 🦊", DisplayName.visible("Zoë 🦊"))
     }
 
