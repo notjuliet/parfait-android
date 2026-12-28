@@ -29,9 +29,12 @@ internal class FakeRepo(var preferences: List<JsonObject> = emptyList()) {
         val query = request.query.toMap()
         val (status, answer) = when (request.nsid) {
             "app.bsky.actor.getPreferences" -> 200 to json("preferences" to preferences)
-            "app.bsky.actor.putPreferences" -> {
+            // As Tranquil has it: anyone's to read, but written only by a request that names the service sign-in was for.
+            "app.bsky.actor.putPreferences" -> if (request.headers["atproto-proxy"] == Bluesky.APP_VIEW_PROXY) {
                 preferences = body!!.arr("preferences")!!.objects
                 200 to json()
+            } else {
+                403 to json("error" to "InsufficientScope")
             }
             "com.atproto.repo.getRecord" -> records[key(query.getValue("collection"), query.getValue("rkey"))]
                 ?.let { 200 to json("value" to it, "cid" to "v$version") }

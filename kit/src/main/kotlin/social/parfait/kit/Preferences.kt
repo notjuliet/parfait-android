@@ -224,7 +224,9 @@ suspend fun XrpcClient.changePreferences(change: (MutableList<JsonObject>) -> Un
     preferenceTurns.getOrPut(account) { Mutex() }.withLock {
         val preferences = readPreferences().toMutableList()
         change(preferences)
-        procedure("app.bsky.actor.putPreferences", json("preferences" to preferences))
+        // Whose they are is named, as Bluesky's own app does: some servers (Tranquil) take one that doesn't say as meant for
+        // themselves, which signing in doesn't cover, and refuse it.
+        XrpcClient(transport, Bluesky.APP_VIEW_PROXY).procedure("app.bsky.actor.putPreferences", json("preferences" to preferences))
     }
 }
 
