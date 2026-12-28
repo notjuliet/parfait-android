@@ -379,6 +379,7 @@ fun ParfaitRoot(model: AppModel) {
     // in front for its bell and chats, the others for their pictures at the end of the bar.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(model.accounts, lifecycle) {
+        model.postsFirst()
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             // Chats follow their log, a small question that says when to read the list again; notifications are asked for.
             for (each in model.accounts) {

@@ -144,6 +144,9 @@ class AccountContext(
         withTimeoutOrNull(10_000) { snapshotFlow { preferences != null || settingsFailures > 0 }.first { it } }
     }
 
+    /** Its first posts have come since the app started, or couldn't: what waited for them goes on (see [AppModel.postsFirst]). */
+    val firstPosts = CompletableDeferred<Unit>()
+
     /** Its conversations loaded lately and on their way: one opened again shown at once from there. */
     val threadPages = ThreadPages()
     var moderation by mutableStateOf(ModerationOptions.defaults(did.takeIf { it != TabList.GUEST }))
@@ -446,7 +449,7 @@ class AppModel(private val context: Context) {
     private var opened = false
 
     /** Notifications pushed to the phone. */
-    val pushing = Pushing(context, keeping, scope, { pushed, story -> whenTalkedTo(pushed, story) }) {
+    val pushing = Pushing(context, keeping, scope, { pushed, story -> whenTalkedTo(pushed, story) }, ::postsFirst) {
         read.await()
         accounts
     }
@@ -594,10 +597,28 @@ class AppModel(private val context: Context) {
         opened = true
         scope.launch {
             read.await()
-            accounts.forEach(::refresh)
+            // The settings of who's in front with its posts, which are shown as they say.
+            val first = front.takeIf { !it.isGuest }
+            if (first != null) scope.launch { readSettings(first) }
+            postsFirst()
+            for (account in accounts) refresh(account, settings = account !== first)
+            watching = true
             watchSettings()
         }
     }
+
+    /**
+     * Waits for the posts of a feed in front as the app opens, for a little while: a phone's secure chip signs one request at a
+     * time, and what else is asked for then, for every account, would go before them.
+     */
+    suspend fun postsFirst() {
+        if (!opened) return
+        val route = tabs.activeTab?.current?.route
+        if (route == Route.Following || route is Route.Feed || route is Route.FeedList) withTimeoutOrNull(3_000) { front.firstPosts.await() }
+    }
+
+    /** Whether every account's settings have been asked for since the app was opened: those not read are, from then on. */
+    private var watching = false
 
     /** A notification pushed to the phone: shown, and counted at once where the app's been open. */
     suspend fun pushed(notification: PushedNotification) {
@@ -658,10 +679,10 @@ class AppModel(private val context: Context) {
     }
 
     /** An account's picture and name, its settings, and its pinned feeds as tabs; its drafts brought together with Bluesky's. */
-    fun refresh(account: AccountContext) {
+    fun refresh(account: AccountContext, settings: Boolean = true) {
         scope.launch { draftSyncing.refresh(account) }
         scope.launch { readProfile(account) }
-        scope.launch { readSettings(account) }
+        if (settings) scope.launch { readSettings(account) }
     }
 
     private suspend fun readProfile(account: AccountContext) {
@@ -688,7 +709,10 @@ class AppModel(private val context: Context) {
                 val preferences = body?.let { quietly { AccountPreferences.read(it) } } ?: continue
                 settle(account, preferences)
                 note(account) { copy(preferences = body) }
-                scope.launch { quietly { showPinned(preferences, account) } }
+                scope.launch {
+                    postsFirst()
+                    quietly { showPinned(preferences, account) }
+                }
                 account.moderation = account.client.moderation(preferences, account.did, keeping)
                 account.settingsRead = true
             } while (account.readSettingsAgain)
@@ -743,7 +767,7 @@ class AppModel(private val context: Context) {
      * back online.
      */
     fun settleSettings(now: Boolean = false) {
-        if (!ready) return
+        if (!watching) return
         for (account in accounts) {
             if (!account.settingsMissing || account.readingSettings || account.expired || account.session == null) continue
             if (!now && (!online || SystemClock.elapsedRealtime() < account.settingsNextTry)) continue

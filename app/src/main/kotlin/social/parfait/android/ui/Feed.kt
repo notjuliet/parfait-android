@@ -219,6 +219,7 @@ class FeedState(
                 loading = false
                 refreshing = false
             }
+            account.firstPosts.complete(Unit)
         }
     }
 

@@ -44,6 +44,8 @@ class Pushing(
     private val keeping: Keeping,
     private val scope: CoroutineScope,
     private val whenTalkedTo: (PushedNotification, PushStory) -> Unit,
+    /** Waits while the app's opening, for what's on screen to go first. */
+    private val postsFirst: suspend () -> Unit,
     /** The accounts signed in here, once they've been read. */
     private val accounts: suspend () -> List<AccountContext>,
 ) {
@@ -179,6 +181,7 @@ class Pushing(
     }
 
     private suspend fun registerAll() {
+        postsFirst()
         for (account in accounts()) scope.launch { register(account) }
     }
 

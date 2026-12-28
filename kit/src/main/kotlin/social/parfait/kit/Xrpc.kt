@@ -1,10 +1,13 @@
 package social.parfait.kit
 
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.time.Duration
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
@@ -58,6 +61,25 @@ suspend fun OkHttpClient.send(request: Request): HttpAnswer = suspendCancellable
     })
 }
 
+/**
+ * Asks for what's only read, which can be asked for twice: with nothing back in a while, it's asked for again. A connection
+ * can go quiet with neither end told (the phone's left its Wi-Fi, say), and an answer waited for on it never comes.
+ */
+internal class Reading(http: OkHttpClient, quiet: Duration = Duration.ofSeconds(10)) {
+    private val first = http.newBuilder().connectTimeout(quiet).readTimeout(quiet).build()
+    /** Something slow, rather than lost, given longer. */
+    private val again = http.newBuilder().readTimeout(quiet.multipliedBy(3)).build()
+
+    /** `request` makes it, each time it's sent. */
+    suspend fun send(request: suspend () -> Request): HttpAnswer = try {
+        first.send(request())
+    } catch (_: SocketTimeoutException) {
+        // OkHttp asks the connection whether it's still there, and gives it a second to say so: gone, a new one's made.
+        delay(1_200)
+        again.send(request())
+    }
+}
+
 /** Its scheme, host and port, as a server is known by ("https://bsky.social"). */
 val HttpUrl.origin: String
     get() = if (port == HttpUrl.defaultPort(scheme)) "$scheme://$host" else "$scheme://$host:$port"
@@ -108,7 +130,12 @@ fun interface XrpcTransport {
 
 /** A server asked as anyone, with no account: Bluesky's public AppView, say. */
 class PublicTransport(val service: HttpUrl, private val http: OkHttpClient = Http.client) : XrpcTransport {
-    override suspend fun send(request: XrpcRequest): HttpAnswer = http.send(request.request(service))
+    private val reading = Reading(http)
+
+    override suspend fun send(request: XrpcRequest): HttpAnswer {
+        val made = request.request(service)
+        return if (request.method == XrpcRequest.Method.GET) reading.send { made } else http.send(made)
+    }
 }
 
 /** A server's refusal, as XRPC words it: `error` its name ("InvalidRequest"), `message` for people. */

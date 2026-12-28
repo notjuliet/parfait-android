@@ -10,6 +10,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 private fun read(json: String) = ParfaitJson.parseToJsonElement(json) as JsonObject
 
@@ -478,6 +479,38 @@ class AccountSettingsTest {
         asked = 0
         assertEquals(200, sender.send(request, "token", DPoPSender.Server.RESOURCE).status)
         assertEquals(2, asked)
+    }
+
+    @Test
+    fun whatsReadIsAskedForAgainWhenNothingComesBack() = runTest {
+        // A connection gone quiet: the first asked on it is never answered.
+        val proofs = mutableListOf<String?>()
+        var silent = 1
+        val server = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            proofs += chain.request().header("DPoP")
+            if (proofs.size <= silent) throw java.net.SocketTimeoutException("timeout")
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("")
+                .body(okhttp3.ResponseBody.Companion.run { "{}".toResponseBody(null) }).build()
+        }.build()
+        val sender = DPoPSender(DPoPKey.software(), server)
+        val read = okhttp3.Request.Builder().url("https://pds.example/xrpc/x").build()
+        assertEquals(200, sender.send(read, "token", DPoPSender.Server.RESOURCE).status)
+        // Under a proof of its own, or the server would take it for the first one replayed.
+        assertEquals(2, proofs.toSet().size)
+        // As anyone, too.
+        proofs.clear()
+        PublicTransport("https://pds.example".toHttpUrl(), server).send(XrpcRequest(XrpcRequest.Method.GET, "x"))
+        assertEquals(2, proofs.size)
+        // Once more, and no further.
+        proofs.clear()
+        silent = 9
+        kotlin.test.assertFailsWith<java.net.SocketTimeoutException> { sender.send(read, "token", DPoPSender.Server.RESOURCE) }
+        assertEquals(2, proofs.size)
+        // What's made or changed never is: it may have got there.
+        proofs.clear()
+        val write = okhttp3.Request.Builder().url("https://pds.example/xrpc/x").post(okhttp3.RequestBody.Companion.run { ByteArray(0).toRequestBody() }).build()
+        kotlin.test.assertFailsWith<java.net.SocketTimeoutException> { sender.send(write, "token", DPoPSender.Server.RESOURCE) }
+        assertEquals(1, proofs.size)
     }
 
     @Test

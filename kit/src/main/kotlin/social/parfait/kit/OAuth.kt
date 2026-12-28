@@ -3,6 +3,7 @@ package social.parfait.kit
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
@@ -174,6 +175,12 @@ class OAuthFlow(
     private val http: OkHttpClient = Http.client,
     internal val resolver: IdentityResolver = IdentityResolver(http),
 ) {
+    /**
+     * For renewing tokens, which everything else waits for: an answer lost on the way is given up on soon, and asked for again
+     * while the server still takes the old ones (see [OAuthSession]).
+     */
+    private val renewing = http.newBuilder().readTimeout(15, TimeUnit.SECONDS).build()
+
     /** Starts a sign-in for an account, by handle or DID. Throws if it can't be found, or its server can't sign parfait in. */
     suspend fun begin(identifier: String): PendingAuthorization {
         val identity = resolver.resolve(identifier)
@@ -262,7 +269,7 @@ class OAuthFlow(
                 ask(
                     session.server.tokenEndpoint,
                     mapOf("grant_type" to "refresh_token", "refresh_token" to refreshToken),
-                    session.key, clientIdOf(session),
+                    session.key, clientIdOf(session), renewing,
                 )
             )
         } catch (error: OAuthError.Server) {
@@ -323,8 +330,10 @@ class OAuthFlow(
         }
     }
 
-    private suspend fun ask(endpoint: String, form: Map<String, String>, key: DPoPKey, clientId: String? = null): JsonObject {
-        val answer = send(endpoint, form, key, clientId)
+    private suspend fun ask(
+        endpoint: String, form: Map<String, String>, key: DPoPKey, clientId: String? = null, by: OkHttpClient = http,
+    ): JsonObject {
+        val answer = send(endpoint, form, key, clientId, by)
         if (!answer.isSuccess) {
             OAuthErrorBody.read(answer)?.let { throw OAuthError.Server(it.error, it.description) }
             throw OAuthError.Server("http_${answer.status}", null)
@@ -332,13 +341,15 @@ class OAuthFlow(
         return ParfaitJson.parseToJsonElement(answer.text) as? JsonObject ?: throw Malformed("not an object")
     }
 
-    private suspend fun send(endpoint: String, form: Map<String, String>, key: DPoPKey, clientId: String? = null): HttpAnswer {
+    private suspend fun send(
+        endpoint: String, form: Map<String, String>, key: DPoPKey, clientId: String? = null, by: OkHttpClient = http,
+    ): HttpAnswer {
         val fields = form + ("client_id" to (clientId ?: client.clientId))
         val body = FormBody.Builder().apply {
             for ((name, value) in fields.toSortedMap()) add(name, value)
         }.build()
         val request = Request.Builder().url(endpoint).post(body).build()
-        return DPoPSender(key, http).send(request, server = DPoPSender.Server.AUTHORIZATION)
+        return DPoPSender(key, by).send(request, server = DPoPSender.Server.AUTHORIZATION)
     }
 
     // Finding an account's authorization server
