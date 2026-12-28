@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -26,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -761,6 +763,10 @@ class AppModel(private val context: Context) {
     /** Whether the phone can reach the internet just now: settings that couldn't be read wait for it. */
     private var online = true
 
+    /** Told as the phone's back online, or on another network: what couldn't be loaded is asked for again (see `OnceBackOnline`). */
+    val backOnline: SharedFlow<Unit> get() = returns
+    private val returns = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
     /**
      * Reads again the settings of each account whose couldn't be read, once its wait is over and the phone's online; at
      * once (`now`), as it comes back online. Asked every little while, as the app comes to the front, and as the phone's
@@ -776,18 +782,28 @@ class AppModel(private val context: Context) {
         }
     }
 
-    /** Watches whether the phone's online, for settings that couldn't be read; and asks after them every little while. */
+    /** Watches whether the phone's online, for what couldn't be loaded; and asks after settings that couldn't be read every little while. */
     private fun watchSettings() {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         online = connectivity?.activeNetwork != null
         runCatching {
             connectivity?.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                /** The network last found to reach the internet: joined, one may take a moment to. */
+                private var proven: Network? = null
+
                 override fun onAvailable(network: Network) {
                     scope.launch {
                         val back = !online
                         online = true
                         if (back) settleSettings(now = true)
+                        returns.tryEmit(Unit)
                     }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, has: NetworkCapabilities) {
+                    if (network == proven || !has.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+                    proven = network
+                    returns.tryEmit(Unit)
                 }
 
                 override fun onLost(network: Network) {

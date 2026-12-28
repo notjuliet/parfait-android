@@ -1,7 +1,10 @@
 package social.parfait.kit
 
 import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -78,6 +81,26 @@ internal class Reading(http: OkHttpClient, quiet: Duration = Duration.ofSeconds(
         delay(1_200)
         again.send(request())
     }
+}
+
+/** Whether a request failed before reaching its server: no address for it, or no way through to it. */
+internal val Throwable.neverLeft: Boolean
+    get() = this is UnknownHostException || this is ConnectException || this is NoRouteToHostException
+
+/**
+ * Asked for every second for a few, while there's no way through to the server: a phone just turned on, or out of a tunnel,
+ * has its network a moment after the app's opened.
+ */
+private suspend fun <T> onceThrough(ask: suspend () -> T): T {
+    repeat(5) {
+        try {
+            return ask()
+        } catch (lost: IOException) {
+            if (!lost.neverLeft) throw lost
+            delay(1_000)
+        }
+    }
+    return ask()
 }
 
 /** Its scheme, host and port, as a server is known by ("https://bsky.social"). */
@@ -211,7 +234,7 @@ class XrpcClient(
         query(nsid, parameters.flatMap { (name, value) -> queryValues(value).map { name to it } }, read = read)
 
     suspend fun <T> query(nsid: String, items: List<Pair<String, String>>, extra: Map<String, String> = emptyMap(), read: (JsonObject) -> T): T {
-        val answer = transport.send(XrpcRequest(XrpcRequest.Method.GET, nsid, items, headers = headers + extra))
+        val answer = onceThrough { transport.send(XrpcRequest(XrpcRequest.Method.GET, nsid, items, headers = headers + extra)) }
         return withContext(Dispatchers.Default) { read(decode(answer)) }
     }
 

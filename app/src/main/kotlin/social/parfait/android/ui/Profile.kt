@@ -968,6 +968,7 @@ private fun ProfileUnavailable(state: ProfileState, account: AccountContext) {
         )
         if (unavailable == null) {
             state.failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.muted, textAlign = TextAlign.Center) }
+            OnceBackOnline { scope.launch { state.load(account) } }
             TextButton({ scope.launch { state.load(account) } }) { Text("Try again") }
         }
     }

@@ -305,8 +305,8 @@ suspend fun XrpcClient.sendOnce(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        // Refused outright: it didn't go.
-        if (failure is XrpcError && failure.status in 400..499) throw failure
+        // Refused outright, or never on its way: it didn't go.
+        if (failure is XrpcError && failure.status in 400..499 || failure.neverLeft) throw failure
         quietly { look() } ?: throw failure
     }
 }

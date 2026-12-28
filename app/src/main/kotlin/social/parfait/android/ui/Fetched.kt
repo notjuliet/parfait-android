@@ -15,12 +15,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import social.parfait.android.AccountContext
 import social.parfait.kit.quietly
@@ -134,9 +138,21 @@ fun OnItsWay() {
     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Waiting(size = 32.dp) }
 }
 
-/** What couldn't be done, in the middle of its room, and a way to try it again. */
+/** Told as the phone's back online (see `AppModel.backOnline`). */
+val LocalBackOnline = staticCompositionLocalOf<Flow<Unit>> { emptyFlow() }
+
+/** While something that couldn't be loaded is on screen: loaded as the phone's back online, rather than left for a tap. */
+@Composable
+fun OnceBackOnline(again: () -> Unit) {
+    val back = LocalBackOnline.current
+    val now by rememberUpdatedState(again)
+    LaunchedEffect(back) { back.collect { now() } }
+}
+
+/** What couldn't be loaded, in the middle of its room, and a way to try it again; tried by itself once back online. */
 @Composable
 fun TryAgain(what: String, modifier: Modifier = Modifier, again: () -> Unit) {
+    OnceBackOnline(again)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(what, style = MaterialTheme.typography.bodyMedium, color = Parfait.colors.muted, textAlign = TextAlign.Center)
         TextButton(again) { Text("Try again") }

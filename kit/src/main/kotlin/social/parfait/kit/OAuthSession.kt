@@ -1,9 +1,6 @@
 package social.parfait.kit
 
 import java.io.IOException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.UnknownHostException
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
@@ -146,7 +143,7 @@ class OAuthSession(
             try {
                 return flow.refresh(current)
             } catch (lost: IOException) {
-                if (neverLeft(lost)) throw lost
+                if (lost.neverLeft) throw lost
                 delay(wait)
             }
         }
@@ -187,10 +184,6 @@ class OAuthSession(
     }
 
     companion object {
-        /** Whether a request failed before reaching its server: no address for it, or no way through to it. */
-        private fun neverLeft(error: IOException): Boolean =
-            error is UnknownHostException || error is ConnectException || error is NoRouteToHostException
-
         /** Tokens with less than this left are renewed before use rather than after a refusal. */
         private val MARGIN: Duration = Duration.ofSeconds(30)
 

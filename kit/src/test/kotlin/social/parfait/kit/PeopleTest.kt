@@ -525,6 +525,35 @@ class AccountSettingsTest {
         assertEquals(1, proofs.size)
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun whatsReadWaitsAMomentForTheNetwork() = runTest {
+        // A phone just turned on: no way to any server for the first few seconds.
+        var asked = 0
+        var away = 3
+        var why: java.io.IOException = java.net.UnknownHostException("pds.example")
+        val client = XrpcClient(XrpcTransport {
+            if (++asked <= away) throw why
+            HttpAnswer(200, okhttp3.Headers.headersOf(), "{}".encodeToByteArray())
+        })
+        client.query("x")
+        assertEquals(4, asked)
+        assertEquals(3_000, testScheduler.currentTime)
+        // Not for long.
+        asked = 0
+        away = 99
+        kotlin.test.assertFailsWith<java.net.UnknownHostException> { client.query("x") }
+        assertEquals(6, asked)
+        // What's made or changed is said to have failed at once; what may have got there isn't this one's to ask again.
+        asked = 0
+        kotlin.test.assertFailsWith<java.net.UnknownHostException> { client.procedure("x", json()) }
+        assertEquals(1, asked)
+        asked = 0
+        why = java.net.SocketTimeoutException("timeout")
+        kotlin.test.assertFailsWith<java.net.SocketTimeoutException> { client.query("x") }
+        assertEquals(1, asked)
+    }
+
     @Test
     fun aQuotesAddressIsReadFromItsRecord() {
         assertEquals("at://a/app.bsky.feed.post/1", PostRecord.read(read("""{ "text": "", "embed": { "${'$'}type": "app.bsky.embed.record", "record": { "uri": "at://a/app.bsky.feed.post/1", "cid": "c" } } }""")).quotes)

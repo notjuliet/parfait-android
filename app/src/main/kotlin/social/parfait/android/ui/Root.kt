@@ -825,6 +825,7 @@ fun ParfaitRoot(model: AppModel) {
         LocalBarAside provides aside,
         LocalFarDown provides farDown,
         LocalNotices provides notices,
+        LocalBackOnline provides model.backOnline,
     ) {
         Box(
             Modifier.fillMaxSize().background(Parfait.colors.paper).pointerInput(Unit) {
