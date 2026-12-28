@@ -1,6 +1,8 @@
 package social.parfait.kit
 
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 
 /** Notifications about one thing, shown as one row, as Bluesky groups them: everyone who liked a post, one person liking several, a reply. */
@@ -9,7 +11,7 @@ data class NotificationRow(
     val reason: Reason,
     /** Who, newest first: those Bluesky sent profiles for. */
     val authors: List<ProfileBasic>,
-    /** How many there were in all: people, or posts for one person's several. */
+    /** How many there were in all: people, or posts for one person's several, or for several new ones. */
     val count: Int,
     val indexedAt: Instant,
     val isRead: Boolean,
@@ -17,7 +19,7 @@ data class NotificationRow(
     val post: PostView? = null,
     /** For a liked feed, its name. */
     val feedName: String? = null,
-    /** For one person's reactions to several of the account's posts: each, newest first. */
+    /** For one person's reactions to several of the account's posts, or several new posts: each, newest first. */
     val posts: List<PostView> = emptyList(),
     /** The post's first picture, or its video's still, to show small beside the row; nothing where it may not be seen at all. */
     val thumb: String? = null,
@@ -33,6 +35,9 @@ data class NotificationRow(
         /** One person reacting to several of the account's posts. */
         MANY_LIKE, MANY_REPOST,
 
+        /** Several new posts, from one or more of the accounts it gets alerts for. */
+        MANY_POSTS,
+
         /** Someone saying something: a post of theirs to read. A reply under the account's post but to someone else is told apart. */
         REPLY, THREAD_REPLY, MENTION, QUOTE, SUBSCRIBED_POST,
         FOLLOW_BACK, STARTER_PACK_JOINED, VERIFIED, UNVERIFIED, CONTACT_MATCH;
@@ -41,8 +46,12 @@ data class NotificationRow(
         val isConversation: Boolean get() = this in setOf(REPLY, THREAD_REPLY, MENTION, QUOTE, SUBSCRIBED_POST)
     }
 
-    /** How many besides the first named: nobody for one person's several. */
-    val others: Int get() = if (reason == Reason.MANY_LIKE || reason == Reason.MANY_REPOST) 0 else maxOf(0, count - 1)
+    /** How many people besides the first named: nobody for one person's several; for several new posts, all of them here. */
+    val others: Int get() = when (reason) {
+        Reason.MANY_LIKE, Reason.MANY_REPOST -> 0
+        Reason.MANY_POSTS -> authors.size - 1
+        else -> maxOf(0, count - 1)
+    }
 
     companion object {
         /**
@@ -92,6 +101,9 @@ data class NotificationPage(
             "multiPostLikeGroup" to NotificationRow.Reason.MANY_LIKE, "multiPostRepostGroup" to NotificationRow.Reason.MANY_REPOST,
             "multiPostLikeViaRepostGroup" to NotificationRow.Reason.MANY_LIKE, "multiPostRepostViaRepostGroup" to NotificationRow.Reason.MANY_REPOST,
         )
+
+        /** New posts from the accounts it gets alerts for. */
+        private const val ALERTS = "subscribedPostGroup"
         private val said = mapOf(
             "replyNotification" to NotificationRow.Reason.REPLY, "mentionNotification" to NotificationRow.Reason.MENTION,
             "quoteNotification" to NotificationRow.Reason.QUOTE,
@@ -104,13 +116,23 @@ data class NotificationPage(
             "contactMatchNotification" to NotificationRow.Reason.CONTACT_MATCH,
         )
 
+        /** The posts a page's groups of several name that didn't come with it, as Bluesky doesn't always send every one. */
+        internal fun leftOut(body: JsonObject): List<String> {
+            val came = body.arr("relatedViews").lenient { it }.mapNotNullTo(mutableSetOf()) { it.str("uri") }
+            return body.arr("groups").lenient { it.needObject("kind") }
+                .filter { kind -> kind.lexiconType?.removePrefix(PREFIX).let { it in many || it == ALERTS } }
+                .flatMap { kind -> kind.arr("items").lenient { it.need("post") } }
+                .distinct().filter { it !in came }
+        }
+
         /**
          * A page as rows (`app.bsky.notification.getGroupedNotifications`). A group is left out if what it's about is
          * gone, if the account's settings hide it, or if it's a kind added since: left out rather than shown wrong.
+         * `found`: posts it names that didn't come with it (see [leftOut]).
          */
-        fun read(body: JsonObject, viewer: String, moderation: ModerationOptions): NotificationPage {
+        fun read(body: JsonObject, viewer: String, moderation: ModerationOptions, found: List<PostView> = emptyList()): NotificationPage {
             val profiles = mutableMapOf<String, ProfileBasic>()
-            val posts = mutableMapOf<String, PostView>()
+            val posts = found.associateByTo(mutableMapOf()) { it.uri }
             val feeds = mutableMapOf<String, String>()
             for (view in body.arr("relatedViews").lenient { it }) {
                 quietly {
@@ -130,7 +152,10 @@ data class NotificationPage(
                 if (!type.startsWith(PREFIX)) return@mapNotNull null
                 val name = type.removePrefix(PREFIX)
                 val items = kind.arr("items").lenient { it }
-                fun row(reason: NotificationRow.Reason, authors: List<ProfileBasic>, post: PostView? = null, feed: String? = null, all: List<PostView> = emptyList()): NotificationRow {
+                fun row(
+                    reason: NotificationRow.Reason, authors: List<ProfileBasic>, post: PostView? = null, feed: String? = null,
+                    all: List<PostView> = emptyList(), count: Int = group.int("count") ?: 1,
+                ): NotificationRow {
                     // A picture the account's settings cover is shown small, blurred, as on the web; one they won't let be
                     // seen at all, not at all.
                     val cover = post?.let { PostModeration.of(it, moderation).media }
@@ -140,7 +165,7 @@ data class NotificationPage(
                         post?.record?.reply?.let { RecordAddress.parse(it.parent.uri) }?.let { profiles[it.repo] }
                     } else null
                     return NotificationRow(
-                        id = group.need("id"), reason = reason, authors = authors, count = group.int("count") ?: 1,
+                        id = group.need("id"), reason = reason, authors = authors, count = count,
                         indexedAt = indexedAt, isRead = group.bool("isRead") ?: false, post = post, feedName = feed,
                         posts = all, thumb = tile?.thumb, answers = answered?.takeIf { !it.isHidden },
                         thumbCovered = tile != null && cover != null,
@@ -158,18 +183,23 @@ data class NotificationPage(
                     val all = items.mapNotNull { item -> item.str("post")?.let(posts::get) }
                     return@mapNotNull row(reason, listOf(author), post = all.firstOrNull(), all = all)
                 }
-                if (name in said || name == "subscribedPostGroup") {
-                    // New posts from accounts with alerts on come several at once; the newest stands for them.
-                    val uri = if (name in said) kind.str("post") else items.firstOrNull()?.str("post")
-                    val post = uri?.let(posts::get) ?: return@mapNotNull null
-                    if (post.author.isHidden || PostModeration.of(post, moderation).isFiltered) return@mapNotNull null
+                if (name in said || name == ALERTS) {
+                    // New posts from accounts with alerts on come several at once, not all from one of them. Counted as those there
+                    // are to read: not one deleted since, or hidden here.
+                    val all = (if (name in said) listOf(kind.str("post")) else items.map { it.str("post") }).distinct()
+                        .mapNotNull { it?.let(posts::get) }
+                        .filter { !it.author.isHidden && !PostModeration.of(it, moderation).isFiltered }
+                    val post = all.firstOrNull() ?: return@mapNotNull null
+                    if (all.size > 1) {
+                        return@mapNotNull row(NotificationRow.Reason.MANY_POSTS, all.map { it.author }.distinctBy { it.did }, post, all = all, count = all.size)
+                    }
                     var reason = said[name] ?: NotificationRow.Reason.SUBSCRIBED_POST
                     // Bluesky tells you of a reply to someone else under your post, as the thread is yours.
                     val parent = post.record.reply?.parent?.uri
                     if (reason == NotificationRow.Reason.REPLY && parent != null && !parent.startsWith("at://$viewer/")) {
                         reason = NotificationRow.Reason.THREAD_REPLY
                     }
-                    return@mapNotNull row(reason, listOf(post.author), post = post)
+                    return@mapNotNull row(reason, listOf(post.author), post = post, count = 1)
                 }
                 one[name]?.let { reason ->
                     val author = visible(listOf(kind.str("actor"))).firstOrNull() ?: return@mapNotNull null
@@ -208,9 +238,11 @@ suspend fun XrpcClient.notifications(
     viewer: String,
     moderation: ModerationOptions,
 ): NotificationPage {
-    val page = query("app.bsky.notification.getGroupedNotifications", "feed" to filter.rawValue, "limit" to 30, "cursor" to cursor) {
-        NotificationPage.read(it, viewer, moderation)
-    }
+    val body = query("app.bsky.notification.getGroupedNotifications", "feed" to filter.rawValue, "limit" to 30, "cursor" to cursor)
+    // Asked for together, once for the page, as many as can be. Any still missing is gone.
+    val leftOut = NotificationPage.leftOut(body).take(25)
+    val found = if (leftOut.isEmpty()) emptyList() else quietly { posts(leftOut) }.orEmpty()
+    val page = withContext(Dispatchers.Default) { NotificationPage.read(body, viewer, moderation, found) }
     // Who thread replies answer, where the page didn't bring them: asked for together, once for the page.
     if (page.unanswered.isEmpty()) return page
     val byDid = profilesByDid(page.unanswered.take(25))

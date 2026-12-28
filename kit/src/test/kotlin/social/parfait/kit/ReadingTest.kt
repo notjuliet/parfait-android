@@ -98,6 +98,68 @@ class NotificationTest {
         assertEquals("Bee", page.rows[1].answers?.name)
         assertEquals(listOf("did:plc:b"), server.sent[1].query.filter { it.first == "actors" }.map { it.second })
     }
+
+    /** Several new posts in one group, by who wrote each ("a1" is a's first), those in `came` sent with it. */
+    private fun alerts(named: List<String>, came: List<String>, kind: String = "subscribedPostGroup") = """
+        { "groups": [ { "id": "g", "count": ${named.size}, "indexedAt": "2026-12-28T10:00:00.000Z", "isRead": false,
+            "kind": { "${'$'}type": "app.bsky.notification.getGroupedNotifications#$kind", "actor": "did:plc:a",
+                      "items": [${named.joinToString { """{ "actor": "did:plc:${it[0]}", "post": "${at(it)}" }""" }}] } } ],
+          "relatedViews": [${(came.map(::view) + """{ "${'$'}type": "app.bsky.actor.defs#profileViewBasic", "did": "did:plc:a", "handle": "a.test" }""").joinToString()}] }
+    """
+
+    private fun at(name: String) = "at://did:plc:${name[0]}/app.bsky.feed.post/$name"
+
+    private fun view(name: String) = """
+        { "${'$'}type": "app.bsky.feed.defs#postView", "uri": "${at(name)}", "cid": "c",
+          "author": { "did": "did:plc:${name[0]}", "handle": "${name[0]}.test", "viewer": { "muted": ${name[0] == 'm'} } },
+          "record": { "${'$'}type": "app.bsky.feed.post", "text": "$name", "createdAt": "2026-12-28T10:00:00.000Z" },
+          "indexedAt": "2026-12-28T10:00:00.000Z" }
+    """
+
+    private fun readAlerts(named: List<String>, came: List<String> = named) =
+        NotificationPage.read(ParfaitJson.parseToJsonElement(alerts(named, came)) as JsonObject, "did:plc:me", ModerationOptions.defaults("did:plc:me"))
+
+    @Test
+    fun severalNewPostsAreAllThere() {
+        // From several people, one of them muted, and one post deleted since.
+        val page = readAlerts(listOf("a1", "m1", "b1", "a2", "c1"), came = listOf("a1", "m1", "b1", "a2"))
+        val row = page.rows.single()
+        assertEquals(NotificationRow.Reason.MANY_POSTS, row.reason)
+        assertEquals(listOf("a1", "b1", "a2"), row.posts.map { it.record.text })
+        // Each person once, newest first; the count's of posts, the others' of people.
+        assertEquals(listOf("did:plc:a", "did:plc:b"), row.authors.map { it.did })
+        assertTrue(row.count == 3 && row.others == 1 && page.unread == 3)
+        assertEquals("a1", row.post?.record?.text)
+        // One person's.
+        assertTrue(readAlerts(listOf("a1", "a2")).rows.single().run { others == 0 && count == 2 })
+        // One left to read: shown whole, as one alone is.
+        val left = readAlerts(listOf("m1", "a1"))
+        assertTrue(left.rows.single().run { reason == NotificationRow.Reason.SUBSCRIBED_POST && reason.isConversation && count == 1 && posts.isEmpty() })
+        assertEquals(1, left.unread)
+        assertTrue(readAlerts(listOf("m1", "m2")).rows.isEmpty())
+    }
+
+    @Test
+    fun postsAGroupNamesThatDidntComeAreAskedFor() = runTest {
+        for (kind in listOf("subscribedPostGroup", "multiPostLikeGroup")) {
+            val server = Recorder { request ->
+                if (request.nsid == "app.bsky.feed.getPosts") 200 to """{ "posts": [${view("a3")}] }"""
+                else 200 to alerts(listOf("a1", "a2", "a3"), came = listOf("a1"), kind)
+            }
+            val page = XrpcClient(server).notifications(viewer = "did:plc:me", moderation = ModerationOptions.defaults("did:plc:me"))
+            // Together, and in their order, without the one that's gone.
+            assertEquals(listOf(at("a2"), at("a3")), server.sent[1].query.map { it.second })
+            assertEquals(listOf("a1", "a3"), page.rows.single().posts.map { it.record.text })
+        }
+        // All of them there, nothing more's asked.
+        val whole = Recorder { 200 to alerts(listOf("a1", "a2"), came = listOf("a1", "a2")) }
+        XrpcClient(whole).notifications(viewer = "did:plc:me", moderation = ModerationOptions.defaults("did:plc:me"))
+        assertEquals(1, whole.sent.size)
+        // Nor does it matter when they can't be had: what came is shown.
+        val failing = Recorder { if (it.nsid == "app.bsky.feed.getPosts") 500 to "{}" else 200 to alerts(listOf("a1", "a2"), came = listOf("a1")) }
+        val page = XrpcClient(failing).notifications(viewer = "did:plc:me", moderation = ModerationOptions.defaults("did:plc:me"))
+        assertEquals(1, page.rows.single().count)
+    }
 }
 
 class SearchTest {

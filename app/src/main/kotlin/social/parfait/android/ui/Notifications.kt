@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -223,7 +224,7 @@ private val NotificationRow.Reason.symbol: ImageVector
         NotificationRow.Reason.REPLY, NotificationRow.Reason.THREAD_REPLY -> Icons.Reply
         NotificationRow.Reason.MENTION -> Icons.Mention
         NotificationRow.Reason.QUOTE -> Icons.Quote
-        NotificationRow.Reason.SUBSCRIBED_POST -> Icons.Bell
+        NotificationRow.Reason.SUBSCRIBED_POST, NotificationRow.Reason.MANY_POSTS -> Icons.Bell
         NotificationRow.Reason.VERIFIED -> Icons.Verified
         NotificationRow.Reason.UNVERIFIED -> Icons.Unverified
     }
@@ -249,6 +250,7 @@ private fun NotificationRow.Reason.did(count: Int): String = when (this) {
     NotificationRow.Reason.FEED_LIKE -> "liked your feed"
     NotificationRow.Reason.MANY_LIKE -> "liked $count of your posts"
     NotificationRow.Reason.MANY_REPOST -> "reposted $count of your posts"
+    NotificationRow.Reason.MANY_POSTS -> "posted $count times"
     NotificationRow.Reason.STARTER_PACK_JOINED -> "joined via your starter pack"
     NotificationRow.Reason.VERIFIED -> "verified you"
     NotificationRow.Reason.UNVERIFIED -> "removed your verification"
@@ -342,7 +344,8 @@ private fun ReactionRow(row: NotificationRow, actions: PostActions, interactions
     val colors = Parfait.colors
     val type = MaterialTheme.typography
     val post = row.post
-    var unfolded by remember(row.id) { mutableStateOf(false) }
+    // Left as it was, for the next of them to be opened, by going to one and back.
+    var unfolded by rememberSaveable(row.id) { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -400,7 +403,9 @@ private fun ReactionRow(row: NotificationRow, actions: PostActions, interactions
                                 AsyncImage(it, null, Modifier.size(22.dp).clip(RoundedCornerShape(5.dp)).veiled(covered), contentScale = ContentScale.Crop)
                                 Spacer(Modifier.width(8.dp))
                             }
-                            shown(each)?.let { PostLine(it) }
+                            // Several people's: whose it is first.
+                            val by = each.author.name.takeIf { row.reason == NotificationRow.Reason.MANY_POSTS && row.others > 0 }
+                            (shown(each) ?: by?.let { Line(null, "") })?.let { PostLine(it, by) }
                         }
                     }
                     Text(
@@ -444,13 +449,15 @@ private fun shown(post: PostView): Line? {
     return Line(Icons.SectionQuotes, quoted.author.name + if (theirs.isEmpty()) "" else ": $theirs", "Quoted post")
 }
 
-/** A post's line, faint, on one line, its icon in the words' size and colour. */
+/** A post's line, faint, on one line, its icon in the words' size and colour; after who wrote it, where that's to be told. */
 @Composable
-private fun PostLine(line: Line) {
+private fun PostLine(line: Line, by: String? = null) {
+    val muted = Parfait.colors.muted
     val faint = Parfait.colors.faint
     val icon = line.icon
     Text(
         buildAnnotatedString {
+            if (by != null) withStyle(SpanStyle(color = muted, fontWeight = FontWeight.Medium)) { append("$by ") }
             if (icon != null) {
                 appendInlineContent("icon", line.iconAlt)
                 append(" ")
