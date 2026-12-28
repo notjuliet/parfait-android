@@ -331,7 +331,7 @@ private fun Choice(name: String, on: Boolean, pick: () -> Unit) {
 }
 /** A draft as the list of them calls it, as the web and the iOS app do: its words, on a line, or that it has none yet. */
 private fun draftTitle(draft: Draft): String = draft.text.replace(Regex("\\s+"), " ").trim().ifEmpty {
-    if (draft.images.isEmpty() && draft.video == null && draft.gif == null && draft.elsewhere == null) "No words yet" else "No words yet, only media"
+    if (draft.hasMedia || draft.elsewhere != null) "No words yet, only media" else if (draft.keptLink != null) "No words yet, only a link" else "No words yet"
 }
 
 /**
@@ -364,7 +364,7 @@ private fun DraftLine(draft: Draft, posts: Int) {
         }
         Text(Ago.short(draft.updatedAt, Instant.now()), style = style, color = colors.faint, maxLines = 1)
         // Written elsewhere with pictures, which stayed on that device.
-        if (draft.elsewhere != null && draft.images.isEmpty() && draft.video == null && draft.gif == null) {
+        if (draft.leavesPictures) {
             dot()
             Text("Pictures on another device", Modifier.weight(1f, fill = false), style = style, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

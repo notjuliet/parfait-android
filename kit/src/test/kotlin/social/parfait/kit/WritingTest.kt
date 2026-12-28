@@ -78,6 +78,70 @@ class EditingTest {
     }
 }
 
+class LinkCardDraftTest {
+    private val page = Draft.Linked("https://a.test/x", LinkCard.address("https://a.test/x"))
+
+    private fun draft(text: String, link: Draft.Linked?) = DraftList().apply {
+        start("d", "did:plc:me")
+        write(text, "d")
+        update("d") { it.copy(link = link) }
+    }
+
+    @Test
+    fun aCardStaysWithItsLinkTakenOutOfTheWords() {
+        val list = draft("look https://a.test/x", page)
+        assertNull(list["d"]?.keptLink)
+        list.write("look", "d")
+        assertEquals("https://a.test/x", list["d"]?.keptLink)
+        // Alone, it's enough to keep, and to send.
+        list.write("", "d")
+        assertTrue(list.worthKeeping("d") && list.canSend("d"))
+        // Still there with the app closed and opened again.
+        val kept = ParfaitJson.decodeFromString(DraftList.serializer(), ParfaitJson.encodeToString(DraftList.serializer(), list))
+        assertEquals(page, kept["d"]?.link)
+        list.update("d") { it.copy(link = null) }
+        assertFalse(list.worthKeeping("d"))
+    }
+
+    @Test
+    fun oneBackspaceAtALinksEndIsToldFromOthers() {
+        fun after(was: String, caret: Int): String? {
+            val now = was.removeRange(caret - 1, caret)
+            return Compose.linkErased(was, now, caret)?.let { now.removeRange(it.start, it.end) }
+        }
+        assertEquals("look ", after("look https://a.test/x", 21))
+        assertEquals("", after("https://a.test/x", 16))
+        assertEquals("a b", after("a https://a.test/x b", 18))
+        assertEquals("(", after("(https://a.test/x", 17))
+        // Further in, after it, or with more than a letter gone.
+        assertNull(after("look https://a.test/x", 20))
+        assertNull(after("look https://a.test/x ", 22))
+        assertNull(Compose.linkErased("look https://a.test/x", "look https://a.test", 21))
+        assertNull(Compose.linkErased("look", "look", 0))
+    }
+
+    @Test
+    fun whatGoesOutChangesWithAKeptLinkNotWithItsCardRead() {
+        fun holding(text: String, link: Draft.Linked?) = draft(text, link)["d"]?.copy(updatedAt = Instant.EPOCH)?.holding
+        assertEquals(holding("look https://a.test/x", null), holding("look https://a.test/x", page))
+        assertTrue(holding("look", page) != holding("look", null))
+        assertEquals(holding("look", Draft.Linked(page.uri)), holding("look", page))
+    }
+
+    @Test
+    fun splitALinksCardGoesWithItsLink() {
+        val long = "A sentence here. ".repeat(25)
+        // Its link goes to a later post, which makes the card.
+        val list = draft(long + "https://a.test/x", page)
+        assertTrue(list.split("d") && list["d"]?.link == null)
+        // Left in the first, or taken out before, it's the first's.
+        val first = draft("https://a.test/x $long", page)
+        assertTrue(first.split("d") && first["d"]?.link == page)
+        val out = draft(long, page)
+        assertTrue(out.split("d") && out["d"]?.link == page)
+    }
+}
+
 class ThreadDraftTest {
     @Test
     fun aThreadIsItsFirstPostAndThoseAfter() {
@@ -200,6 +264,40 @@ class DraftSyncTest {
         assertTrue(made[0].remoteId == "r1" && made[0].elsewhere != null && made[0].interaction?.quotes == false)
         assertFalse(list.changedHere("new", device))
         assertTrue(outcome.push.isEmpty())
+    }
+
+    @Test
+    fun aLinksCardKeptWithoutItsLinkGoesThereAndComesBack() {
+        fun arriving(id: String, text: String, uri: String, seconds: Long) = DraftSync.View.read(
+            ParfaitJson.parseToJsonElement(
+                """{ "id": "$id", "createdAt": "2026-11-28T10:00:00Z", "updatedAt": "${Instant.ofEpochSecond(seconds)}",
+                  "draft": { "posts": [ { "text": "$text", "embedExternals": [ { "uri": "$uri" } ] } ] } }"""
+            ) as JsonObject
+        )
+        val list = DraftList()
+        list.start("d", me)
+        list.write("look https://a.test/x", "d")
+        list.update("d") { it.copy(link = Draft.Linked("https://a.test/x")) }
+        // In the words, it's found there.
+        assertFalse("embedExternals" in DraftSync.fingerprint(DraftSync.remote("d", list, device))!!)
+        list.write("look", "d")
+        assertTrue("embedExternals" in DraftSync.fingerprint(DraftSync.remote("d", list, device))!!)
+
+        // One from Bluesky's app: a link, not pictures left on another device.
+        list.merge(listOf(arriving("r1", "see", "https://a.test/y", 1_000)), me, emptySet(), device, newId = { "new" })
+        assertEquals("https://a.test/y", list["new"]?.link?.uri)
+        assertNull(list["new"]?.elsewhere)
+        assertFalse(list.changedHere("new", device))
+        // Its card, once read, stays through a change of its words there.
+        val card = Draft.Linked("https://a.test/y", LinkCard.address("https://a.test/y"))
+        list.update("new") { it.copy(link = card) }
+        assertFalse(list.changedHere("new", device))
+        list.merge(listOf(arriving("r1", "see this", "https://a.test/y", 2_000)), me, emptySet(), device)
+        assertTrue(list["new"]?.text == "see this" && list["new"]?.link == card)
+        // A GIF, kept there the same way, is still one.
+        val gif = "https://static.klipy.com/a/b.gif?hh=100&ww=200"
+        list.merge(listOf(arriving("r2", "", gif, 1_000)), me, emptySet(), device, newId = { "gif" })
+        assertTrue(list["gif"]?.link == null && list["gif"]?.elsewhere != null)
     }
 
     @Test

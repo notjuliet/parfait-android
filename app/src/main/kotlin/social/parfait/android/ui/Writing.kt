@@ -182,21 +182,22 @@ private val untracking = InputTransformation {
     selection = TextRange(caret)
 }
 
-/**
- * A link to a picture just put in by itself, from the clipboard or a keyboard's own: not one typed out, nor put in the
- * middle of a line, where it's meant as a link.
- */
+/** Words just put in at once, from the clipboard or a keyboard's own, and where: not typed out. */
 @OptIn(ExperimentalFoundationApi::class)
-private fun TextFieldBuffer.pictureLinkPut(): String? {
+private fun TextFieldBuffer.putAtOnce(): Pair<Span, String>? {
     if (changes.changeCount != 1) return null
     val place = changes.getRange(0).let { Span(it.start, it.end) }
-    val text = toString()
-    val put = text.substring(place.start, place.end)
+    val put = toString().substring(place.start, place.end)
+    if (put.length <= 1) return null
     // Typed on, by a keyboard that puts the whole word in again each time.
     val was = originalText.substring(changes.getOriginalRange(0).start, changes.getOriginalRange(0).end)
     if (was.isNotEmpty() && put.startsWith(was)) return null
-    return PictureLink.of(put)?.takeUnless { PictureLink.isAmidWords(place, text) }
+    return place to put
 }
+
+/** A link to a picture put in by itself: not in the middle of a line, where it's meant as a link. */
+private fun TextFieldBuffer.pictureLink(put: Pair<Span, String>): String? =
+    PictureLink.of(put.second)?.takeUnless { PictureLink.isAmidWords(put.first, toString()) }
 
 /** How a post being written is shown: its marks as the web and the iOS app show them, the words themselves unchanged. */
 @Composable
@@ -515,7 +516,12 @@ private fun PartEditor(
     val marks = rememberMarks()
     var fieldLayout by remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
     val putting = remember(writer, part.id) {
-        InputTransformation { pictureLinkPut()?.let { writer.takeLink(part.id, it) } }.then(untracking)
+        InputTransformation {
+            val put = putAtOnce()
+            put?.let(::pictureLink)?.let { writer.takeLink(part.id, it) }
+            put?.let { (_, words) -> writer.tookLinks(Trackers.untracked(words)) }
+            writer.erases(part.id, originalText.toString(), toString(), originalSelection.end)?.let { replace(it.start, it.end, "") }
+        }.then(untracking)
     }
     val times = remember(text) { Compose.marks(text).filter { it.second == Compose.Mark.TIME }.map { it.first } }
     // A post only just added: its field made.
@@ -529,7 +535,7 @@ private fun PartEditor(
         if (waiting) return@LaunchedEffect
         delay(600)
         // Another link than the one it was said not to go with, or none: that's over. Just come back to, it's the same one.
-        val was = writer.found[part.id]?.link
+        val was = writer.found(part)?.link
         if (was != null && was != link && part.noCard) writer.model.changeDrafts { update(part.id) { it.copy(noCard = false) } }
         writer.lookUp(part.id, link)
     }
@@ -626,7 +632,7 @@ private fun PartEditor(
             if (index == 0) part.quote?.let { QuotedDraft(it.name, it.handle, it.avatar, it.text) }
             // Its first link's card, or the post it links to, quoted: each with a way not to, as the web and the iOS app have it.
             val bare = part.images.isEmpty() && part.video == null && part.gif == null
-            when (val seen = writer.found[part.id]) {
+            when (val seen = writer.found(part)) {
                 // Its author has quotes off: its link stays a link, said where its quote would be, as on the web and the iOS app.
                 is Writer.Found.Quote -> if ((index > 0 || part.quote == null) && seen.post.viewer?.embeddingDisabled == true) {
                     Row(Modifier.heightIn(min = 28.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -634,19 +640,19 @@ private fun PartEditor(
                         Text("  Quotes are off, kept as a link", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                     }
                 } else if ((index > 0 || part.quote == null) && !part.noCard) {
-                    Removable({ writer.model.changeDrafts { update(part.id) { it.copy(noCard = true) } } }, "Don't quote it") {
+                    Removable({ writer.removeCard(part.id) }, "Don't quote it") {
                         QuotedDraft(seen.post)
                     }
                 }
                 is Writer.Found.Card -> if (!part.noCard && bare) {
-                    Removable({ writer.model.changeDrafts { update(part.id) { it.copy(noCard = true) } } }, "Remove link card") { CardDraft(seen.card) }
+                    Removable({ writer.removeCard(part.id) }, "Remove link card") { CardDraft(seen.card) }
                 }
                 is Writer.Found.Nothing, null -> Unit
             }
             // Taken off while its link's still here: a way to have it back.
-            if (part.noCard && bare && writer.found[part.id].let { it != null && it !is Writer.Found.Nothing } && (index > 0 || part.quote == null)) {
+            if (part.noCard && bare && writer.found(part).let { it != null && it !is Writer.Found.Nothing } && (index > 0 || part.quote == null)) {
                 Row(
-                    Modifier.clip(RoundedCornerShape(10.dp)).clickable { writer.model.changeDrafts { update(part.id) { it.copy(noCard = false) } } }
+                    Modifier.clip(RoundedCornerShape(10.dp)).clickable { writer.restoreCard(part.id) }
                         .heightIn(min = 32.dp).padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

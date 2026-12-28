@@ -83,7 +83,8 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
     sealed interface Found {
         val link: String
 
-        data class Card(val card: LinkCard, override val link: String) : Found
+        /** `read`, or only its address: a page that couldn't be, its link no longer in the words to say so. */
+        data class Card(val card: LinkCard, override val link: String, val read: Boolean = true) : Found
 
         data class Quote(val post: PostView, override val link: String) : Found
 
@@ -105,7 +106,10 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         typingOn++
     }
 
-    val found = mutableStateMapOf<String, Found>()
+    private val found = mutableStateMapOf<String, Found>()
+
+    /** Links put in at once, as written: one backspace takes one out whole (see [erases]). */
+    private val put = mutableSetOf<String>()
 
     /** How far each post's video has got on its way to Bluesky. */
     val uploading = mutableStateMapOf<String, Float>()
@@ -566,28 +570,95 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
 
     fun setGif(part: String, gif: Draft.Gif?) = model.changeDrafts { update(part) { it.copy(gif = gif) } }
 
-    /** Looks up what a post's first link is: a Bluesky post, quoted as Bluesky's composer quotes one; or a page's card. */
-    suspend fun lookUp(part: String, link: String?) {
+    /** What a post's link was found to be: its card as it was kept with the draft, till it's looked up. */
+    fun found(part: Draft): Found? = found[part.id] ?: part.link?.let { link -> link.card?.let { Found.Card(it, link.uri) } }
+
+    /**
+     * Looks up what a post's first link is, `written` in its words: a Bluesky post, quoted as Bluesky's composer quotes one;
+     * or a page's card. With none left there, the one it's kept for since: once there, a card or a quote stays with its link
+     * taken out, as on the web, till another link's is there to take its place.
+     */
+    suspend fun lookUp(part: String, written: String?) {
+        val draft = draft(part) ?: return
+        val link = written ?: draft.link?.uri
         if (link == null) {
             found.remove(part)
             return
         }
+        val seen = found(draft)
         // One that couldn't be read is tried again.
-        found[part]?.let { if (it.link == link && it !is Found.Nothing) return }
-        val post = LinkCard.postLink(link)?.let { (actor, key) ->
-            quietly { account.client.posts(listOf("at://${account.client.didOf(actor)}/app.bsky.feed.post/$key")).firstOrNull() }
+        if (seen == null || seen.link != link || seen is Found.Nothing || seen is Found.Card && !seen.read) {
+            val post = LinkCard.postLink(link)?.let { (actor, key) ->
+                quietly { account.client.posts(listOf("at://${account.client.didOf(actor)}/app.bsky.feed.post/$key")).firstOrNull() }
+            }
+            found[part] = when {
+                post != null -> Found.Quote(post, link)
+                else -> LinkCard.fetch(link)?.let { Found.Card(it, link) }
+                    // Not in the words, it'd go without it and nothing said: its address, then.
+                    ?: if (written == null) Found.Card(LinkCard.address(link), link, read = false)
+                    else seen?.takeIf { it.link == draft.link?.uri && it.link != link } ?: Found.Nothing(link)
+            }
+        } else {
+            found[part] = seen
         }
-        found[part] = if (post != null) Found.Quote(post, link) else LinkCard.fetch(link)?.let { Found.Card(it, link) } ?: Found.Nothing(link)
+        hold(part)
+    }
+
+    /** Keeps what a post's link was found to be with its draft, for once it's no longer in the words. */
+    private fun hold(part: String) {
+        val draft = draft(part)?.takeIf { !it.noCard } ?: return
+        val link = when (val seen = found[part]) {
+            is Found.Card -> Draft.Linked(seen.link, seen.card.takeIf { seen.read })
+            // Nothing to keep of a post that isn't quoted, its link staying a link.
+            is Found.Quote -> Draft.Linked(seen.link).takeIf { draft.quote == null && seen.post.viewer?.embeddingDisabled != true }
+            is Found.Nothing, null -> null
+        }
+        if (link != draft.link) model.changeDrafts { update(part) { it.copy(link = link) } }
+    }
+
+    /** Takes a post's card off, or what it quotes by its link: not made again for a link still in its words. */
+    fun removeCard(part: String) {
+        keep()
+        val written = Compose.firstLink(text(part))
+        if (found[part]?.link != written) found.remove(part)
+        model.changeDrafts { update(part) { it.copy(noCard = written != null, link = null) } }
+    }
+
+    fun restoreCard(part: String) {
+        model.changeDrafts { update(part) { it.copy(noCard = false) } }
+        hold(part)
+    }
+
+    /** Links just put in at once, pasted most likely, remembered as they're written. */
+    fun tookLinks(words: String) {
+        put += Compose.linksIn(words).map { words.substring(it.start, it.end) }
     }
 
     /**
-     * What a post's first link is, as it goes out: looked up now if it hasn't been since it was typed, or pasted and sent at
-     * once. None once it's been said not to go with a card.
+     * The rest of a link one backspace has just started on, to go with it: one put in at once, its card there to stay (or the
+     * post it quotes). One typed out, or being changed further in, goes a letter at a time.
+     */
+    fun erases(part: String, was: String, now: String, caret: Int): Span? {
+        val draft = draft(part)?.takeIf { !it.noCard } ?: return null
+        val shown = when (val seen = found(draft)) {
+            is Found.Card -> !draft.hasMedia
+            is Found.Quote -> draft.quote == null && seen.post.viewer?.embeddingDisabled != true
+            is Found.Nothing, null -> false
+        }
+        val span = Compose.linkErased(was, now, caret)?.takeIf { shown } ?: return null
+        return span.takeIf { was.substring(it.start, caret) in put && Compose.firstLink(was.substring(it.start, caret)) == found(draft)?.link }
+    }
+
+    /**
+     * What a post's link is, as it goes out: looked up now if it hasn't been since it was typed, or pasted and sent at once.
+     * None once it's been said not to go with a card.
      */
     private suspend fun linked(part: Draft): Found? {
         if (part.noCard) return null
-        val link = Compose.firstLink(part.text) ?: return null
-        if (found[part.id]?.link != link) lookUp(part.id, link)
+        val written = Compose.firstLink(part.text)
+        val link = written ?: part.link?.uri ?: return null
+        val seen = found[part.id]
+        if (seen?.link != link || seen is Found.Card && !seen.read) lookUp(part.id, written)
         return found[part.id]
     }
 

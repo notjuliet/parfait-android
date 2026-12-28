@@ -54,7 +54,7 @@ data class MediaTile(
         }
 
         /** The shape of a GIF as Bluesky's GIF picker shares one, if a link is one: a .gif at Klipy or Tenor, its size in the address. */
-        private fun gifSize(uri: String): Double? {
+        internal fun gifSize(uri: String): Double? {
             val url = uri.toHttpUrlOrNull() ?: return null
             if (url.host !in setOf("static.klipy.com", "media.tenor.com") || !url.encodedPath.endsWith(".gif")) return null
             val width = url.queryParameter("ww")?.toDoubleOrNull() ?: return null

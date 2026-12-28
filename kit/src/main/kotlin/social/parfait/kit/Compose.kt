@@ -187,6 +187,20 @@ object Compose {
         return all.minByOrNull { it.first.start }?.second
     }
 
+    /** Where the links written out in some text are. */
+    fun linksIn(text: String): List<Span> = Written.links(text).map { Span(it.start, it.end) }
+
+    /**
+     * What's left of a link whose last letter one backspace has just taken, the caret at its end till then: to go too, and a
+     * space with it from between two words. Nothing if that isn't what changed.
+     */
+    fun linkErased(was: String, now: String, caret: Int): Span? {
+        if (caret !in 1..was.length || now.length != was.length - 1 || now != was.removeRange(caret - 1, caret)) return null
+        val link = linksIn(was).firstOrNull { it.end == caret } ?: return null
+        val whole = PictureLink.span(was.substring(link.start, link.end), link.start, was)
+        return Span(link.start, whole.end - 1)
+    }
+
     /**
      * Some text as it's sent, and its mentions, links and tags as Bluesky stores them, in order and not
      * overlapping: markdown links as their words, linked; and its formatting as facets of parfait's own over the
@@ -652,8 +666,12 @@ private suspend fun XrpcClient.write(records: List<Pair<JsonObject, PostInteract
 }
 
 /** What a link adds to a post: its page's card, as Bluesky's own card service reads it. */
-data class LinkCard(val uri: String, val title: String, val description: String, val image: String?) {
+@Serializable
+data class LinkCard(val uri: String, val title: String, val description: String, val image: String? = null) {
     companion object {
+        /** A page that says nothing of itself, or can't be read: only its address. */
+        fun address(uri: String) = LinkCard(uri, uri.toHttpUrlOrNull()?.host?.removePrefix("www.") ?: uri, "")
+
         /**
          * A link to a Bluesky post, on bsky.app, another client or parfait: its author and the post's key. A link
          * like that quotes the post, as Bluesky's composer has it, rather than getting a card. Only where it would open
@@ -670,7 +688,7 @@ data class LinkCard(val uri: String, val title: String, val description: String,
 
         /** Reads a page's card. Nothing if the page can't be read. */
         suspend fun fetch(uri: String, http: OkHttpClient = Http.client): LinkCard? {
-            val link = uri.toHttpUrlOrNull() ?: return null
+            if (uri.toHttpUrlOrNull() == null) return null
             val service = "https://cardyb.bsky.app/v1/extract".toHttpUrlOrNull()!!.newBuilder().addQueryParameter("url", uri).build()
             val answer = quietly { http.send(Request.Builder().url(service).build()) } ?: return null
             if (answer.status != 200) return null
@@ -679,8 +697,7 @@ data class LinkCard(val uri: String, val title: String, val description: String,
             if (page.str("error") != null && title.isEmpty()) return null
             return LinkCard(
                 uri = uri,
-                // A page that says nothing of itself is still its address.
-                title = title.ifEmpty { link.host.removePrefix("www.") },
+                title = title.ifEmpty { address(uri).title },
                 description = page.str("description") ?: "",
                 image = page.str("image")?.takeIf { it.isNotEmpty() },
             )
