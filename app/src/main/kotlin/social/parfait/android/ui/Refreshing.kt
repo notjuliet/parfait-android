@@ -139,12 +139,15 @@ val LocalFarDown = staticCompositionLocalOf { FarDown() }
 @Composable
 fun TakesToTop(scrolled: Scrolled, again: (wasAtTop: Boolean) -> Unit = {}) {
     val ask = LocalToTop.current
+    val row = LocalRowAway.current
     var seen by remember { mutableIntStateOf(ask.count) }
     LaunchedEffect(ask) {
         if (ask.count == seen) return@LaunchedEffect
         seen = ask.count
         if (!ask.mine) return@LaunchedEffect
         val atTop = scrolled.atTop
+        // Up again, if not by a finger.
+        row?.back()
         if (!atTop) scrolled.toTop()
         again(atTop)
     }
