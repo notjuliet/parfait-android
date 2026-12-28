@@ -76,9 +76,6 @@ object Accent {
         }
         return made.hex
     }
-
-    /** The hue a colour has, as the accent takes it: Android's own accent, say. */
-    fun hueOf(rgb: Int): Double = Oklch.of(rgb and 0xFFFFFF).h
 }
 
 /**

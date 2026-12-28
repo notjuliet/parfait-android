@@ -20,7 +20,6 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import social.parfait.android.ui.ParfaitRoot
 import social.parfait.android.ui.ParfaitTheme
-import social.parfait.kit.Accent
 import social.parfait.kit.Links
 
 /** The app, kept for as long as it runs: who's signed in, and their tabs. */
@@ -87,15 +86,9 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            // The accent: its hue as chosen here, or Android's own.
-            val accent = if (model.systemAccent && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Accent.hueOf(getColor(android.R.color.system_accent1_500))
-            } else {
-                model.accentHue
-            }
-            // The paper and greys lean toward it too, once a slide of it is let go.
-            val greys = if (model.systemAccent) accent else model.greysHue
-            ParfaitTheme(dark, accent, greys) {
+            // The accent's hue as chosen here, the paper and greys leaning toward it once a slide of it is let go; or all of them
+            // the phone's own.
+            ParfaitTheme(dark, model.accentHue, model.greysHue, system = model.systemColours) {
                 ParfaitRoot(model)
             }
         }

@@ -1,5 +1,6 @@
 package social.parfait.android.ui
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
@@ -51,6 +52,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -79,6 +82,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEvent
@@ -94,6 +98,7 @@ import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -144,6 +149,8 @@ data class Palette(
     /** The same in words and signs, which hold their contrast on what floats too: an error, something that can't be undone. */
     val liveInk: Color,
     val code: Code,
+    /** What's drawn on the gold: a switch's thumb. */
+    val onGold: Color = Color.White,
 ) {
     /** Whether it's the dark palette, the accent's hue whatever it is. */
     val dark: Boolean get() = paper.luminance() < 0.5f
@@ -175,6 +182,27 @@ data class Palette(
     )
 
     companion object {
+        /**
+         * The phone's own colours, whole, as Android's apps take them: its surfaces for the paper and what's raised off it, its
+         * words' for the ink and greys, and its first colour where parfait has its gold. Reds and code keep their meaning.
+         */
+        fun system(from: ColorScheme, dark: Boolean): Palette = (if (dark) Dark else Light).let { own ->
+            // What floats a step further off the page than what's raised; on light, both a step nearer it, as Android's menus and
+            // bars are: a vivid wallpaper's would be heavy.
+            val raised = if (dark) from.surfaceContainer else from.surfaceContainerLow
+            val lifted = if (dark) from.surfaceContainerHigh else from.surfaceContainer
+            // Android's outline, made stronger only as far as small words need to be read, on the page and on what floats:
+            // how dark it is differs from one Android, and one wallpaper, to the next.
+            val faint = (0..10).map { lerp(from.outline, from.onSurfaceVariant, it / 10f) }
+                .firstOrNull { it.contrastOn(from.surface) >= 4.6f && it.contrastOn(lifted) >= 4f } ?: from.onSurfaceVariant
+            own.copy(
+                paper = from.surface, raised = raised, ink = from.onSurface, muted = from.onSurfaceVariant, faint = faint,
+                line = from.surfaceContainerHighest, lifted = lifted, gold = from.primary, goldInk = from.primary,
+                bubble = from.secondaryContainer, liveInk = from.error, onGold = from.onPrimary,
+                code = own.code.copy(ground = if (dark) from.surfaceContainerLowest else from.surfaceContainer, comment = faint),
+            )
+        }
+
         val Light = Palette(
             paper = Color(0xFFFDFCFA), raised = Color(0xFFF5F4F1), ink = Color(0xFF151411),
             muted = Color(0xFF5D5A56), faint = Color(0xFF77746F), line = Color(0xFFE4E3DF), edge = Color(0x12000000),
@@ -194,6 +222,12 @@ data class Palette(
             ),
         )
     }
+}
+
+/** How well it's told from what it's on, from 1, not at all, to 21: small words need 4.5. */
+private fun Color.contrastOn(ground: Color): Float {
+    val (light, dark) = listOf(luminance(), ground.luminance()).sortedDescending()
+    return (light + 0.05f) / (dark + 0.05f)
 }
 
 private val LocalPalette = staticCompositionLocalOf { Palette.Light }
@@ -262,21 +296,43 @@ val Typography.openPost: TextStyle get() = bodyLarge.copy(fontSize = 19.sp, line
 /**
  * Material 3, in parfait's colours: paper, ink and gold, in the phone's light or dark. Its expressive motion, as Android's
  * own apps move now: menus, sheets, switches, chips and buttons settle on springs, a little lively, as the iOS app's do.
+ * Or in the phone's own colours (`system`), from Android 12, which has them.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun ParfaitTheme(dark: Boolean = isSystemInDarkTheme(), accent: Double = Accent.GOLD, greys: Double = accent, content: @Composable () -> Unit) {
-    val palette = remember(dark, accent, greys) { (if (dark) Palette.Dark else Palette.Light).accented(accent, greys) }
-    CompositionLocalProvider(LocalPalette provides palette, LocalHues provides (accent to greys)) {
-        MaterialExpressiveTheme(colorScheme = scheme(palette, dark), motionScheme = MotionScheme.expressive(), shapes = shapes, typography = type, content = content)
+fun ParfaitTheme(
+    dark: Boolean = isSystemInDarkTheme(), accent: Double = Accent.GOLD, greys: Double = accent, system: Boolean = false, content: @Composable () -> Unit,
+) {
+    val tones = Tones(accent, greys, system)
+    val (palette, scheme) = tones.colours(dark)
+    CompositionLocalProvider(LocalPalette provides palette, LocalTones provides tones) {
+        MaterialExpressiveTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive(), shapes = shapes, typography = type, content = content)
     }
 }
 
 /** Material's shapes, its fields as round as parfait's buttons and cards rather than nearly square. */
 private val shapes = Shapes(extraSmall = RoundedCornerShape(14.dp))
 
-/** The accent's hue and the greys', as the theme was given them: for a part of the screen in the other palette. */
-private val LocalHues = staticCompositionLocalOf { Accent.GOLD to Accent.GOLD }
+/** What the theme's colours are made from: the accent's hue and the greys', or the phone's own. */
+private data class Tones(val accent: Double = Accent.GOLD, val greys: Double = Accent.GOLD, val system: Boolean = false) {
+    /** parfait's palette in them, light or dark, and Material's roles to go with it. */
+    @Composable
+    fun colours(dark: Boolean): Pair<Palette, ColorScheme> {
+        val context = LocalContext.current
+        return remember(this, dark, context) {
+            if (system && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // No tint laid over what's raised: its own surface says so already.
+                val own = (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).let { it.copy(surfaceTint = it.surface) }
+                Palette.system(own, dark) to own
+            } else {
+                (if (dark) Palette.Dark else Palette.Light).accented(accent, greys).let { it to scheme(it, dark) }
+            }
+        }
+    }
+}
+
+/** What the theme was given: for a part of the screen in the other palette. */
+private val LocalTones = staticCompositionLocalOf { Tones() }
 
 /**
  * In the dark palette whatever the app's in, its accent kept: for what's over a picture or video on black, as the iOS
@@ -285,10 +341,9 @@ private val LocalHues = staticCompositionLocalOf { Accent.GOLD to Accent.GOLD }
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OnDark(content: @Composable () -> Unit) {
-    val (accent, greys) = LocalHues.current
-    val palette = remember(accent, greys) { Palette.Dark.accented(accent, greys) }
+    val (palette, scheme) = LocalTones.current.colours(dark = true)
     CompositionLocalProvider(LocalPalette provides palette) {
-        MaterialExpressiveTheme(colorScheme = scheme(palette, true), motionScheme = MotionScheme.expressive(), typography = type, content = content)
+        MaterialExpressiveTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive(), typography = type, content = content)
     }
 }
 

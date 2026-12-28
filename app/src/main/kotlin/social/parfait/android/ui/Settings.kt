@@ -448,7 +448,7 @@ fun Toggle(title: String, on: Boolean, enabled: Boolean = true, change: (Boolean
         // The row's to tap, as one: the switch shows it.
         Switch(
             on, null, enabled = enabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = colors.gold, checkedThumbColor = Color.White),
+            colors = SwitchDefaults.colors(checkedTrackColor = colors.gold, checkedThumbColor = colors.onGold),
         )
     }
 }
@@ -476,9 +476,9 @@ private fun Appearance(model: AppModel) {
     // As the iOS app has it: one group, each a row of its own.
     SettingsGroup {
         SegmentedChoice("Theme", null, listOf(Theme.SYSTEM to "System", Theme.LIGHT to "Light", Theme.DARK to "Dark"), model.theme) { model.chooseTheme(it) }
-        // Android's own, from 12: the hue of the phone's colours, the rest parfait's paper and ink.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Toggle("Use system accent colour", model.systemAccent) { model.chooseSystemAccent(it) }
-        if (!model.systemAccent) AccentHue(model)
+        // The phone's own, from Android 12, the whole of them, as Android's apps take them.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Toggle("Use system colours", model.systemColours) { model.chooseSystemColours(it) }
+        if (!model.systemColours) AccentHue(model)
         Toggle("Autoplay videos and GIFs", model.autoplay) { model.chooseAutoplay(it) }
         Toggle("Left-handed", model.leftHanded) { model.chooseLeftHanded(it) }
     }

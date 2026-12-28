@@ -313,7 +313,7 @@ fun GatesPicker(chosen: PostInteraction, account: AccountContext, close: () -> U
                 MenuLine(Modifier.padding(vertical = 8.dp))
                 Row(Modifier.toggleable(quotes, role = Role.Switch) { quotes = it }, verticalAlignment = Alignment.CenterVertically) {
                     Text("Allow quotes", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = colors.ink)
-                    Switch(quotes, null, colors = SwitchDefaults.colors(checkedTrackColor = colors.gold, checkedThumbColor = Color.White))
+                    Switch(quotes, null, colors = SwitchDefaults.colors(checkedTrackColor = colors.gold, checkedThumbColor = colors.onGold))
                 }
             }
         },

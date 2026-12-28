@@ -310,13 +310,13 @@ class AppModel(private val context: Context) {
         greysHue = accentHue
     }
 
-    /** Whether the accent follows Android's own, from Android 12: the hue of the phone's colours, from its wallpaper or style. */
-    var systemAccent by mutableStateOf(keeping.get(SYSTEM_ACCENT_KEY) == "true")
+    /** Whether it's in the phone's own colours, from Android 12, from its wallpaper or style, rather than parfait's. */
+    var systemColours by mutableStateOf(keeping.get(SYSTEM_COLOURS_KEY) == "true")
         private set
 
-    fun chooseSystemAccent(on: Boolean) {
-        systemAccent = on
-        keeping.set(SYSTEM_ACCENT_KEY, on.toString())
+    fun chooseSystemColours(on: Boolean) {
+        systemColours = on
+        keeping.set(SYSTEM_COLOURS_KEY, on.toString())
     }
 
     /** Whether the app's laid out for a left hand: the round buttons and the new post's at the left. Kept on this phone. */
@@ -1093,7 +1093,8 @@ class AppModel(private val context: Context) {
         private const val THEME_KEY = "theme"
         private const val AUTOPLAY_KEY = "autoplay"
         private const val ACCENT_KEY = "accentHue"
-        private const val SYSTEM_ACCENT_KEY = "systemAccent"
+        /** By its first name, as it's kept on phones that chose it. */
+        private const val SYSTEM_COLOURS_KEY = "systemAccent"
         private const val LEFT_HANDED_KEY = "leftHanded"
         private const val MOST_RECENT = 6
         private const val MOST_PEOPLE = 10

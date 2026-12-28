@@ -45,13 +45,6 @@ class AccentTest {
     }
 
     @Test
-    fun aColoursHueIsReadOffItWhateverItsAlpha() {
-        // The light gold leans warmer than the slider's gold, honey; the dark one a little cooler.
-        assertEquals(75.2, Accent.hueOf(0xFFE79D00.toInt()), 0.1)
-        assertEquals(88.3, Accent.hueOf(0xDFB956), 0.1)
-    }
-
-    @Test
     fun greysLeanTowardTheHueAsTheyDoTowardTheGold() {
         // At gold, exactly as tuned.
         assertEquals(0x131311, Accent.turned(0x131311, Accent.GOLD))
