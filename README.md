@@ -37,12 +37,15 @@ adb reverse tcp:2470 tcp:2470
 ## Releasing
 
 ```sh
-./gradlew deploy          # tests, builds and sends a release to Google Play's closed test
+./gradlew deploy          # tests, builds and sends a release to Google Play's closed test, then puts it on GitHub
 ./gradlew deploy -Pdry    # only checks it could
+./gradlew sendToPlay      # Google Play alone
+./gradlew putOnGitHub     # GitHub alone, with what Google Play has
 ```
 
 A release's version code is the minutes since 2026 began, so it never needs raising. Google looks it over
-before testers get it.
+before testers get it. On GitHub it's there at once, for [Obtainium](https://obtainium.imranr.dev): the APK Google
+signed, so a phone can go from one to the other. Push first: a release is tagged with the commit it's from.
 
 It's signed with the upload key named in `keystore.properties`, kept out of the repo:
 
@@ -55,3 +58,7 @@ keyPassword=…
 
 And sent as a Google Cloud service account allowed to release to testing tracks, whose JSON key is
 `play-service-account.json` beside the upload key (or `playKey=/path/to/key.json` above).
+
+GitHub takes it with an access token for that repository alone (Contents: read and write), in `github-token`
+beside the upload key. Automatic protection has to be off in Play Console (App integrity), or the APK only
+opens where Play installed it; one like that isn't put there.
