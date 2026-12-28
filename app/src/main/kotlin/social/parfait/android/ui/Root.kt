@@ -1308,7 +1308,8 @@ private fun TabSign(tab: Tab?) {
     Icon(sign, null, Modifier.size(20.dp), tint = colors.ink)
 }
 
-/** How long after the arrow's left the bar's pill a tap on the picture, now where it was, is taken for one meant for it. */
+/** How wide the way back or up on the bar's pill is to be tapped in; and how long after it's gone a tap there is taken for one meant for it. */
+private const val ARROW_WIDTH = 44
 private const val ARROW_GRACE_MS = 500L
 
 /** How the bar's pill moves as the way back comes and goes: a quick spring that settles without a bounce. */
@@ -1319,7 +1320,8 @@ private val BAR_SPRING_DP = spring<Dp>(dampingRatio = 0.85f, stiffness = Spring.
 /**
  * At the bottom, where a thumb reaches, floating over the page as it fades out under it: the tab in front, by name, on
  * a pill. Tapped, it opens all the tabs and the accounts with them; swiped along, it steps to the next one. On it, the
- * way back, and the account's picture: its profile, or held, the accounts. Beside it, a new post; for a guest, signing in.
+ * account's picture: its profile, or held, the accounts; and after that, the way back, or up, when there's one. Beside it, a
+ * new post; for a guest, signing in.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1354,9 +1356,12 @@ private fun Bar(
     val canGoBack = tab != null && (tab.path.isNotEmpty() || tab.place != null)
     // Nowhere back to, and well down the page: the way back up, where back would be, as the iOS app has it.
     val farUp = tab != null && !canGoBack && tab.current.id in LocalFarDown.current.pages
-    // When that arrow last left the pill: the picture slides into its place, where a tap meant for it can still come.
+    // When that arrow last left the pill: the name slides into its place, where a tap meant for it can still come.
     val arrowLeft = remember { longArrayOf(0L) }
     if (canGoBack || farUp) DisposableEffect(Unit) { onDispose { arrowLeft[0] = SystemClock.uptimeMillis() } }
+    // Where the last touch on the pill was, along it.
+    val touched = remember { floatArrayOf(0f) }
+    val arrowEnd = with(LocalDensity.current) { ((if (alone) 4 else 44) + ARROW_WIDTH).dp.toPx() }
     Row(
         Modifier
             .fillMaxWidth()
@@ -1398,7 +1403,14 @@ private fun Bar(
                 .then(motion.pill)
                 // Not giving as a whole when pressed: the way back and your picture in it are buttons of their own.
                 .lifted(CircleShape)
-                .combinedClickable(onClickLabel = "Show tabs", onClick = openTabs, onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() })
+                .pointerInput(Unit) {
+                    awaitEachGesture { touched[0] = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position.x }
+                }
+                .combinedClickable(
+                    // Nothing for a tap where the arrow was, too soon after it's gone.
+                    onClickLabel = "Show tabs", onClick = { if (touched[0] > arrowEnd || SystemClock.uptimeMillis() - arrowLeft[0] >= ARROW_GRACE_MS) openTabs() },
+                    onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() },
+                )
                 .pointerInput(tab?.id, account.did) {
                     // Sideways, the next tab of this account; up or down, the next account.
                     var moved = Offset.Zero
@@ -1435,32 +1447,13 @@ private fun Bar(
                 .then(motion.inside),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // In the middle of the pill's round end, as the iOS app has it: where the picture's middle is with no way back.
-            // Lit in a circle that end's own shape, a little in from it. Sliding in from that end as it comes, what's beside
-            // it making room, and back out the same way, as the iOS app's.
-            AnimatedVisibility(
-                canGoBack || farUp,
-                enter = expandHorizontally(BAR_SPRING_SIZE, Alignment.Start) + slideInHorizontally(BAR_SPRING_OFFSET) { -it } + fadeIn(tween(160)),
-                exit = shrinkHorizontally(BAR_SPRING_SIZE, Alignment.Start) + slideOutHorizontally(BAR_SPRING_OFFSET) { -it } + fadeOut(tween(120)),
-            ) {
-                // Which it is as it's shown: kept as it goes, rather than turning into the other on its way out.
-                var up by remember { mutableStateOf(!canGoBack) }
-                if (canGoBack || farUp) up = !canGoBack
-                PillButton(if (up) "Back to top" else "Back", 46.dp, Alignment.CenterStart, ring = 6.dp, onClick = {
-                    val on = shown ?: return@PillButton
-                    if (up) model.scrollToTop(on.id) else model.goBack(on)
-                }) { Icon(if (up) Icons.ToTop else Icons.Back, if (up) "Back to top" else "Back", Modifier.size(20.dp), tint = colors.ink) }
-            }
-            // Whose these tabs are, always in sight.
-            val pictureStart by animateDpAsState(if (canGoBack || farUp) 4.dp else 8.dp, BAR_SPRING_DP, label = "picture")
+            // Whose these tabs are, always in sight, and always there: it's the way back that comes and goes beside it.
             if (!alone) {
                 val press = remember { MutableInteractionSource() }
                 Box(
-                    Modifier.padding(start = pictureStart).then(motion.picture).semantics { contentDescription = "Your profile" }
+                    Modifier.padding(start = 8.dp).then(motion.picture).semantics { contentDescription = "Your profile" }
                         .combinedClickable(
-                            press, indication = null,
-                            // Nothing for a tap too soon after the arrow's gone, rather than the pill's own under it.
-                            onClickLabel = "Your profile", onClick = { if (SystemClock.uptimeMillis() - arrowLeft[0] >= ARROW_GRACE_MS) openProfile() },
+                            press, indication = null, onClickLabel = "Your profile", onClick = openProfile,
                             onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() },
                         ),
                 ) {
@@ -1469,12 +1462,31 @@ private fun Bar(
                     Box(Modifier.matchParentSize().clip(CircleShape).indication(press, ripple()))
                 }
             }
+            // The way back, or up: after the picture, as the iOS app has it, not before it in the screen's corner, which a right
+            // thumb has to stretch for. Popped in and out in its place, the name making room.
+            AnimatedVisibility(
+                canGoBack || farUp,
+                // With no picture, in the middle of the pill's round end.
+                Modifier.padding(start = if (alone) 4.dp else 0.dp),
+                enter = expandHorizontally(BAR_SPRING_SIZE, Alignment.Start, clip = false) + scaleIn(spring(0.6f, Spring.StiffnessMediumLow), 0.5f) + fadeIn(tween(160)),
+                exit = shrinkHorizontally(BAR_SPRING_SIZE, Alignment.Start, clip = false) + scaleOut(tween(120), 0.5f) + fadeOut(tween(120)),
+            ) {
+                // Which it is as it's shown: kept as it goes, rather than turning into the other on its way out.
+                var up by remember { mutableStateOf(!canGoBack) }
+                if (canGoBack || farUp) up = !canGoBack
+                PillButton(if (up) "Back to top" else "Back", ARROW_WIDTH.dp, onClick = {
+                    val on = shown ?: return@PillButton
+                    if (up) model.scrollToTop(on.id) else model.goBack(on)
+                }) { Icon(if (up) Icons.ToTop else Icons.Back, if (up) "Back to top" else "Back", Modifier.size(20.dp), tint = colors.ink) }
+            }
+            // Further from the arrow than that is from the picture.
+            val nameStart by animateDpAsState(if (canGoBack || farUp) 3.dp else if (alone) 20.dp else 10.dp, BAR_SPRING_DP, label = "name")
             // The page's name, slid a little the way it's gone: in from the end going in, from the start coming back.
             val depth = tab?.path?.size ?: 0
             AnimatedContent(
                 Triple(tab?.id, depth, tab?.current?.title),
-                // Kept to its own room, so the name going out never passes under the picture beside it.
-                Modifier.weight(1f).padding(start = if (alone && !canGoBack && !farUp) 20.dp else 10.dp, end = 8.dp).clipToBounds(),
+                // Kept to its own room, so the name going out never passes under what's beside it.
+                Modifier.weight(1f).padding(start = nameStart, end = 8.dp).clipToBounds(),
                 transitionSpec = {
                     val sameTab = initialState.first == targetState.first
                     val inward = targetState.second >= initialState.second
@@ -1604,13 +1616,11 @@ private fun AccountsRound(icon: ImageVector, label: String, action: () -> Unit) 
 /**
  * A button in one of the bar's pills: the whole of its place, the pill's full height, takes a finger, but what lights as
  * it's pressed and held is a circle round its sign, as Android's own icon buttons light, rather than a block the pill's
- * round end cuts off on one side and leaves square on the other. Its sign where `alignment` puts it in that place, the
- * circle round it, moved by `ring` where the sign sits off its middle.
+ * round end cuts off on one side and leaves square on the other.
  */
 @Composable
 private fun PillButton(
-    label: String, width: Dp, alignment: Alignment = Alignment.Center, modifier: Modifier = Modifier,
-    circle: Dp = 40.dp, ring: Dp = 0.dp, onClick: () -> Unit,
+    label: String, width: Dp, modifier: Modifier = Modifier, circle: Dp = 40.dp, onClick: () -> Unit,
     /** Over it, outside the circle: a dot on its corner, say. */
     over: @Composable BoxScope.() -> Unit = {},
     content: @Composable BoxScope.() -> Unit,
@@ -1618,10 +1628,10 @@ private fun PillButton(
     val press = remember { MutableInteractionSource() }
     Box(
         modifier.size(width = width, height = 52.dp).clickable(press, indication = null, onClickLabel = label, role = Role.Button, onClick = onClick),
-        contentAlignment = alignment,
+        contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.offset(x = ring).size(circle).clip(CircleShape).indication(press, ripple()),
+            Modifier.size(circle).clip(CircleShape).indication(press, ripple()),
             contentAlignment = Alignment.Center,
             content = content,
         )
