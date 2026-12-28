@@ -25,7 +25,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -38,7 +40,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -147,6 +148,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -1183,6 +1185,7 @@ private fun SideBar(
     val colors = Parfait.colors
     val alone = account.isGuest && model.accounts.isEmpty()
     val canGoBack = tab != null && (tab.path.isNotEmpty() || tab.place != null)
+    var steppedUp by remember { mutableStateOf(true) }
     Column(
         // Not clear of the keyboard, which it's left under rather than squeezed by; taller than the screen is, it scrolls.
         Modifier.fillMaxHeight().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
@@ -1213,7 +1216,11 @@ private fun SideBar(
                             // Up or down, the next account, as the bar's pill takes it.
                             var moved = 0f
                             detectVerticalDragGestures(onDragStart = { moved = 0f }, onDragEnd = {
-                                if (abs(moved) > 24) model.account(if (moved < 0) 1 else -1, account.did)?.let { next -> felt.performHapticFeedback(HapticFeedbackType.SegmentTick); model.switchAccount(next) }
+                                if (abs(moved) > 24) model.account(if (moved < 0) 1 else -1, account.did)?.let { next ->
+                                    steppedUp = moved < 0
+                                    felt.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    model.switchAccount(next)
+                                }
                             }) { change, amount ->
                                 moved += amount
                                 change.consume()
@@ -1224,7 +1231,7 @@ private fun SideBar(
                             customActions = listOf(CustomAccessibilityAction("Accounts") { openAccounts(); true })
                         },
                     contentAlignment = Alignment.Center,
-                ) { Avatar(account.profile?.avatar, 34, name = account.name) }
+                ) { SteppedPicture(account, steppedUp) { Avatar(it.profile?.avatar, 34, name = it.name) } }
             }
             // The tab by what it was opened on: what's open in it now is the page itself.
             Box(
@@ -1256,6 +1263,23 @@ private fun SideBar(
         }
         compose?.invoke()
     }
+}
+
+/**
+ * The picture of whose tabs these are: stepped to by a swipe, it pushes the one before it out of its place, the way the
+ * finger went, as the iOS app's does.
+ */
+@Composable
+private fun SteppedPicture(account: AccountContext, up: Boolean, picture: @Composable (AccountContext) -> Unit) {
+    AnimatedContent(
+        account, contentKey = { it.did }, label = "whose",
+        transitionSpec = {
+            val way = if (up) 1 else -1
+            (slideInVertically(BAR_SPRING_OFFSET) { it * way } + fadeIn(tween(200)))
+                .togetherWith(slideOutVertically(BAR_SPRING_OFFSET) { -it * way } + fadeOut(tween(160)))
+                .using(null)
+        },
+    ) { picture(it) }
 }
 
 /** A tab's sign down the side, by what it was opened on: its picture where it has one, else the sign of the place it is. */
@@ -1315,10 +1339,12 @@ private fun Bar(
     showAlone: (() -> Unit)? = null,
 ) {
     // It moves as the page does, once that's been drawn (see moveTo): on a slow phone, that takes as long as the bar's move.
-    val tab = produceState(shown, shown) {
+    val (tab, whose) = produceState(shown to account, shown, account) {
         repeat(2) { withFrameNanos { } }
-        value = shown
+        value = shown to account
     }.value
+    // Which way the last account was stepped to, for its picture to come that way.
+    var steppedUp by remember { mutableStateOf(true) }
     // Felt, as the iOS app has it: holding for the accounts, and stepping to the next one.
     val felt = LocalHapticFeedback.current
     val colors = Parfait.colors
@@ -1389,7 +1415,11 @@ private fun Bar(
                                     model.tabs.neighbour(active, if (moved.x < 0) 1 else -1)?.let { next -> model.changeTabs { activate(next.id) } }
                                 }
                             } else if (sideways == false && abs(moved.y) > 24) {
-                                model.account(if (moved.y < 0) 1 else -1, account.did)?.let { next -> felt.performHapticFeedback(HapticFeedbackType.SegmentTick); model.switchAccount(next) }
+                                model.account(if (moved.y < 0) 1 else -1, account.did)?.let { next ->
+                                    steppedUp = moved.y < 0
+                                    felt.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    model.switchAccount(next)
+                                }
                             }
                         },
                         onDrag = { change, amount ->
@@ -1424,15 +1454,20 @@ private fun Bar(
             // Whose these tabs are, always in sight.
             val pictureStart by animateDpAsState(if (canGoBack || farUp) 4.dp else 8.dp, BAR_SPRING_DP, label = "picture")
             if (!alone) {
-                Avatar(
-                    account.profile?.avatar, 36,
-                    modifier = Modifier.padding(start = pictureStart).then(motion.picture).clip(CircleShape).semantics { contentDescription = "Your profile" }
+                val press = remember { MutableInteractionSource() }
+                Box(
+                    Modifier.padding(start = pictureStart).then(motion.picture).semantics { contentDescription = "Your profile" }
                         .combinedClickable(
+                            press, indication = null,
                             // Nothing for a tap too soon after the arrow's gone, rather than the pill's own under it.
                             onClickLabel = "Your profile", onClick = { if (SystemClock.uptimeMillis() - arrowLeft[0] >= ARROW_GRACE_MS) openProfile() },
                             onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() },
                         ),
-                )
+                ) {
+                    SteppedPicture(whose, steppedUp) { Avatar(it.profile?.avatar, 36) }
+                    // Lit in the picture's place, where it's not cut off as it moves.
+                    Box(Modifier.matchParentSize().clip(CircleShape).indication(press, ripple()))
+                }
             }
             // The page's name, slid a little the way it's gone: in from the end going in, from the start coming back.
             val depth = tab?.path?.size ?: 0
@@ -1451,6 +1486,8 @@ private fun Bar(
                         .using(null)
                 },
                 contentAlignment = Alignment.CenterStart,
+                // The same name, on another account's tab: left as it is.
+                contentKey = { (_, inside, title) -> inside to title },
                 label = "title",
             ) { (_, inside, title) ->
                 Column(Modifier.fillMaxWidth()) {
@@ -1511,35 +1548,31 @@ private fun AccountsBar(model: AppModel, account: AccountContext, motion: BarMot
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                val accounts = model.switchable(account.did)
-                val strip = rememberScrollState()
-                val step = with(LocalDensity.current) { 44.dp.toPx() }
-                LaunchedEffect(account.did, strip.viewportSize) {
-                    if (strip.viewportSize > 0) strip.keepInMiddle(accounts.indexOfFirst { it.did == account.did } * step, step)
-                }
-                Row(Modifier.weight(1f, fill = false).fadesAtEnds(strip).horizontalScroll(strip), verticalAlignment = Alignment.CenterVertically) {
-                    for (each in accounts) {
-                        val current = each.did == account.did
-                        // Something new, for any of them: the bell and chats are put away while this is up.
-                        val news = each.unread + each.chatUnread > 0
-                        PillButton(
-                            if (current) "Your profile" else "Switch to ${each.name}", 44.dp,
-                            modifier = Modifier.semantics { if (current) selected = true },
-                            onClick = {
-                                close()
-                                if (!current) model.switchAccount(each.did) else if (!each.isGuest) openProfile()
-                            },
-                            over = {
-                                if (news) {
-                                    NewsDot(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 3.dp), 12.dp, colors.paper)
-                                }
-                            },
-                        ) {
-                            Avatar(
-                                each.profile?.avatar, 32,
-                                modifier = (if (current) motion.picture.border(2.dp, colors.gold, CircleShape) else Modifier).padding(2.5.dp),
-                            )
-                        }
+                // Held and slid along into another order, as in the list of tabs.
+                AccountsStrip(
+                    model, model.switchable(account.did), account, DpSize(44.dp, 52.dp), step = 44.dp, Modifier.weight(1f, fill = false),
+                ) { each, place ->
+                    val current = each.did == account.did
+                    // Something new, for any of them: the bell and chats are put away while this is up.
+                    val news = each.unread + each.chatUnread > 0
+                    PillButton(
+                        if (current) "Your profile" else "Switch to ${each.name}", 44.dp,
+                        modifier = place.at.semantics { if (current) selected = true },
+                        onClick = {
+                            close()
+                            if (!current) model.switchAccount(each.did) else if (!each.isGuest) openProfile()
+                        },
+                        over = {
+                            if (news) {
+                                NewsDot(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 3.dp), 12.dp, colors.paper)
+                            }
+                            Box(Modifier.matchParentSize().then(place.holds))
+                        },
+                    ) {
+                        Avatar(
+                            each.profile?.avatar, 32,
+                            modifier = (if (current) motion.picture.border(2.dp, colors.gold, CircleShape) else Modifier).padding(2.5.dp),
+                        )
                     }
                 }
                 AccountsRound(Icons.Add, "Add account") {

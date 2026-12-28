@@ -2,7 +2,6 @@ package social.parfait.android.ui
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
@@ -25,7 +24,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -48,7 +46,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenuItem
@@ -62,7 +59,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,12 +87,11 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
@@ -511,112 +506,33 @@ private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> 
     val colors = Parfait.colors
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // More than fit slid along, faded at an end with more past it, from the one whose tabs these are.
-            val strip = rememberScrollState()
-            // Held, then slid along the row into another order, as the iOS app has it: the others making way, kept between
-            // launches. Each set at its place in the row, going there when it changes.
-            val step = with(LocalDensity.current) { 56.dp.toPx() }
-            val haptics = LocalHapticFeedback.current
-            val scope = rememberCoroutineScope()
-            val ids = model.accounts.map { it.did }
-            // As they are now, for a hold begun before the last move.
-            val idsNow by rememberUpdatedState(ids)
-            var lifted by remember { mutableStateOf<String?>(null) }
-            var from by remember { mutableIntStateOf(0) }
-            var slid by remember { mutableFloatStateOf(0f) }
-            val target = if (lifted == null) from else (from + (slid / step).roundToInt()).coerceIn(0, ids.lastIndex)
-            fun placeOf(did: String): Int {
-                val at = ids.indexOf(did)
-                return when {
-                    lifted == null -> at
-                    did == lifted -> target
-                    from < target && at in from + 1..target -> at - 1
-                    target < from && at in target until from -> at + 1
-                    else -> at
-                }
-            }
-            fun moved(did: String, to: Int): List<String> = idsNow.toMutableList().apply { remove(did); add(to, did) }
-            val at = ids.indexOf(account.did)
-            LaunchedEffect(account.did, strip.viewportSize) {
-                if (at >= 0 && strip.viewportSize > 0) strip.keepInMiddle(at * step, step)
-            }
-            if (ids.isNotEmpty()) Box(
-                Modifier.weight(1f, fill = false).fadesAtEnds(strip).horizontalScroll(strip).width((ids.size * 56 - 8).dp).height(48.dp),
-            ) {
-                for (each in model.accounts) key(each.did) {
-                    val front = each.did == account.did
-                    val news = !front && each.unread + each.chatUnread > 0
-                    val place = placeOf(each.did)
-                    val held = lifted == each.did
-                    val x = remember { Animatable(place * step) }
-                    LaunchedEffect(place, held) { if (!held) x.animateTo(place * step, spring(stiffness = Spring.StiffnessMediumLow)) }
-                    val lift by animateFloatAsState(if (held) 1f else 0f, spring(stiffness = Spring.StiffnessMedium), label = "lift")
-                    Box(
-                        Modifier
-                            .offset { IntOffset((if (held) from * step + slid else x.value).roundToInt(), 0) }
-                            .zIndex(if (held) 1f else 0f)
-                            .graphicsLayer {
-                                scaleX = 1f + 0.1f * lift
-                                scaleY = 1f + 0.1f * lift
-                            }
-                            // Lit as it's pressed in a circle round it, unclipped, so the dot on its ring's corner isn't cut off.
-                            .size(48.dp)
-                            .clickable(
-                                interactionSource = null, indication = ripple(bounded = false, radius = 24.dp),
-                                onClickLabel = if (front) null else "Switch to ${each.name}",
-                            ) { model.switchAccount(each.did) }
-                            .then(
-                                if (ids.size < 2) Modifier
-                                else Modifier.pointerInput(each.did) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(requireUnconsumed = false)
-                                        val hold = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                                        from = idsNow.indexOf(each.did)
-                                        slid = 0f
-                                        lifted = each.did
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        var was = from
-                                        drag(hold.id) { change ->
-                                            slid += change.positionChange().x
-                                            change.consume()
-                                            val now = (from + (slid / step).roundToInt()).coerceIn(0, idsNow.lastIndex)
-                                            if (now != was) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                            was = now
-                                        }
-                                        // Let go: the press that began it isn't a tap. Into its new place, from where it was left.
-                                        currentEvent.changes.forEach { it.consume() }
-                                        val to = (from + (slid / step).roundToInt()).coerceIn(0, idsNow.lastIndex)
-                                        val left = from * step + slid
-                                        scope.launch {
-                                            x.snapTo(left)
-                                            if (to != from) model.reorderAccounts(moved(each.did, to))
-                                            lifted = null
-                                            slid = 0f
-                                        }
-                                    }
-                                },
-                            )
-                            .semantics {
-                                contentDescription = each.name + if (news) ", something new" else ""
-                                selected = front
-                                if (ids.size > 1) {
-                                    val at = ids.indexOf(each.did)
-                                    customActions = listOfNotNull(
-                                        CustomAccessibilityAction("Move left") { model.reorderAccounts(moved(each.did, at - 1)); true }.takeIf { at > 0 },
-                                        CustomAccessibilityAction("Move right") { model.reorderAccounts(moved(each.did, at + 1)); true }.takeIf { at < ids.lastIndex },
-                                    )
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Avatar(
-                            each.profile?.avatar, 40, name = each.name,
-                            modifier = if (front) Modifier.border(2.dp, colors.gold, CircleShape).padding(3.dp) else Modifier.padding(3.dp),
-                        )
-                        if (news) {
-                            // On the ring's corner, as the iOS app has it, rimmed in the panel's colour.
-                            NewsDot(Modifier.align(Alignment.TopEnd).offset(x = (-1).dp, y = 1.dp), 12.dp)
-                        }
+            // Held and slid along into another order, as the iOS app has it.
+            if (model.accounts.isNotEmpty()) AccountsStrip(
+                model, model.accounts, account, DpSize(48.dp, 48.dp), step = 56.dp, Modifier.weight(1f, fill = false),
+            ) { each, place ->
+                val front = each.did == account.did
+                val news = !front && each.unread + each.chatUnread > 0
+                Box(
+                    // Lit as it's pressed in a circle round it, unclipped, so the dot on its ring's corner isn't cut off.
+                    place.at.size(48.dp)
+                        .clickable(
+                            interactionSource = null, indication = ripple(bounded = false, radius = 24.dp),
+                            onClickLabel = if (front) null else "Switch to ${each.name}",
+                        ) { model.switchAccount(each.did) }
+                        .then(place.holds)
+                        .semantics {
+                            contentDescription = each.name + if (news) ", something new" else ""
+                            selected = front
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Avatar(
+                        each.profile?.avatar, 40, name = each.name,
+                        modifier = if (front) Modifier.border(2.dp, colors.gold, CircleShape).padding(3.dp) else Modifier.padding(3.dp),
+                    )
+                    if (news) {
+                        // On the ring's corner, as the iOS app has it, rimmed in the panel's colour.
+                        NewsDot(Modifier.align(Alignment.TopEnd).offset(x = (-1).dp, y = 1.dp), 12.dp)
                     }
                 }
             }
