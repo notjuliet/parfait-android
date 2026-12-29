@@ -209,6 +209,9 @@ class PostActions(
         model.push(Route.Profile(actor), name, image)
 
     fun openProfile(who: ProfileBasic) {
+        // Already on it, as over a repost of theirs there: nothing to open.
+        val front = model.tabs.activeTab?.current?.route
+        if (front == Route.Profile(who.did) || front == Route.Profile(who.handle)) return
         // Who they are, kept for their page to open with at once.
         model.seen[who.did] = who
         openProfile(who.did, who.name, who.avatar)
@@ -631,7 +634,8 @@ private fun PostItself(
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
     ) {
         if (note != null) {
-            RowNote(note.first, note.second, Modifier.padding(bottom = 6.dp).onSizeChanged { noteHeight = it.height })
+            val by = (reason as? FeedViewPost.Reason.Repost)?.by.takeIf { said == null }
+            RowNote(note.first, note.second, Modifier.padding(bottom = 6.dp).onSizeChanged { noteHeight = it.height }, by?.let { { actions.openProfile(it) } })
         }
         Row {
             Box(
@@ -914,14 +918,19 @@ private fun PostBody(
     }
 }
 
-/** Why a post sits here: a sign under the picture's right edge, its words lined up with the name. */
+/** Why a post sits here: a sign under the picture's right edge, its words lined up with the name; tapped, to whoever reposted it. */
 @Composable
-private fun RowNote(icon: ImageVector, text: String, modifier: Modifier = Modifier) {
+private fun RowNote(icon: ImageVector, text: String, modifier: Modifier = Modifier, open: (() -> Unit)? = null) {
     val faint = Parfait.colors.faint
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(PostSize.AVATAR.dp), contentAlignment = Alignment.CenterEnd) {
-            Icon(icon, null, Modifier.size(15.dp), tint = faint)
-        }
+    val sign = 15.dp
+    Row(
+        modifier.padding(start = PostSize.AVATAR.dp - sign).then(
+            // A thin line: room around it for a finger. Past its words, the row is the post's.
+            if (open != null) Modifier.overhang(6.dp, 6.dp).clip(RoundedCornerShape(8.dp)).clickable(onClick = open).padding(6.dp) else Modifier,
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(sign), tint = faint)
         Spacer(Modifier.width(PostSize.GAP.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }

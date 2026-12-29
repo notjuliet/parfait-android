@@ -191,6 +191,11 @@ class FeedState(
     private fun group(account: AccountContext, keeping: List<FeedSlice>): List<FeedSlice> =
         FeedSlices.group(FeedViewPost.countedAlike(items).filter { kept(it, account) }, keeping) { !leavesOut(it, account) }
 
+    /** What it leaves out worked out again, by the account's settings as they are now: what's been read keeps its place. */
+    fun goOver(account: AccountContext) {
+        if (started) slices = group(account, slices)
+    }
+
     /** Read ahead, before it's shown, as the section beside the one shown: only if it never has been, and isn't being. */
     suspend fun prepare(account: AccountContext) {
         if (!started && !loading) refresh(account)
@@ -585,6 +590,14 @@ fun PostsLoading(modifier: Modifier = Modifier, count: Int = MOST_SHAPES, shown:
             }
         }
     }
+}
+
+/** The feed in a page's state, where that's what it shows. */
+fun feedIn(state: Any?): FeedState? = when (state) {
+    is FeedState -> state
+    is FeedPageState -> state.posts
+    is ListPageState -> state.posts
+    else -> null
 }
 
 /** How many posts' shapes fill a page, for as many as may come; and how tall each is, with the room under it. */

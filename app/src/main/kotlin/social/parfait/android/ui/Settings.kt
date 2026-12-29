@@ -453,12 +453,12 @@ fun Toggle(title: String, on: Boolean, enabled: Boolean = true, change: (Boolean
     }
 }
 
-/** Changed at once here, saved behind, and put back with a word if Bluesky won't take it. */
-private fun saving(actions: PostActions, undo: () -> Unit, save: suspend () -> Unit) {
+/** Changed at once here, saved behind, and put back with a word if Bluesky won't take it. `feeds`: it changes what they leave out. */
+private fun saving(actions: PostActions, undo: () -> Unit, feeds: Boolean = false, save: suspend () -> Unit) {
     actions.model.act {
         try {
             save()
-            actions.model.refresh(actions.account)
+            if (feeds) actions.model.settingsChanged(actions.account) else actions.model.refresh(actions.account)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -643,10 +643,10 @@ private fun FollowingSettings(actions: PostActions) = OnceRead(actions) {
     fun hide(on: Boolean, setting: HomeView.(Boolean) -> HomeView) {
         fun put(hidden: Boolean) {
             account.preferences = account.preferences?.let { it.copy(homeView = it.homeView.setting(hidden)) }
+            // Its Following read again by what's now shown, and lists, which go by the same.
+            actions.model.feedsChanged(account) { it == Route.Following || it is Route.FeedList }
         }
         put(on)
-        // Its Following read again by what's now shown.
-        actions.model.feedsChanged(account) { it == Route.Following }
         val next = account.homeView
         saving(actions, { put(!on) }) { account.repo.saveHomeView(next) }
     }
@@ -733,7 +733,7 @@ private fun ContentFilters(actions: PostActions) = OnceRead(actions) {
         Toggle("Allow adult content", adult) { on ->
             val was = adult
             adult = on
-            saving(actions, { adult = was }) { account.repo.setAdultContent(on) }
+            saving(actions, { adult = was }, feeds = true) { account.repo.setAdultContent(on) }
         }
     }
     // Each a choice of three side by side, as the iOS app has them.
@@ -748,7 +748,9 @@ private fun ContentFilters(actions: PostActions) = OnceRead(actions) {
             ) { preference ->
                 val was = chosen.value[label]
                 chosen.value += label to preference
-                saving(actions, { if (was != null) chosen.value += label to was else chosen.value -= label }) { account.repo.setVisibility(preference, label) }
+                saving(actions, { if (was != null) chosen.value += label to was else chosen.value -= label }, feeds = true) {
+                    account.repo.setVisibility(preference, label)
+                }
             }
         }
     }
@@ -777,10 +779,7 @@ private fun MutedWords(actions: PostActions) {
     // back by itself if that can't be saved.
     fun change(next: List<MutedWord>, undo: (List<MutedWord>) -> List<MutedWord>, save: suspend () -> Unit) {
         muted.value = next
-        saving(actions, { muted.value = muted.value?.let(undo) }) {
-            save()
-            actions.model.feedsChanged(account)
-        }
+        saving(actions, { muted.value = muted.value?.let(undo) }, feeds = true, save)
     }
     fun mute() {
         val value = typed.trim().removePrefix("#").takeIf { it.isNotEmpty() } ?: return
@@ -867,7 +866,7 @@ private fun Labelers(actions: PostActions) = OnceRead(actions) {
                     if (who.did != Bluesky.LABELER) {
                         TextButton({
                             gone = gone + who.did
-                            saving(actions, { gone = gone - who.did }) { account.repo.setLabeler(who.did, false) }
+                            saving(actions, { gone = gone - who.did }, feeds = true) { account.repo.setLabeler(who.did, false) }
                         }) { Text("Unsubscribe", color = colors.liveInk) }
                     } else {
                         Text("Always on", style = MaterialTheme.typography.bodyMedium, color = colors.faint)

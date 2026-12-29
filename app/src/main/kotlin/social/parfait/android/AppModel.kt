@@ -49,6 +49,7 @@ import social.parfait.android.ui.Interactions
 import social.parfait.android.ui.TopAsk
 import social.parfait.android.ui.Translations
 import social.parfait.android.ui.Writer
+import social.parfait.android.ui.feedIn
 import social.parfait.kit.Accent
 import social.parfait.kit.AccountPreferences
 import social.parfait.kit.Bluesky
@@ -135,7 +136,10 @@ class AccountContext(
     var settingsRead = false
 
     /** Whether they're still to be read: at all, or what its labelers mean by their labels, last time's standing in meanwhile. */
-    val settingsMissing: Boolean get() = !isGuest && (!settingsRead || moderation.definitionsStale)
+    val settingsMissing: Boolean get() = !isGuest && (!settingsRead || moderation.definitionsStale || feedsOutdated)
+
+    /** Changed from here, in what its feeds leave out, and not read since: once they are, the feeds go by them (see [AppModel.settingsChanged]). */
+    var feedsOutdated = false
 
     /**
      * Waits for its settings where it has none from last time, for its first posts to be shown as they say (a muted word, what
@@ -704,9 +708,14 @@ class AppModel(private val context: Context) {
             return
         }
         account.readingSettings = true
+        // Come late, its feeds read without them meanwhile.
+        val late = account.settingsFailures > 0
+        val first = !account.settingsRead
+        var read: Boolean
         try {
             do {
                 account.readSettingsAgain = false
+                read = false
                 val body = quietly { account.pds?.preferencesAsKept() }
                 val preferences = body?.let { quietly { AccountPreferences.read(it) } } ?: continue
                 settle(account, preferences)
@@ -717,7 +726,12 @@ class AppModel(private val context: Context) {
                 }
                 account.moderation = account.client.moderation(preferences, account.did, keeping)
                 account.settingsRead = true
+                read = true
             } while (account.readSettingsAgain)
+            val byHand = read && account.feedsOutdated
+            if (byHand) account.feedsOutdated = false
+            // Not at every try while its labelers can't be read.
+            if (byHand || (read && late && (first || !account.settingsMissing))) feedsChanged(account, byHand)
             if (account.settingsMissing) {
                 account.settingsFailures++
                 val wait = (45_000L shl (account.settingsFailures - 1).coerceAtMost(6)).coerceAtMost(30 * 60_000L)
@@ -749,14 +763,27 @@ class AppModel(private val context: Context) {
         quietly { showPinned(preferences, account) }
     }
 
+    /** What an account's feeds leave out has been changed from here, in its settings: they go by them once they've been read again. */
+    fun settingsChanged(account: AccountContext) {
+        account.feedsOutdated = true
+        refresh(account)
+    }
+
     /**
-     * What an account's feeds leave out has changed (a word or a list muted, what its Following shows): those open, but the
-     * page in front, let go of, to be read again as they're next looked at.
+     * What an account's feeds leave out has changed (a word or a list muted, what its Following shows): those open let go of,
+     * to be read again as they're next looked at. But the page in front, and unless it was changed `byHand` the one beside it,
+     * which would go back to its top unasked: what it has is gone over again where it is.
      */
-    fun feedsChanged(account: AccountContext, which: (Route) -> Boolean = { it == Route.Following || it is Route.Feed || it is Route.FeedList }) {
-        val front = tabs.activeTab?.current?.id
+    fun feedsChanged(
+        account: AccountContext, byHand: Boolean = true,
+        which: (Route) -> Boolean = { it == Route.Following || it is Route.Feed || it is Route.FeedList },
+    ) {
+        val shown = listOfNotNull(tabs.activeTab, tabs.beside?.takeIf { !byHand && tabs.sideBySide }?.let(tabs::tab)).map { it.current.id }
         for (tab in tabs.tabs.filter { it.account == account.did }) {
-            for (page in listOf(tab.root) + tab.path) if (page.id != front && which(page.route)) pageStates.remove("${account.did} ${page.id}")
+            for (page in (listOf(tab.root) + tab.path).filter { which(it.route) }) {
+                val key = "${account.did} ${page.id}"
+                if (page.id in shown) feedIn(pageStates[key])?.goOver(account) else pageStates.remove(key)
+            }
         }
     }
 

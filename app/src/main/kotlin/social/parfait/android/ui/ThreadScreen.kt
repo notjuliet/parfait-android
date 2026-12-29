@@ -406,8 +406,9 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
     LaunchedEffect(list, state) {
         snapshotFlow { list.layoutInfo }.collect { info ->
             if (!state.placed) return@collect
-            val focus = info.visibleItemsInfo.firstOrNull { it.key == "focus" } ?: return@collect
             val end = info.visibleItemsInfo.firstOrNull { it.key == "room" } ?: return@collect
+            // Read down to the end with the post gone off the top: there's more than a page under it already.
+            val focus = info.visibleItemsInfo.firstOrNull { it.key == "focus" } ?: return@collect run { state.room = 0 }
             val page = info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
             state.room = (page - (end.offset - focus.offset)).coerceAtLeast(0)
         }

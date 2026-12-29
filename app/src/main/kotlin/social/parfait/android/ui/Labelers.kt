@@ -71,7 +71,7 @@ fun SubscribeButton(labeler: String, actions: PostActions) {
                 account.repo.setLabeler(labeler, !subscribed)
                 // Subscribed: felt, as the iOS app has it.
                 if (!subscribed) felt.performHapticFeedback(HapticFeedbackType.Confirm)
-                actions.model.refresh(account)
+                actions.model.settingsChanged(account)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -127,7 +127,7 @@ fun LabelerLabels(labeler: String, actions: PostActions, header: @Composable () 
         actions.model.act {
             try {
                 account.repo.setVisibility(preference, label.identifier, labeler)
-                actions.model.refresh(account)
+                actions.model.settingsChanged(account)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

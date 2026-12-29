@@ -80,7 +80,7 @@ fun PlayerCard(external: Embed.External, player: LinkPlayer, open: () -> Unit) {
             is LinkPlayer.Shape.Strip -> Modifier.fillMaxWidth().height(shape.height.dp)
         }
         Box(stage, contentAlignment = Alignment.Center) {
-            val screen = if (player.shape == LinkPlayer.Shape.Upright) Modifier.fillMaxSize().aspectRatio(9 / 16f) else Modifier.fillMaxSize()
+            val screen = if (player.shape == LinkPlayer.Shape.Upright) Modifier.aspectRatio(9 / 16f, matchHeightConstraintsFirst = true) else Modifier.fillMaxSize()
             if (playing) {
                 PlayerWeb(player.src, screen)
             } else {
