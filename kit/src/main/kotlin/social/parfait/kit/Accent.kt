@@ -12,18 +12,16 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * The accent, as the iOS app has it: one hue, from which its three colours are made, the mark (likes, dots, toggles), the
- * words (links, mentions, tags) and your chat bubbles, each in light and dark. Each keeps the lightness and strength
- * parfait's gold has for it, so any hue sits in the palette as the gold does, and the words stay as readable on paper as
- * the gold's.
+ * The accent, as the web and the iOS app have it: one hue, from which its three colours are made, the mark (likes, dots, toggles), the
+ * words (links, mentions, tags) and your chat bubbles, each in light and dark. Marks and words keep the lightness and
+ * strength parfait's gold has for them, so any hue sits in the palette as the gold does, and the words stay as readable as
+ * the gold's. The paper, ink and greys turn with it: they lean faintly toward the gold, and toward a hue chosen instead, a
+ * little further, so they never look yellow beside it. As little further as on the web: at the iOS app's strength, twice
+ * that, it's the page that's blue, say, not the accent.
  */
 object Accent {
     /** Parfait's own gold, where the hue starts: the web's, in OKLCH, as the slider shows it. */
     const val GOLD = 85.0
-
-    /** The paper the words are read on, in light and dark. */
-    private const val PAPER_LIGHT = 0xFDFCFA
-    private const val PAPER_DARK = 0x131311
 
     /** A colour in light and in dark, each as 0xRRGGBB. */
     data class Both(val light: Int, val dark: Int)
@@ -31,47 +29,79 @@ object Accent {
     /** The three colours of one hue. */
     data class Shades(val gold: Both, val goldInk: Both, val bubble: Both)
 
-    fun shades(hue: Double): Shades = Shades(
-        gold = made(hue, 0xE79D00, 0xDFB956),
-        goldInk = made(hue, 0x8D6B33, 0xE5C370, readable = true),
-        bubble = made(hue, 0xFBF3E3, 0x302B22),
-    )
+    fun shades(hue: Double): Shades {
+        val bubble = Both(bubble(0xFBF3E3, hue), bubble(0x302B22, hue))
+        return Shades(
+            gold = Both(mark(0xE79D00, hue), mark(0xDFB956, hue)),
+            // Read in your bubbles as well as on the page, which is further from it.
+            goldInk = Both(words(0x8D6B33, hue, on = 0xFBF3E3, now = bubble.light), words(0xE5C370, hue, on = 0x302B22, now = bubble.dark)),
+            bubble = bubble,
+        )
+    }
 
-    /**
-     * The gold's own colour at gold, exactly as tuned; elsewhere its lightness and strength in the hue (as strong as the
-     * screen can show it there). Words are kept at least as far from the paper as the gold's are, darker in light and
-     * lighter in dark if need be.
-     */
-    fun made(hue: Double, light: Int, dark: Int, readable: Boolean = false): Both {
-        if (hue == GOLD) return Both(light, dark)
-        return Both(shade(hue, light, turned(PAPER_LIGHT, hue), readable), shade(hue, dark, turned(PAPER_DARK, hue), readable))
+    /** A mark: the gold's lightness and strength in the hue, as strong as the screen can show it there. The gold's own at gold, exactly as tuned. */
+    fun mark(gold: Int, hue: Double): Int {
+        if (away(hue) == 0.0) return gold
+        val tuned = Oklch.of(gold)
+        return Oklch(tuned.l, tuned.c, turned(tuned, hue)).inGamut.hex
     }
 
     /**
-     * A grey of the gold's (the paper, the ink, the greys between), its faint lean turned from the gold to the hue by as
-     * much as the accent is: as light and as faint, so only its warmth changes, as the iOS app turns them. The gold's own
-     * as tuned.
+     * What's under the words: the paper, what's raised off it, a line. Faintly gold at gold, as the web's are; a hue chosen is
+     * let through a little more, and more again in dark, where as little of it isn't seen. A shade off white, or off black, for
+     * it to show in. It comes on with the distance from gold, so there's no step off it. `asFaintAs`: with no more
+     * of the hue than that one has, for what floats over a page, which would stand out from it as bluer, say, not only lighter.
      */
-    fun turned(grey: Int, hue: Double): Int {
-        if (hue == GOLD) return grey
-        val tuned = Oklch.of(grey)
-        return Oklch(tuned.l, tuned.c, tuned.h + Oklch.difference(hue, GOLD)).inGamut.hex
+    fun ground(gold: Int, hue: Double, asFaintAs: Int = gold): Int =
+        if (Oklch.of(gold).l < 0.5) through(gold, hue, stronger = 2.2, off = 0.0035, asFaintAs) else through(gold, hue, stronger = 2.0, off = -0.003, asFaintAs)
+
+    /**
+     * Your own bubbles: stronger as the page under them is, and theirs beside them, so they stand as far apart from both as the
+     * gold's do.
+     */
+    private fun bubble(gold: Int, hue: Double): Int = through(gold, hue, stronger = 1.4, off = if (Oklch.of(gold).l < 0.5) 0.005 else -0.01)
+
+    /** A grey for words on a ground of the gold's (`on`): its lean comes through as its paper's does. */
+    fun grey(gold: Int, hue: Double, on: Int): Int = words(gold, hue, on, ground(on, hue), stronger = 2.0)
+
+    /** How far round a hue is from the gold, 0 to 1: all the way from 40° off it. */
+    private fun away(hue: Double): Double = min(1.0, abs(Oklch.difference(hue, GOLD)) / 40)
+
+    /**
+     * The hue one of the gold's colours has in another. Each leans a little warmer or cooler than the slider's gold, honey in
+     * light; near gold it keeps its lean, so the hue moves smoothly off it, and further away it's the hue itself, so 307° is
+     * 307°.
+     */
+    private fun turned(tuned: Oklch, hue: Double): Double = hue + Oklch.difference(tuned.h, GOLD) * (1 - away(hue))
+
+    /**
+     * One of the gold's grounds with more of the hue let through: that many times as strong, and that much lighter or darker,
+     * once it's all the way off the gold. White has no lean to let through, and stays white.
+     */
+    private fun through(gold: Int, hue: Double, stronger: Double, off: Double, asFaintAs: Int = gold): Int {
+        val away = away(hue)
+        val tuned = Oklch.of(gold)
+        if (away == 0.0 || tuned.c < 0.0001) return gold
+        val strength = tuned.c + (Oklch.of(asFaintAs).c * stronger - tuned.c) * away
+        return Oklch(tuned.l + off * away, strength, turned(tuned, hue)).inGamut.hex
     }
 
-    private fun shade(hue: Double, colour: Int, paper: Int, readable: Boolean): Int {
-        val tuned = Oklch.of(colour)
-        // Each of the gold's colours leans a little warmer or cooler than the slider's gold, honey in light; near gold it
-        // keeps its lean, so the hue moves smoothly off it, and further away it's the hue itself, so 307° is 307°.
-        val off = Oklch.difference(hue, GOLD)
-        val lean = Oklch.difference(tuned.h, GOLD) * max(0.0, 1 - abs(off) / 40)
-        var made = Oklch(tuned.l, tuned.c, hue + lean).inGamut
-        if (!readable) return made.hex
-        val ground = Oklch.of(paper)
-        val wanted = Oklch.contrast(tuned, ground)
-        val darker = ground.l > tuned.l
+    /**
+     * Words, on a ground of the gold's, both in the hue (the ground as it is `now`): at least as far from it as the gold's are
+     * from theirs, darker in light and lighter in dark if need be.
+     */
+    private fun words(gold: Int, hue: Double, on: Int, now: Int, stronger: Double = 1.0): Int {
+        val away = away(hue)
+        if (away == 0.0) return gold
+        val tuned = Oklch.of(gold)
+        val under = Oklch.of(now)
+        val wanted = Oklch.contrast(tuned, Oklch.of(on))
+        val strength = tuned.c * (1 + (stronger - 1) * away)
+        val step = if (under.l > tuned.l) -0.005 else 0.005
+        var made = Oklch(tuned.l, strength, turned(tuned, hue)).inGamut
         var steps = 0
-        while (Oklch.contrast(made, ground) < wanted && steps < 60) {
-            made = Oklch(made.l + if (darker) -0.005 else 0.005, tuned.c, made.h).inGamut
+        while (Oklch.contrast(made, under) < wanted && steps < 60) {
+            made = Oklch(made.l + step, strength, made.h).inGamut
             steps++
         }
         return made.hex

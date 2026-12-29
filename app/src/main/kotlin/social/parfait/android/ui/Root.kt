@@ -774,6 +774,11 @@ fun ParfaitRoot(model: AppModel) {
                                         if (hinting === typingSearch) typingSearch = null else hinting.stopEditing()
                                         hereActions.open(link) { context.openInBrowser(it) }
                                     },
+                                    openTrend = { trend ->
+                                        focusManager.clearFocus()
+                                        if (hinting === typingSearch) typingSearch = null else hinting.stopEditing()
+                                        model.openFeed(Route.Feed(trend.feed), trend.name)
+                                    },
                                     modifier = Modifier.align(Alignment.BottomCenter).padding(start = 10.dp, end = 10.dp, bottom = above).widthIn(max = 560.dp)
                                         .heightIn(max = (maxHeight - above - statusBar - 24.dp).coerceAtLeast(120.dp)),
                                 )
@@ -1667,6 +1672,7 @@ private fun SignInSheet(model: AppModel, again: AccountContext?, close: () -> Un
                 when {
                     again == null -> "You'll approve it on your account's server."
                     again.expired -> "Your sign-in to ${again.name} has run out."
+                    again.settingsRefused -> "Signing in again lets parfait read your saved feeds and settings."
                     else -> "Signing in again lets parfait send notifications to this phone."
                 },
                 color = colors.muted,

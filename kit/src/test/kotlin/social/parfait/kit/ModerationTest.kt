@@ -430,4 +430,31 @@ class ModerationTest {
         assertEquals(listOf("at://x/app.bsky.feed.post/1"), moderation.hiddenPosts)
         assertEquals(1, preferences.savedItems.size)
     }
+
+    @Test
+    fun trendsOpenTheirFeedsAndLeaveOutMutedWords() {
+        val feed = "did:plc:qrz3lhbyuxbeilrc6nekdqme"
+        val body = ParfaitJson.parseToJsonElement(
+            """{ "trends": [
+              { "displayName": "Pacific storm", "description": "Snow across the West", "link": "/profile/$feed/feed/a1" },
+              { "displayName": "A dog", "link": "/profile/$feed/feed/b2" },
+              { "displayName": "Somewhere else", "link": "/hashtag/else" },
+              { "link": "/profile/$feed/feed/c3" }
+            ] }""",
+        ) as JsonObject
+        val trends = body.arr("trends").lenient(Trend::read)
+        assertEquals(
+            listOf(
+                Trend("Pacific storm", "Snow across the West", "at://$feed/app.bsky.feed.generator/a1"),
+                Trend("A dog", "", "at://$feed/app.bsky.feed.generator/b2"),
+            ),
+            trends,
+        )
+        fun left(vararg words: KeywordFilter) = trends.filter { !it.isMuted(options { copy(keywordFilters = words.toList()) }) }.map { it.name }
+        assertEquals(listOf("Pacific storm", "A dog"), left())
+        // In what it's called or what it's about; not one whose time is up.
+        assertEquals(listOf("A dog"), left(word("snow")))
+        assertEquals(listOf("Pacific storm"), left(word("dog")))
+        assertEquals(listOf("Pacific storm", "A dog"), left(word("dog", expiresAt = "2020-01-01T00:00:00Z")))
+    }
 }

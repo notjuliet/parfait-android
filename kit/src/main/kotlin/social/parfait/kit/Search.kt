@@ -208,6 +208,24 @@ suspend fun XrpcClient.searchPeople(text: String, limit: Int = 50): List<Profile
 suspend fun XrpcClient.searchFeeds(text: String, limit: Int = 30): List<FeedInfo> =
     query("app.bsky.unspecced.getPopularFeedGenerators", "query" to text, "limit" to limit).arr("feeds").lenient(FeedInfo::read)
 
+/** Something much talked about just now: what Bluesky calls it, what it's about, and its feed of it. */
+data class Trend(val name: String, val about: String, val feed: String) {
+    /** Whether a word muted is in it: what it opens on would be left out. */
+    fun isMuted(options: ModerationOptions): Boolean = KeywordFilter.match(options.preferences.keywordFilters, "$name $about", author = null) != null
+
+    companion object {
+        fun read(body: JsonObject): Trend {
+            val link = Links.target("https://bsky.app" + body.need("link"))
+            if (link !is Links.Target.Feed || !link.actor.startsWith("did:")) throw Malformed("link")
+            return Trend(body.need("displayName"), body.str("description") ?: "", "at://${link.actor}/app.bsky.feed.generator/${link.rkey}")
+        }
+    }
+}
+
+/** What's much talked about on Bluesky just now, in its order. */
+suspend fun XrpcClient.trends(limit: Int = 10): List<Trend> =
+    query("app.bsky.unspecced.getTrends", "limit" to limit).arr("trends").lenient(Trend::read)
+
 /** Help with a search as it's typed: what the word being typed could be. */
 object SearchAssist {
     data class Filter(val insert: String, val meaning: String)

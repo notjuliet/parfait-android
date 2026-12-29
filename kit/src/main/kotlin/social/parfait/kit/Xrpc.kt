@@ -149,6 +149,9 @@ class XrpcRequest(
  */
 fun interface XrpcTransport {
     suspend fun send(request: XrpcRequest): HttpAnswer
+
+    /** What the sign-in it carries was allowed, as its server put it; none for anyone's. */
+    val allowed: String? get() = null
 }
 
 /** A server asked as anyone, with no account: Bluesky's public AppView, say. */

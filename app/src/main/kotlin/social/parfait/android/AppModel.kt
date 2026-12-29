@@ -76,9 +76,12 @@ import social.parfait.kit.ReplySort
 import social.parfait.kit.Route
 import social.parfait.kit.Tab
 import social.parfait.kit.TabList
+import social.parfait.kit.Trend
 import social.parfait.kit.XrpcClient
+import social.parfait.kit.XrpcError
 import social.parfait.kit.chat
 import social.parfait.kit.markNotificationsSeen
+import social.parfait.kit.mayKeepPreferences
 import social.parfait.kit.moderation
 import social.parfait.kit.moderationAsKept
 import social.parfait.kit.notifications
@@ -89,6 +92,7 @@ import social.parfait.kit.profile
 import social.parfait.kit.quietly
 import social.parfait.kit.saveReplySort
 import social.parfait.kit.setPinnedOrder
+import social.parfait.kit.trends
 import social.parfait.kit.unreadNotifications
 
 /**
@@ -230,6 +234,12 @@ class AccountContext(
 
     /** Whether its sign-in has run out: nothing can be asked as it until it's signed in again. */
     var expired by mutableStateOf(false)
+
+    /**
+     * Whether its server refused its settings to a sign-in from before parfait asked for them on any server: none of them
+     * apply, nor its saved feeds, until it's signed in again.
+     */
+    var settingsRefused by mutableStateOf(false)
 
     val isGuest: Boolean get() = session == null
     val homeView: HomeView get() = preferences?.homeView ?: HomeView()
@@ -488,6 +498,18 @@ class AppModel(private val context: Context) {
     var recentPeople by mutableStateOf<Map<String, List<RecentPerson>>>(emptyMap())
         private set
 
+    /** What's much talked about on Bluesky, as last read: there at once as search is opened again. */
+    var trends by mutableStateOf<List<Trend>>(emptyList())
+        private set
+    private var trendsRead = 0L
+
+    /** Reads what's much talked about, unless it was a few minutes ago. */
+    suspend fun readTrends(account: AccountContext) {
+        if (trends.isNotEmpty() && SystemClock.elapsedRealtime() - trendsRead < 10 * 60_000L) return
+        trends = quietly { account.client.trends() } ?: return
+        trendsRead = SystemClock.elapsedRealtime()
+    }
+
     /** What the app was opened with, waiting to be opened once the app's ready. */
     var arriving by mutableStateOf<Arrival?>(null)
 
@@ -670,7 +692,7 @@ class AppModel(private val context: Context) {
     /** What a reply opened from a feed answers, as the feed brought it, by the reply's address: shown above it at once too. */
     val answering = ConcurrentHashMap<String, PostView>()
 
-    /** An account whose sign-in has run out, while it's asked to be signed in again. */
+    /** An account whose sign-in has run out, or doesn't cover its settings, while it's asked to be signed in again. */
     var signInAgain by mutableStateOf<AccountContext?>(null)
 
     /**
@@ -716,7 +738,7 @@ class AppModel(private val context: Context) {
             do {
                 account.readSettingsAgain = false
                 read = false
-                val body = quietly { account.pds?.preferencesAsKept() }
+                val body = preferencesOf(account)
                 val preferences = body?.let { quietly { AccountPreferences.read(it) } } ?: continue
                 settle(account, preferences)
                 note(account) { copy(preferences = body) }
@@ -743,6 +765,23 @@ class AppModel(private val context: Context) {
         } finally {
             account.readingSettings = false
         }
+    }
+
+    /**
+     * An account's preferences as its server has them, or none if they couldn't be read. Refused by one set up with another
+     * AppView than Bluesky's (Blacksky's, say), to a sign-in that doesn't cover that: it's asked to be signed in again, once.
+     */
+    private suspend fun preferencesOf(account: AccountContext): JsonObject? = try {
+        account.pds?.preferencesAsKept()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (refusal: Exception) {
+        if (refusal is XrpcError && refusal.status == 403 && !mayKeepPreferences(account.session?.allowed) && !account.settingsRefused) {
+            Log.w(TAG, "settings refused: $refusal")
+            account.settingsRefused = true
+            if (signInAgain == null) signInAgain = account
+        }
+        null
     }
 
     /** An account's tabs brought in line with the feeds pinned in its preferences: one that can't be read just now stays as it was. */
@@ -802,7 +841,7 @@ class AppModel(private val context: Context) {
     fun settleSettings(now: Boolean = false) {
         if (!watching) return
         for (account in accounts) {
-            if (!account.settingsMissing || account.readingSettings || account.expired || account.session == null) continue
+            if (!account.settingsMissing || account.readingSettings || account.expired || account.settingsRefused || account.session == null) continue
             if (!now && (!online || SystemClock.elapsedRealtime() < account.settingsNextTry)) continue
             scope.launch { readSettings(account) }
             if (account.profile == null) scope.launch { readProfile(account) }
@@ -1072,6 +1111,7 @@ class AppModel(private val context: Context) {
                 if (here != null && session != null) {
                     session.resume(data)
                     here.expired = false
+                    here.settingsRefused = false
                     if (signInAgain === here) signInAgain = null
                     arrivals.emit(data.did)
                     refresh(here)

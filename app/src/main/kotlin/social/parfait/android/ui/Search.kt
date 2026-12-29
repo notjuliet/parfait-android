@@ -2,10 +2,13 @@ package social.parfait.android.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -67,6 +70,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -86,6 +91,7 @@ import social.parfait.kit.Route
 import social.parfait.kit.SearchAssist
 import social.parfait.kit.SearchQuery
 import social.parfait.kit.SearchSort
+import social.parfait.kit.Trend
 import social.parfait.kit.quietly
 import social.parfait.kit.searchFeeds
 import social.parfait.kit.searchPeople
@@ -243,14 +249,15 @@ private fun Message(text: String) {
 
 /**
  * A search being typed, as the iOS app has it: a card floating over the page, over the box at the foot where the thumb is.
- * What's been looked for lately, or, as it's typed, what the word could be and people it could be, opened at a tap; or the
- * filters there are, asked for with their button. Looked for, the results open as a page.
+ * What's much talked about and what's been looked for lately, or, as it's typed, what the word could be and people it could
+ * be, opened at a tap; or the filters there are, asked for with their button. Looked for, the results open as a page.
  */
 @Composable
 fun SearchCard(
     state: SearchState, model: AppModel, account: AccountContext, submit: (String) -> Unit, openPerson: (ProfileBasic) -> Unit,
     /** A Bluesky or parfait link typed or pasted in: gone to, rather than looked for. */
     openLink: (String) -> Unit = {},
+    openTrend: (Trend) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = Parfait.colors
@@ -278,6 +285,8 @@ fun SearchCard(
         delay(200)
         people = quietly { account.client.suggestPeople(lookingUp) }.orEmpty()
     }
+    LaunchedEffect(account.did) { model.readTrends(account) }
+    val trends = remember(model.trends, account.moderation) { model.trends.filter { !it.isMuted(account.moderation) } }
     // Put in for the word being typed.
     fun fill(text: String) = state.box.setTextAndPlaceCursorAtEnd(SearchAssist.replacingWord(state.text, text))
     // Those a filter's value could be: with none of it typed yet, those opened from search lately.
@@ -296,6 +305,15 @@ fun SearchCard(
     // Nothing to offer for a filter's value, a site linked to say: no card, rather than an empty one.
     val valued = SearchAssist.fills.any { word.removePrefix("-").startsWith(it.insert) }
     if (valued && !state.showingFilters && !you && languages.isEmpty() && date == null && (person == null || those.isEmpty())) return
+    // A link to a post, a feed, a list, a starter pack or someone: gone to, as on the web and the iOS app.
+    val linked = remember(typed) { Links.target(typed) }
+    // The filters the word could be (from two letters, as on the web), then people.
+    val filtersFor = if (word.length >= 2) SearchAssist.filters(word) else emptyList()
+    val suggests = filtersFor.isNotEmpty() || people.isNotEmpty() && typed.isNotEmpty()
+    val anyRecent = recent.isNotEmpty() || recentPeople.isNotEmpty()
+    val showsTrends = typed.isEmpty() && trends.isNotEmpty()
+    // Nor where there's nothing else to show.
+    if (!state.showingFilters && !valued && linked == null && !suggests && !anyRecent && !showsTrends) return
     val shape = RoundedCornerShape(24.dp)
     AnimatedContent(
         state.showingFilters,
@@ -310,8 +328,11 @@ fun SearchCard(
                 SearchFilters(state, guest = account.isGuest)
                 return@Column
             }
-            // A link to a post, a feed, a list, a starter pack or someone: gone to, as on the web and the iOS app.
-            val linked = remember(typed) { Links.target(typed) }
+            // At the top, so what's under it stays by the thumb, and still, as it comes.
+            AnimatedVisibility(
+                showsTrends,
+                enter = fadeIn(tween(200, 60)) + expandVertically(tween(200)), exit = fadeOut(tween(90)) + shrinkVertically(tween(160)),
+            ) { Trending(trends, alone = !anyRecent, openTrend) }
             when {
                 linked != null -> Row(
                     Modifier.fillMaxWidth().inCard().clickable { openLink(typed) }.padding(horizontal = 8.dp).heightIn(min = 56.dp),
@@ -346,16 +367,11 @@ fun SearchCard(
                     val filter = if (word.startsWith("-")) "-lang:" else "lang:"
                     for ((code, name) in languages) FillRow(Icons.Language, name, code) { fill(filter + code) }
                 }
-                // Otherwise the filters the word could be (from two letters, as on the web), then people.
-                word.length >= 2 && SearchAssist.filters(word).isNotEmpty() || people.isNotEmpty() && typed.isNotEmpty() -> {
-                    if (word.length >= 2) for (each in SearchAssist.filters(word)) FillRow(Icons.Filter, each.meaning, each.insert) { fill(each.insert) }
+                suggests -> {
+                    for (each in filtersFor) FillRow(Icons.Filter, each.meaning, each.insert) { fill(each.insert) }
                     for (who in people) PersonSuggestion(who) { openPerson(who) }
                 }
-                recent.isEmpty() && recentPeople.isEmpty() -> Text(
-                    "Search posts, people and feeds. Filters like from: and has:media are suggested as you type.",
-                    Modifier.padding(horizontal = 18.dp, vertical = 10.dp), style = type.bodyMedium, color = colors.faint,
-                )
-                else -> {
+                anyRecent -> {
                     // Recent, and a way to clear all of it, as the iOS app has it.
                     Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Recent", Modifier.weight(1f), style = type.titleSmall, color = colors.faint)
@@ -444,6 +460,27 @@ private fun FilterCell(label: String, symbol: String, on: Boolean, modifier: Mod
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         if (on) Tick()
+    }
+}
+
+/** What's much talked about, a row of names, each opening Bluesky's feed of it: one line, as the card has the keyboard under it. */
+@Composable
+private fun Trending(trends: List<Trend>, alone: Boolean, open: (Trend) -> Unit) {
+    val colors = Parfait.colors
+    val type = MaterialTheme.typography
+    Column(Modifier.fillMaxWidth()) {
+        Text("Trending", Modifier.padding(start = 18.dp, top = 10.dp).semantics { heading() }, style = type.titleSmall, color = colors.faint)
+        Row(
+            // What's been looked for lately has room of its own over it.
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = if (alone) 10.dp else 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (trend in trends) Text(
+                trend.name,
+                Modifier.clip(CircleShape).background(colors.raised).clickable(role = Role.Button) { open(trend) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                style = type.bodyMedium, color = colors.ink, maxLines = 1,
+            )
+        }
     }
 }
 

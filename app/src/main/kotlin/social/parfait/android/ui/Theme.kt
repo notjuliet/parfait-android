@@ -157,21 +157,21 @@ data class Palette(
 
     /**
      * The palette with the accent's three colours in a hue (see [Accent]), and its paper, ink and greys leaning toward
-     * `greys`, as the web's lean toward its gold: parfait's own, as tuned, at gold. The greys a hue of their own, as they
-     * turn only once a slide's let go, every screen being drawn in them.
+     * `greys`, a little further than parfait's own lean toward the gold, as the web's do: those, as tuned, at gold. The greys have a
+     * hue of their own, as they turn only once a slide's let go, every screen being drawn in them.
      */
     fun accented(hue: Double, greys: Double = hue): Palette {
         fun pick(both: Accent.Both) = Color(0xFF000000.toInt() or if (dark) both.dark else both.light)
-        fun turn(color: Color) = if (greys == Accent.GOLD) color else Color(
-            0xFF000000.toInt() or Accent.turned(color.toArgb() and 0xFFFFFF, greys),
-        ).copy(alpha = color.alpha)
+        fun Color.plain() = toArgb() and 0xFFFFFF
+        fun ground(color: Color, asFaintAs: Color = color) = Color(0xFF000000.toInt() or Accent.ground(color.plain(), greys, asFaintAs.plain()))
+        fun grey(color: Color, on: Color = paper) = Color(0xFF000000.toInt() or Accent.grey(color.plain(), greys, on.plain()))
         val accent = if (hue == Accent.GOLD) this else Accent.shades(hue).let {
             copy(gold = pick(it.gold), goldInk = pick(it.goldInk), bubble = pick(it.bubble))
         }
         if (greys == Accent.GOLD) return accent
         return accent.copy(
-            paper = turn(paper), raised = turn(raised), ink = turn(ink), muted = turn(muted), faint = turn(faint), line = turn(line),
-            lifted = turn(lifted), code = code.copy(ground = turn(code.ground), comment = turn(code.comment)),
+            paper = ground(paper), raised = ground(raised), ink = grey(ink), muted = grey(muted), faint = grey(faint), line = ground(line),
+            lifted = ground(lifted, asFaintAs = paper), code = code.copy(ground = ground(code.ground), comment = grey(code.comment, on = code.ground)),
         )
     }
 
@@ -238,36 +238,44 @@ object Parfait {
         @Composable @ReadOnlyComposable get() = LocalPalette.current
 }
 
-/** Material's roles, filled from parfait's palette: its components, parfait's paper, ink and gold. */
-private fun scheme(p: Palette, dark: Boolean): ColorScheme = if (dark) darkColorScheme(
-    primary = p.goldInk, onPrimary = Color(0xFF2A1F05),
-    primaryContainer = Color(0xFF4A3A12), onPrimaryContainer = Color(0xFFF6E7C3),
-    secondary = p.muted, onSecondary = p.paper,
-    secondaryContainer = Color(0xFF2E2C2A), onSecondaryContainer = p.ink,
-    tertiary = p.code.type, onTertiary = p.paper,
-    background = p.paper, onBackground = p.ink, surface = p.paper, onSurface = p.ink,
-    surfaceVariant = p.raised, onSurfaceVariant = p.muted, surfaceTint = p.paper,
-    surfaceDim = Color(0xFF0E0E0C), surfaceBright = Color(0xFF2A2927),
-    surfaceContainerLowest = Color(0xFF0E0E0C), surfaceContainerLow = Color(0xFF1A1917), surfaceContainer = p.raised,
-    surfaceContainerHigh = Color(0xFF262523), surfaceContainerHighest = Color(0xFF2E2C2A),
-    inverseSurface = Color(0xFFE6E4E0), inverseOnSurface = Color(0xFF151411), inversePrimary = Color(0xFF8D6B33),
-    outline = p.faint, outlineVariant = p.line, error = p.liveInk, onError = p.paper,
-    scrim = Color.Black,
-) else lightColorScheme(
-    primary = p.goldInk, onPrimary = Color.White,
-    primaryContainer = Color(0xFFF6E7C3), onPrimaryContainer = Color(0xFF2E2205),
-    secondary = p.muted, onSecondary = p.paper,
-    secondaryContainer = Color(0xFFECEAE6), onSecondaryContainer = p.ink,
-    tertiary = p.code.type, onTertiary = Color.White,
-    background = p.paper, onBackground = p.ink, surface = p.paper, onSurface = p.ink,
-    surfaceVariant = p.raised, onSurfaceVariant = p.muted, surfaceTint = p.paper,
-    surfaceDim = Color(0xFFE9E8E4), surfaceBright = p.paper,
-    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF9F8F5), surfaceContainer = p.raised,
-    surfaceContainerHigh = Color(0xFFEFEEEA), surfaceContainerHighest = Color(0xFFE9E8E4),
-    inverseSurface = Color(0xFF2A2927), inverseOnSurface = Color(0xFFF5F4F1), inversePrimary = Color(0xFFE5C370),
-    outline = p.faint, outlineVariant = p.line, error = p.liveInk, onError = Color.White,
-    scrim = Color.Black,
-)
+/**
+ * Material's roles, filled from parfait's palette: its components, parfait's paper, ink and gold. Those the palette has no
+ * colour for, tuned beside its gold and its greys, turn with them (see [Palette.accented]).
+ */
+private fun scheme(p: Palette, dark: Boolean, accent: Double, greys: Double): ColorScheme {
+    fun gold(hex: Int) = Color(0xFF000000.toInt() or Accent.mark(hex, accent))
+    fun ground(hex: Int) = Color(0xFF000000.toInt() or Accent.ground(hex, greys))
+    fun grey(hex: Int, on: Int) = Color(0xFF000000.toInt() or Accent.grey(hex, greys, on))
+    return if (dark) darkColorScheme(
+        primary = p.goldInk, onPrimary = gold(0x2A1F05),
+        primaryContainer = gold(0x4A3A12), onPrimaryContainer = gold(0xF6E7C3),
+        secondary = p.muted, onSecondary = p.paper,
+        secondaryContainer = ground(0x2E2C2A), onSecondaryContainer = p.ink,
+        tertiary = p.code.type, onTertiary = p.paper,
+        background = p.paper, onBackground = p.ink, surface = p.paper, onSurface = p.ink,
+        surfaceVariant = p.raised, onSurfaceVariant = p.muted, surfaceTint = p.paper,
+        surfaceDim = ground(0x0E0E0C), surfaceBright = ground(0x2A2927),
+        surfaceContainerLowest = ground(0x0E0E0C), surfaceContainerLow = ground(0x1A1917), surfaceContainer = p.raised,
+        surfaceContainerHigh = ground(0x262523), surfaceContainerHighest = ground(0x2E2C2A),
+        inverseSurface = ground(0xE6E4E0), inverseOnSurface = grey(0x151411, on = 0xE6E4E0), inversePrimary = gold(0x8D6B33),
+        outline = p.faint, outlineVariant = p.line, error = p.liveInk, onError = p.paper,
+        scrim = Color.Black,
+    ) else lightColorScheme(
+        primary = p.goldInk, onPrimary = Color.White,
+        primaryContainer = gold(0xF6E7C3), onPrimaryContainer = gold(0x2E2205),
+        secondary = p.muted, onSecondary = p.paper,
+        secondaryContainer = ground(0xECEAE6), onSecondaryContainer = p.ink,
+        tertiary = p.code.type, onTertiary = Color.White,
+        background = p.paper, onBackground = p.ink, surface = p.paper, onSurface = p.ink,
+        surfaceVariant = p.raised, onSurfaceVariant = p.muted, surfaceTint = p.paper,
+        surfaceDim = ground(0xE9E8E4), surfaceBright = p.paper,
+        surfaceContainerLowest = Color.White, surfaceContainerLow = ground(0xF9F8F5), surfaceContainer = p.raised,
+        surfaceContainerHigh = ground(0xEFEEEA), surfaceContainerHighest = ground(0xE9E8E4),
+        inverseSurface = ground(0x2A2927), inverseOnSurface = grey(0xF5F4F1, on = 0x2A2927), inversePrimary = gold(0xE5C370),
+        outline = p.faint, outlineVariant = p.line, error = p.liveInk, onError = Color.White,
+        scrim = Color.Black,
+    )
+}
 
 /**
  * The system's own typeface, set as parfait sets its text: a post at 16sp, close enough to read as a paragraph; the
@@ -325,7 +333,7 @@ private data class Tones(val accent: Double = Accent.GOLD, val greys: Double = A
                 val own = (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).let { it.copy(surfaceTint = it.surface) }
                 Palette.system(own, dark) to own
             } else {
-                (if (dark) Palette.Dark else Palette.Light).accented(accent, greys).let { it to scheme(it, dark) }
+                (if (dark) Palette.Dark else Palette.Light).accented(accent, greys).let { it to scheme(it, dark, accent, greys) }
             }
         }
     }

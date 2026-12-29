@@ -3,6 +3,7 @@ package social.parfait.kit
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -462,5 +463,60 @@ class ThreadsReadTest {
         assertEquals("Cats", feed.displayName)
         val list = assertIs<Embed.Quote.List>(quote("""{ "${'$'}type": "app.bsky.graph.defs#listView", "uri": "at://did:plc:a/app.bsky.graph.list/1", "cid": "c", "creator": $creator, "name": "Friends", "purpose": "app.bsky.graph.defs#modlist", "indexedAt": "2026-11-27T12:00:00Z" }""")).list
         assertTrue(list.name == "Friends" && list.isModeration)
+    }
+
+    /**
+     * An account's server that keeps preferences as Bluesky's own does (its getPreferences.ts and putPreferences.ts): meant for
+     * the service a request names, or else the AppView it's set up with, which the sign-in has to cover; and passed on, not
+     * kept, when that isn't its AppView. Or as Tranquil has it (`tranquil`): anyone signed in may read them, one that names no
+     * service is meant for the server itself, and it keeps them whoever's named.
+     */
+    private class PreferencesServer(val appView: String, override val allowed: String, val tranquil: Boolean = false) : XrpcTransport {
+        var kept = 0
+
+        private fun covers(method: String, service: String) = allowed.split(" ").any {
+            it == "rpc:$method?aud=*" || it == "include:app.bsky.authFullApp?aud=${service.replace("#", "%23")}"
+        }
+
+        override suspend fun send(request: XrpcRequest): HttpAnswer {
+            val service = request.headers["atproto-proxy"] ?: if (tranquil) "did:web:pds.example" else "$appView#bsky_appview"
+            val reading = request.nsid == "app.bsky.actor.getPreferences"
+            val (status, answer) = when {
+                !(tranquil && reading) && !covers(request.nsid, service) -> 403 to json("error" to "InsufficientScope")
+                !tranquil && service != "$appView#bsky_appview" -> 501 to json("error" to "MethodNotImplemented")
+                reading -> 200 to json("preferences" to emptyList<JsonObject>())
+                else -> 200 to json().also { kept++ }
+            }
+            return HttpAnswer(status, okhttp3.Headers.headersOf(), answer.toString().encodeToByteArray())
+        }
+    }
+
+    @Test
+    fun preferencesAreReadAndKeptWhateverAppViewAServerHas() = runTest {
+        val bluesky = "did:web:api.bsky.app"
+        val blacksky = "did:web:api.blacksky.community"
+        val now = OAuthScope.full()
+        val before = now.split(" ").filter { "Preferences" !in it }.joinToString(" ")
+        assertTrue(mayKeepPreferences(now))
+        assertTrue(mayKeepPreferences("atproto transition:generic"))
+        for (old in listOf(before, "atproto rpc?lxm=app.bsky.actor.putPreferences&aud=did:web:api.bsky.app%23bsky_appview", "", null)) {
+            assertFalse(mayKeepPreferences(old), "$old")
+        }
+
+        val servers = listOf(
+            PreferencesServer(bluesky, now), PreferencesServer(blacksky, now), PreferencesServer(bluesky, now, tranquil = true),
+            // A sign-in from before, on the servers it always worked on.
+            PreferencesServer(bluesky, before), PreferencesServer(bluesky, before, tranquil = true),
+        )
+        for (server in servers) {
+            val client = XrpcClient(server)
+            client.preferences()
+            client.setAdultContent(true)
+            assertEquals(1, server.kept)
+        }
+
+        // And on one it never did: refused, for the app to ask for another sign-in.
+        val refusal = assertFailsWith<XrpcError> { XrpcClient(PreferencesServer(blacksky, before)).preferences() }
+        assertEquals(403, refusal.status)
     }
 }

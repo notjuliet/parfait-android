@@ -61,6 +61,8 @@ class OAuthSession(
     var data: OAuthSessionData = initial
         private set
 
+    override val allowed: String get() = data.scope
+
     @Volatile
     private var sender = DPoPSender(initial.key, http)
     private val renewing = Mutex()

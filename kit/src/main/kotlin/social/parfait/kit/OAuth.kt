@@ -74,6 +74,11 @@ object OAuthScope {
             "rpc:com.atproto.repo.uploadBlob?aud=*",
             // Telling a custom feed what's done with its posts, when it asks.
             "rpc:app.bsky.feed.sendInteractions?aud=*",
+            // Your preferences (saved feeds, muted words, Following settings), which your server keeps and checks against the
+            // AppView it's set up with, whichever is read through here: so any, or one set up with another (Blacksky's,
+            // Eurosky's) refuses them.
+            "rpc:app.bsky.actor.getPreferences?aud=*",
+            "rpc:app.bsky.actor.putPreferences?aud=*",
             // Reporting, to whichever moderation service is picked.
             "rpc:com.atproto.moderation.createReport?aud=*",
         )

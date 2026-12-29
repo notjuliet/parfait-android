@@ -495,8 +495,7 @@ private fun AccentHue(model: AppModel) {
     // The band, every ten degrees round: the mark in each hue, light or dark as the page is.
     val band = remember(colors.dark) {
         (0..360 step 10).map { hue ->
-            val both = Accent.made(hue.toDouble(), 0xE79D00, 0xDFB956)
-            Color(0xFF000000.toInt() or if (colors.dark) both.dark else both.light)
+            Color(0xFF000000.toInt() or Accent.mark(if (colors.dark) 0xDFB956 else 0xE79D00, hue.toDouble()))
         }
     }
     var sliding by remember { mutableStateOf(false) }
@@ -514,12 +513,12 @@ private fun AccentHue(model: AppModel) {
     }
 
     Column(Modifier.fillMaxWidth().padding(horizontal = SETTINGS_INSET.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // As tall as Reset, so nothing moves as it comes and goes.
+        // As tall as Reset, its room for a finger let out over the row, so nothing moves as it comes and goes.
         Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Accent", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = colors.ink)
             // While sliding, the number in Reset's place, so nothing moves.
             if (sliding) Text("$degrees°", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
-            else if (!atGold) TextButton({ model.chooseAccent(Accent.GOLD) }) { Text("Reset", color = colors.muted) }
+            else if (!atGold) TextButton({ model.chooseAccent(Accent.GOLD) }, Modifier.overhang(0.dp, 4.dp)) { Text("Reset", color = colors.muted) }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().height(28.dp)) {
             val density = LocalDensity.current
@@ -708,6 +707,7 @@ private fun OnceRead(actions: PostActions, content: @Composable () -> Unit) {
     val account = actions.account
     when {
         account.preferences != null -> content()
+        account.settingsRefused -> SettingsRow("Sign in again to load your settings") { actions.model.signInAgain = account }
         account.settingsFailures > 0 -> TryAgain("Couldn't load your settings.", Modifier.fillMaxWidth().padding(24.dp)) { actions.model.settleSettings(now = true) }
         else -> OnItsWay()
     }

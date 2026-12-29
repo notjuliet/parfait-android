@@ -224,11 +224,24 @@ suspend fun XrpcClient.changePreferences(change: (MutableList<JsonObject>) -> Un
     preferenceTurns.getOrPut(account) { Mutex() }.withLock {
         val preferences = readPreferences().toMutableList()
         change(preferences)
-        // Whose they are is named, as Bluesky's own app does: some servers (Tranquil) take one that doesn't say as meant for
-        // themselves, which signing in doesn't cover, and refuse it.
-        XrpcClient(transport, Bluesky.APP_VIEW_PROXY).procedure("app.bsky.actor.putPreferences", json("preferences" to preferences))
+        // A sign-in that covers them whoever they're for says nothing of that: they're the server's own to keep, and one set up
+        // with another AppView than Bluesky's, told they're Bluesky's, would pass them on there instead. One from before parfait
+        // asked for that covers Bluesky's alone, so they're named as such: some servers (Tranquil) take one that doesn't say as
+        // meant for themselves, and refuse it.
+        XrpcClient(transport, if (mayKeepPreferences(transport.allowed)) null else Bluesky.APP_VIEW_PROXY)
+            .procedure("app.bsky.actor.putPreferences", json("preferences" to preferences))
     }
 }
+
+/**
+ * Whether a sign-in covers an account's preferences on any server: one made with full access, or that asked for them whoever
+ * they're for. One from before parfait did can't read them on a server set up with another AppView than Bluesky's.
+ */
+fun mayKeepPreferences(allowed: String?): Boolean = allowed.orEmpty().split(" ").any {
+    it == "transition:generic" || it.startsWith("rpc") && "app.bsky.actor.putPreferences" in it && anyService.containsMatchIn(it)
+}
+
+private val anyService = Regex("[?&]aud=(\\*|%2A)(&|$)")
 
 private fun MutableList<JsonObject>.replaceOrAdd(found: (JsonObject) -> Boolean, make: (JsonObject?) -> JsonObject) {
     val at = indexOfFirst(found)
