@@ -3,6 +3,11 @@
 A native Bluesky app for Android, based on [parfait.social](https://parfait.social). In Kotlin and
 Jetpack Compose, with Material 3.
 
+## Install
+
+With [Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/notjuliet/parfait-android),
+or the [latest APK](https://github.com/notjuliet/parfait-android/releases/latest). Android 11 or later.
+
 ## Development
 
 `kit` talks to Bluesky; `app` is the app built on it.
