@@ -549,10 +549,24 @@ class AppModel(private val context: Context) {
         }
     }
 
-    /** Back a page in a tab; from the first page of one of the account's places, to the tab it was come to from. */
+    /**
+     * Back a page in a tab; from the first page of one of the account's places, to the tab it was come to from; and from a
+     * new tab's, to the tab it was opened from, closing it.
+     */
     fun goBack(tab: Tab) = changeTabs {
-        if (tab.path.isNotEmpty()) setPath(tab.path.dropLast(1), tab.id) else cameFrom(tab.id)?.let { activate(it.id) }
+        val from = openedFrom(tab.id)
+        when {
+            tab.path.isNotEmpty() -> setPath(tab.path.dropLast(1), tab.id)
+            from != null -> {
+                activate(from.id)
+                close(tab.id)
+            }
+            else -> cameFrom(tab.id)?.let { activate(it.id) }
+        }
     }
+
+    /** Whether there's anywhere back to in a tab. */
+    fun canGoBack(tab: Tab): Boolean = tab.path.isNotEmpty() || tab.place != null || tabs.openedFrom(tab.id) != null
 
     /** The accounts to switch between: the guest among them while it's in use, or no one's signed in. */
     fun switchable(showing: String): List<AccountContext> {

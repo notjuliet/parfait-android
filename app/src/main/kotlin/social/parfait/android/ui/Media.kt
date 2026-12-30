@@ -25,6 +25,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -32,6 +33,7 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,6 +58,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -117,6 +120,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -128,6 +132,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.round
@@ -179,6 +184,7 @@ import social.parfait.kit.LinkCard
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
 import social.parfait.kit.Route
+import social.parfait.kit.VideoTurns
 import social.parfait.kit.WebLink
 import social.parfait.kit.fileAddress
 import social.parfait.kit.quietly
@@ -244,8 +250,10 @@ class Stage {
     /** The picture out of its place, which the page hides meanwhile, so it isn't there twice. */
     var away by mutableStateOf<String?>(null)
 
-    /** Which of the videos on screen plays by itself. */
-    val turns = VideoTurns()
+    /** Whose turn it is of the videos on screen, and the one playing. */
+    val turns = VideoTurns { playing = it }
+    var playing by mutableStateOf<Any?>(null)
+        private set
 
     /** Whether videos and GIFs play by themselves, as chosen in Settings. */
     var autoplay by mutableStateOf(true)
@@ -298,45 +306,6 @@ val LocalMediaPost = staticCompositionLocalOf<MediaPost?> { null }
  * uncovered with it, and covered again with it.
  */
 class MediaCover(val label: String, val shown: MutableState<Boolean>)
-
-/**
- * Which of the videos on screen plays by itself: one at a time, as on the web and the iOS app, so two in view don't both
- * run. The newest to come mostly on screen takes over from the one before, unless that one's sound is on, which someone's
- * listening to; and when the one playing leaves, the one still on screen nearest the middle takes over.
- */
-class VideoTurns {
-    var playing by mutableStateOf<Any?>(null)
-        private set
-    private var loud: Any? = null
-
-    /** Those mostly on screen, by how far each is from the middle of it. */
-    private val onScreen = mutableMapOf<Any, Float>()
-
-    fun place(video: Any, mostly: Boolean, fromMiddle: Float) {
-        val was = video in onScreen
-        if (mostly) {
-            onScreen[video] = fromMiddle
-            if (!was && (playing == null || loud != playing)) playing = video
-        } else if (was) {
-            leave(video)
-        }
-    }
-
-    /** Played by hand: its turn, whatever's playing. */
-    fun byHand(video: Any) {
-        playing = video
-    }
-
-    fun sound(video: Any, on: Boolean) {
-        if (on) loud = video else if (loud == video) loud = null
-    }
-
-    fun leave(video: Any) {
-        onScreen.remove(video)
-        if (loud == video) loud = null
-        if (playing == video) playing = onScreen.minByOrNull { it.value }?.key
-    }
-}
 
 /**
  * The decoders videos play with: the phone's own first, as they're quickest; once one fails partway through a stream,
@@ -678,35 +647,39 @@ private fun MediaViewer(
             contentColor = Color.White,
             sheetShadowElevation = 0.dp,
         ) {
-            Box(Modifier.fillMaxSize()) {
+            // The pull's taken around it all, so the finger's measured against the screen, not the picture, and it can start on
+            // the words over it too.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                .pointerInput(Unit) {
+                    val tracker = VelocityTracker()
+                    var pulling = false
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            tracker.resetTracking()
+                            pulling = canPull && progress.value == 1f && thread == null
+                        },
+                        onDragEnd = {
+                            if (!pulling) return@detectVerticalDragGestures
+                            val speed = tracker.calculateVelocity().y
+                            if (abs(pulled) > screen.height * 0.12f || abs(speed) > 1600f) close()
+                            else scope.launch { animate(pulled, 0f, animationSpec = tween(200)) { now, _ -> pulled = now } }
+                        },
+                        onDragCancel = { scope.launch { animate(pulled, 0f, animationSpec = tween(200)) { now, _ -> pulled = now } } },
+                    ) { change, dy ->
+                        if (!pulling) return@detectVerticalDragGestures
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                        pulled += dy
+                    }
+                },
+            ) {
                 Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = progress.value * (1f - pull() * 0.85f)) })
-                // What's open, flying or at rest, following any pull. The pull's taken around it, so the finger's
-                // measured against the screen, not the picture.
+                // What's open, flying or at rest, following any pull.
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
-                            val tracker = VelocityTracker()
-                            var pulling = false
-                            detectVerticalDragGestures(
-                                onDragStart = {
-                                    tracker.resetTracking()
-                                    pulling = canPull && progress.value == 1f && thread == null
-                                },
-                                onDragEnd = {
-                                    if (!pulling) return@detectVerticalDragGestures
-                                    val speed = tracker.calculateVelocity().y
-                                    if (abs(pulled) > screen.height * 0.12f || abs(speed) > 1600f) close()
-                                    else scope.launch { animate(pulled, 0f, animationSpec = tween(200)) { now, _ -> pulled = now } }
-                                },
-                                onDragCancel = { scope.launch { animate(pulled, 0f, animationSpec = tween(200)) { now, _ -> pulled = now } } },
-                            ) { change, dy ->
-                                if (!pulling) return@detectVerticalDragGestures
-                                tracker.addPosition(change.uptimeMillis, change.position)
-                                change.consume()
-                                pulled += dy
-                            }
-                        }
                         .graphicsLayer {
                             if (!flying) {
                                 translationY = pulled
@@ -800,7 +773,8 @@ private fun MediaViewer(
                                     .navigationBarsPadding().padding(bottom = 4.dp),
                             ) {
                                 // Not while it's covered: what's said of it may say what's covered.
-                                if (!veiled) above()
+                                // A tap on it is one on what's open: words that can be held to copy them would keep it.
+                                if (!veiled) Box(Modifier.pointerInput(Unit) { detectTapGestures(onTap = { tapped() }) }) { above() }
                                 if (from != null) {
                                     ViewerPost(
                                         from, Modifier.padding(top = 8.dp),
@@ -987,7 +961,7 @@ private fun ViewerThread(state: ThreadState, from: MediaPost, interactions: Inte
             base.model, base.account,
             onReply = { post -> leave { base.openThread(post); base.onReply(post) } },
             onQuote = { post -> leave { base.onQuote(post) } },
-            onMenu = base.onMenu, say = base.say, outside = base.outside, likeAs = base.likeAs,
+            onMenu = base.onMenu, say = base.say, outside = base.outside, likeAs = base.likeAs, twoShown = base.twoShown,
         )
     }
     // No bar under it for its sections' row to stand over, nor a new post's button beside that.
@@ -1035,7 +1009,17 @@ private fun PictureViewer(stage: Stage, opened: Stage.Opened.Pictures) {
                 AsyncImage(images[current].thumb, null, flight.then(if (veiled) Modifier.unseen(40.dp) else Modifier), contentScale = ContentScale.Crop)
             }
         },
-        above = { PictureCaption(images, current, opened.post, stage.generatedAlt) { work -> opened.act(scope, work) } },
+        above = {
+            // Swiped between from here too, as over the pictures themselves.
+            Box(
+                Modifier.fillMaxWidth().scrollable(
+                    pager, Orientation.Horizontal, enabled = !zoomed && images.size > 1,
+                    reverseDirection = LocalLayoutDirection.current == LayoutDirection.Ltr, flingBehavior = PagerDefaults.flingBehavior(pager),
+                ),
+            ) {
+                PictureCaption(images, current, opened.post, stage.generatedAlt) { work -> opened.act(scope, work) }
+            }
+        },
         below = {},
         // Which of them this is, at the top, a pill tapped sliding along to it.
         among = if (images.size < 2) null else ViewerPlace(current, images.size) { to ->
@@ -1082,14 +1066,16 @@ private fun Description(text: String) {
     var open by remember(text) { mutableStateOf(false) }
     var more by remember(text) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text,
-            Modifier.heightIn(max = 240.dp).then(if (open) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-            // A shade dimmer than what the post says, under it: the picture's words, not theirs.
-            style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.8f),
-            maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
-            onTextLayout = { if (!open) more = it.hasVisualOverflow },
-        )
+        Copyable {
+            Text(
+                text,
+                Modifier.heightIn(max = 240.dp).then(if (open) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                // A shade dimmer than what the post says, under it: the picture's words, not theirs.
+                style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.8f),
+                maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (!open) more = it.hasVisualOverflow },
+            )
+        }
         if (more || open) {
             Text(
                 if (open) "Less" else "More", Modifier.clickable { open = !open }.padding(vertical = 2.dp),
@@ -1566,7 +1552,10 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
     val middle = LocalWindowInfo.current.containerSize.height / 2f
     // Its sound turned on, it's to be played, whether or not they play by themselves.
     var asked by remember { mutableStateOf(false) }
-    val plays = resumed.isAtLeast(Lifecycle.State.RESUMED) && (full || ((autoplay || asked) && turns?.playing == me))
+    val plays = resumed.isAtLeast(Lifecycle.State.RESUMED) && (full || ((autoplay || asked) && stage?.playing == me))
+    // Its page left for another, that one's take over at once.
+    val leaving = LocalPageLeaving.current
+    LaunchedEffect(leaving) { if (leaving) turns?.leave(me) }
     // Loaded ahead as it comes on the page, where it plays by itself; on mobile data, or where it waits to be played, only
     // once it is.
     val early = autoplay && !remember { context.isMetered() }
@@ -1610,7 +1599,8 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
             .clip(PostSize.corner)
             .background(Color.Black)
             .border(1.dp, colors.edge, PostSize.corner)
-            .onScreen { fraction, at -> turns?.place(me, fraction >= 0.6f, abs(at - middle)) }
+            // One that waits to be played has no turn to take. Full screen, it keeps its own, whatever the page does.
+            .onScreen { fraction, at -> if (!full && !leaving) turns?.place(me, if (autoplay || asked) fraction else 0f, abs(at - middle)) }
             .then(if (plays && sound) Modifier.keepScreenOn() else Modifier)
             .semantics { contentDescription = video.alt?.takeIf { it.isNotBlank() } ?: "Video" }
             .clickable(onClickLabel = "Open full screen") {

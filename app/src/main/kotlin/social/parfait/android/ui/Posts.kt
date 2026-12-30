@@ -163,6 +163,8 @@ class PostActions(
     val outside: (String) -> Unit = {},
     /** Likes a post as another of your accounts, or takes that one's like back: said, with a way to undo it. */
     val likeAs: (PostView, AccountContext) -> Unit = { _, _ -> },
+    /** Whether two tabs are shown side by side just now. */
+    val twoShown: () -> Boolean = { false },
 ) {
     /**
      * Your other accounts something can be opened as, as the web and the iOS app offer them: those signed in here besides

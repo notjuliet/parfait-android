@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -63,6 +64,9 @@ val LocalPageSwipe = staticCompositionLocalOf<PageSwipe?> { null }
 
 /** The page being drawn, by its id, for its sections to be known by. */
 val LocalPageId = staticCompositionLocalOf<String?> { null }
+
+/** Whether the page something's on is going, another taking its place. */
+val LocalPageLeaving = compositionLocalOf { false }
 
 /** How much of the finger's way the page follows: most of it, held back a little, as the iOS app's. */
 private const val FOLLOW = 0.6f

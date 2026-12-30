@@ -145,6 +145,8 @@ data class Tab(
     val path: List<Page> = emptyList(),
     /** Which of the account's places it is, if it's one. */
     val place: Place? = null,
+    /** The tab it was opened from, where that's gone back to (see [TabList.openedFrom]). */
+    val from: String? = null,
 ) {
     /**
      * One of an account's places, as on the web: opened from its own button (its picture, the bell, chats, Saved,
@@ -240,6 +242,17 @@ class TabList(
         val listed = ordered(place.account).filter { it.id != beside && it.id != besides }
         val lately = recentHeld.firstNotNullOfOrNull { seen -> listed.firstOrNull { it.id == seen } }
         return lately ?: listed.firstOrNull()
+    }
+
+    /**
+     * The tab one was opened from (see [openNew]), for Back from its first page to close it and return there: only while
+     * that's still the tab you were on before it, any of the account's places looked at between aside.
+     */
+    fun openedFrom(id: String): Tab? {
+        val tab = tab(id)?.takeIf { !it.pinned } ?: return null
+        val from = tab(tab.from)?.takeIf { it.id != beside } ?: return null
+        val before = recentHeld.firstNotNullOfOrNull { seen -> tab(seen)?.takeIf { it.id != id && it.account == tab.account && (it.place == null || it.id == from.id) } }
+        return from.takeIf { it.id == before?.id }
     }
 
     /** The tab a step before or after another among its account's, if there is one. */
@@ -348,17 +361,33 @@ class TabList(
             if (!inBackground) activate(existing.id)
             return existing.id
         }
-        val tab = Tab(UUID.randomUUID().toString(), account, pinned = false, root = page)
+        val tab = insert(page, account)
+        if (inBackground) tidy() else activate(tab.id)
+        return tab.id
+    }
+
+    /**
+     * Opens a page in a new tab and goes to it, Back from there closing it again (see [openedFrom]). One that has it already
+     * is gone to instead, but for the one in front: asked for from the page itself, it gets a tab of its own.
+     */
+    fun openNew(page: Page, account: String): String {
+        val id = tabsHeld.firstOrNull { it.id != active && it.account == account && it.current.route == page.route }?.id
+            ?: insert(page, account, from = active).id
+        activate(id)
+        return id
+    }
+
+    private fun insert(page: Page, account: String, from: String? = null): Tab {
+        val tab = Tab(UUID.randomUUID().toString(), account, pinned = false, root = page, from = from)
         // Right after the tab it was opened from, if that's one of the account's opened tabs; else at the end of them.
-        val from = activeTab
-        val fromAt = tabsHeld.indexOfFirst { it.id == from?.id }
-        if (from != null && !from.pinned && from.account == account && fromAt >= 0) {
-            tabsHeld = tabsHeld.toMutableList().apply { add(fromAt + 1, tab) }
+        val front = activeTab
+        val frontAt = tabsHeld.indexOfFirst { it.id == front?.id }
+        if (front != null && !front.pinned && front.account == account && frontAt >= 0) {
+            tabsHeld = tabsHeld.toMutableList().apply { add(frontAt + 1, tab) }
         } else {
             insertAfterAccount(tab, account)
         }
-        if (inBackground) tidy() else activate(tab.id)
-        return tab.id
+        return tab
     }
 
     fun activate(id: String) {

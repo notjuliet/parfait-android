@@ -116,7 +116,6 @@ fun PostMenu(post: PostView, actions: PostActions, interactions: Interactions, t
     Menu(reporting == null && asking == null && !listing, close, Modifier.widthIn(min = 240.dp, max = POST_MENU.dp)) {
         // Which post it's about is plain from the post, lit under it; said to TalkBack.
         Column(Modifier.semantics { paneTitle = "Post by ${post.author.name}" }) {
-            // Behind the one in front, as a browser opens one, as the web and the iOS app do; beside it, where two are shown.
             MenuRow(Icons.Outward, "Open in new tab") {
                 close()
                 actions.openInNewTab(post)
@@ -506,11 +505,13 @@ fun ReportSheet(subject: Reporting.Subject, actions: PostActions, close: () -> U
     }
 }
 
-/** A post opened in a tab of its own, behind the one in front, as a browser opens one; beside it, where two are shown. */
+/** A post opened in a tab of its own, and gone to, as the web's menu does; beside the one in front, where two are shown. */
 fun PostActions.openInNewTab(post: PostView) {
+    account.telling?.interacted(post.uri, FeedEvent.CLICKTHROUGH)
+    // Shown at once, while the rest of its conversation is read.
+    model.opening[post.uri] = post
+    val page = Page(Route.Thread(post.uri), post.pageTitle, post.author.avatar)
     model.changeTabs {
-        val id = open(Page(Route.Thread(post.uri), post.pageTitle, post.author.avatar), account.did, inBackground = true)
-        if (sideBySide) showBeside(id)
+        if (twoShown()) showBeside(open(page, account.did, inBackground = true)) else openNew(page, account.did)
     }
-    if (!model.tabs.sideBySide) say("Opened in a new tab")
 }

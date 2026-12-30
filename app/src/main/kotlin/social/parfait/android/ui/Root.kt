@@ -332,6 +332,11 @@ fun ParfaitRoot(model: AppModel) {
         }
     }
 
+    // Room for two side by side: a tablet, or a phone that opens out.
+    val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val roomy = windowWidth >= 720.dp
+    val roomForTwo by rememberUpdatedState(roomy)
+
     val actionsBy = remember(model) { mutableMapOf<AccountContext, PostActions>() }
     fun actionsFor(as_: AccountContext): PostActions = actionsBy.getOrPut(as_) {
         PostActions(
@@ -348,6 +353,7 @@ fun ParfaitRoot(model: AppModel) {
             },
             say = { words -> tell(words) },
             likeAs = ::likeAs,
+            twoShown = { roomForTwo && model.tabs.sideBySide },
         )
     }
     val actions = actionsFor(account)
@@ -462,9 +468,6 @@ fun ParfaitRoot(model: AppModel) {
         onDispose { if (model.whenSent === told) model.whenSent = {} }
     }
 
-    // Room for two side by side: a tablet, or a phone that opens out.
-    val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
-    val roomy = windowWidth >= 720.dp
     // Wide, one tab shown: the bar down the screen's side (see SideBar). Two side by side keep a bar each, to tell them
     // apart by, as the iOS app has them.
     val aside = windowWidth >= 600.dp && !(roomy && model.tabs.sideBySide)
@@ -499,9 +502,9 @@ fun ParfaitRoot(model: AppModel) {
 
     BackHandler(enabled = accountsUp) { accountsUp = false }
 
-    // Back from one of the account's places, at its first page: to the tab it was come to from. A page back within a tab
-    // is the page stack's (see PageStack), followed as it's drawn.
-    BackHandler(enabled = !accountsUp && tab != null && tab.path.isEmpty() && tab.place != null) {
+    // Back from the first page of one of the account's places, or of a tab opened from another: to the tab it was come to
+    // from. A page back within a tab is the page stack's (see PageStack), followed as it's drawn.
+    BackHandler(enabled = !accountsUp && tab != null && tab.path.isEmpty() && model.canGoBack(tab)) {
         model.tabs.activeTab?.let(model::goBack)
     }
 
@@ -1063,7 +1066,11 @@ private fun PageStack(tab: Tab, page: Page, back: Boolean, pop: () -> Unit, cont
                 .then(if (card) Modifier.clip(shape).border(1.dp, Parfait.colors.edge, shape) else Modifier)
                 .background(Parfait.colors.paper),
         ) {
-            known[id]?.let { kept.SaveableStateProvider(id) { CompositionLocalProvider(LocalPageId provides id) { content(it) } } }
+            known[id]?.let {
+                kept.SaveableStateProvider(id) {
+                    CompositionLocalProvider(LocalPageId provides id, LocalPageLeaving provides (transition.targetState == EnterExitState.PostExit)) { content(it) }
+                }
+            }
         }
     }
 }
@@ -1190,7 +1197,7 @@ private fun SideBar(
     val felt = LocalHapticFeedback.current
     val colors = Parfait.colors
     val alone = account.isGuest && model.accounts.isEmpty()
-    val canGoBack = tab != null && (tab.path.isNotEmpty() || tab.place != null)
+    val canGoBack = tab != null && model.canGoBack(tab)
     var steppedUp by remember { mutableStateOf(true) }
     Column(
         // Not clear of the keyboard, which it's left under rather than squeezed by; taller than the screen is, it scrolls.
@@ -1359,7 +1366,7 @@ private fun Bar(
     val type = MaterialTheme.typography
     val leftHanded = LocalLeftHanded.current
     val alone = account.isGuest && model.accounts.isEmpty()
-    val canGoBack = tab != null && (tab.path.isNotEmpty() || tab.place != null)
+    val canGoBack = tab != null && model.canGoBack(tab)
     // Nowhere back to, and well down the page: the way back up, where back would be, as the iOS app has it.
     val farUp = tab != null && !canGoBack && tab.current.id in LocalFarDown.current.pages
     // When that arrow last left the pill: the name slides into its place, where a tap meant for it can still come.

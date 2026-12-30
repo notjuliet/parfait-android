@@ -310,6 +310,61 @@ class TabTest {
     }
 
     @Test
+    fun aNewTabIsGoneToAndBackClosesItWhereItWasOpened() {
+        val list = TabList()
+        list.setPinned(feeds, me)
+        val one = list.ordered(me)[1].id
+        list.activate(one)
+        assertNull(list.openedFrom(one))
+        val a = list.openNew(thread("a"), me)
+        assertEquals(a, list.active)
+        assertEquals(one, list.openedFrom(a)?.id)
+        // One opened from it, closed again: back from the first is still to the feed.
+        val b = list.openNew(thread("b"), me)
+        assertEquals(a, list.openedFrom(b)?.id)
+        list.activate(a)
+        list.close(b)
+        assertEquals(one, list.openedFrom(a)?.id)
+        // The notifications looked at between don't come into it, nor another account.
+        list.openPlace(Tab.Place.NOTIFICATIONS, Page(Route.Notifications, "Notifications"), me)
+        list.setPinned(listOf(PinnedFeed.DISCOVER), TabList.GUEST)
+        list.activateLast(TabList.GUEST)
+        list.activate(a)
+        assertEquals(one, list.openedFrom(a)?.id)
+        assertEquals(one, kept(list).openedFrom(a)?.id)
+        // Come to from another tab since, it's a tab like any other.
+        list.activate(list.ordered(me)[2].id)
+        list.activate(a)
+        assertNull(list.openedFrom(a))
+    }
+
+    @Test
+    fun aNewTabFromAPlaceGoesBackToIt() {
+        val list = TabList()
+        list.setPinned(feeds, me)
+        val bell = list.openPlace(Tab.Place.NOTIFICATIONS, Page(Route.Notifications, "Notifications"), me)
+        val a = list.openNew(thread("a"), me)
+        assertEquals(bell, list.openedFrom(a)?.id)
+        list.openBeside(bell)
+        assertNull(list.openedFrom(a))
+    }
+
+    @Test
+    fun aNewTabIsOneAlreadyOpenUnlessItsTheOneInFront() {
+        val list = TabList()
+        list.setPinned(feeds, me)
+        val following = assertNotNull(list.active)
+        val a = list.open(thread("a"), me, inBackground = true)
+        assertEquals(a, list.openNew(thread("a"), me))
+        assertEquals(a, list.active)
+        list.activate(following)
+        list.push(thread("b"))
+        val b = list.openNew(thread("b"), me)
+        assertTrue(b != following && list.active == b)
+        assertEquals(Route.Thread("at://p/b"), list.tab(following)?.current?.route)
+    }
+
+    @Test
     fun signingOutClosesAnAccountsTabs() {
         val list = TabList()
         list.setPinned(feeds, me)

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -57,6 +58,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.HorizontalAlignmentLine
@@ -66,7 +69,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -418,7 +423,22 @@ private fun Tile(url: String?, alt: String, modifier: Modifier, badge: String? =
                 )
                 if (readable) {
                     DropdownMenu(reading, { reading = false }, Modifier.widthIn(max = 320.dp), shape = RoundedCornerShape(16.dp), containerColor = colors.lifted) {
-                        Text(alt, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.ink)
+                        val context = LocalContext.current
+                        val felt = LocalHapticFeedback.current
+                        val notices = LocalNotices.current
+                        // Held, all of it's copied: in a popup, Android has nowhere to show its own way to copy a part, as it
+                        // does under the picture once that's opened.
+                        val copied = {
+                            felt.performHapticFeedback(HapticFeedbackType.LongPress)
+                            reading = false
+                            copy(context, "Description", alt, { notices.say(Notice(it)) }, "Description copied")
+                        }
+                        Text(
+                            alt,
+                            Modifier.pointerInput(alt) { detectTapGestures(onLongPress = { copied() }) }
+                                .semantics { onLongClick("Copy") { copied(); true } }.padding(horizontal = 16.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = colors.ink,
+                        )
                     }
                 }
             }
