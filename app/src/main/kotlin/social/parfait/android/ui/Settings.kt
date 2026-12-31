@@ -196,6 +196,7 @@ fun SettingsPartScreen(section: SettingsSection, actions: PostActions, bottom: I
         when (section) {
             SettingsSection.APPEARANCE -> Appearance(actions.model)
             SettingsSection.LANGUAGES -> Languages(actions.model)
+            SettingsSection.ACCESSIBILITY -> Accessibility(actions.model)
             SettingsSection.FOLLOWING -> FollowingSettings(actions)
             SettingsSection.CHAT -> ChatSettings(actions)
             SettingsSection.MODERATION -> ModerationSettings(actions)
@@ -470,7 +471,7 @@ private fun saving(actions: PostActions, undo: () -> Unit, feeds: Boolean = fals
 
 // Appearance
 
-/** How the app looks and moves: this phone's, not the account's. */
+/** How the app looks: this phone's, not the account's. */
 @Composable
 private fun Appearance(model: AppModel) {
     // As the iOS app has it: one group, each a row of its own.
@@ -479,8 +480,6 @@ private fun Appearance(model: AppModel) {
         // The phone's own, from Android 12, the whole of them, as Android's apps take them.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Toggle("Use system colours", model.systemColours) { model.chooseSystemColours(it) }
         if (!model.systemColours) AccentHue(model)
-        Toggle("Autoplay videos and GIFs", model.autoplay) { model.chooseAutoplay(it) }
-        Toggle("Left-handed", model.leftHanded) { model.chooseLeftHanded(it) }
     }
 }
 
@@ -625,6 +624,18 @@ private fun Languages(model: AppModel) {
     MenuRow("Translate posts into", reading.map { it to PostLanguages.name(it) }, reading.firstOrNull { Translations.base(it) == target } ?: target) { code ->
         // The phone's own needs no choosing: none chosen is it.
         translations.chooseInto(code.takeIf { Translations.base(it) != Translations.phoneLang })
+    }
+}
+
+// Accessibility
+
+/** What makes the app easier to use, and what you post easier for others to: this phone's, as on the web. */
+@Composable
+private fun Accessibility(model: AppModel) {
+    SettingsGroup {
+        Toggle("Require alt text before posting", model.requireAlt) { model.chooseRequireAlt(it) }
+        Toggle("Autoplay videos and GIFs", model.autoplay) { model.chooseAutoplay(it) }
+        Toggle("Left-handed", model.leftHanded) { model.chooseLeftHanded(it) }
     }
 }
 

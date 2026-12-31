@@ -396,6 +396,15 @@ class AppModel(private val context: Context) {
         keeping.set(AUTOPLAY_KEY, on.toString())
     }
 
+    /** Whether a post waits for every picture, GIF and video in it to be described. Kept on this phone. */
+    var requireAlt by mutableStateOf(keeping.get(REQUIRE_ALT_KEY) == "true")
+        private set
+
+    fun chooseRequireAlt(on: Boolean) {
+        requireAlt = on
+        keeping.set(REQUIRE_ALT_KEY, on.toString())
+    }
+
     /** Posts translated into your language, and which you read: see [Translations]. */
     val translations = Translations(keeping)
 
@@ -1213,6 +1222,7 @@ class AppModel(private val context: Context) {
         private const val ACCOUNT_ORDER_KEY = "accountOrder"
         private const val THEME_KEY = "theme"
         private const val AUTOPLAY_KEY = "autoplay"
+        private const val REQUIRE_ALT_KEY = "requireAlt"
         private const val ACCENT_KEY = "accentHue"
         /** By its first name, as it's kept on phones that chose it. */
         private const val SYSTEM_COLOURS_KEY = "systemAccent"

@@ -33,6 +33,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -228,6 +229,13 @@ private sealed interface Pending {
     data object Gif : Pending
     data object Drafts : Pending
     data class Describe(val part: String, val picture: String?) : Pending
+    data class DescribeGif(val part: String) : Pending
+
+    companion object {
+        /** Describing what in a post has no description yet: its first such picture, else its GIF or its video. */
+        fun describe(part: Draft): Pending =
+            if (part.gif != null) DescribeGif(part.id) else Describe(part.id, part.undescribedPicture?.id)
+    }
 }
 
 /**
@@ -355,7 +363,10 @@ fun WritingBar(
         ) {
             itemsIndexed(parts, key = { _, part -> part.id }) { index, part ->
                 InterceptPlatformTextInput(picking) {
-                    PartEditor(writer, part, index, parts.size, account, describe = { picture -> asking = Pending.Describe(part.id, picture) })
+                    PartEditor(
+                        writer, part, index, parts.size, account,
+                        describe = { picture -> asking = Pending.Describe(part.id, picture) }, describeGif = { asking = Pending.DescribeGif(part.id) },
+                    )
                 }
             }
         }
@@ -455,7 +466,11 @@ fun WritingBar(
             }
             val send: @Composable () -> Unit = {
                 Button(
-                    { writer.send(page) },
+                    {
+                        // With descriptions required (see Settings), the first thing without one opens to be described instead.
+                        val lacking = if (model.requireAlt) model.drafts.lackingAlt(id) else null
+                        if (lacking != null) asking = Pending.describe(lacking) else writer.send(page)
+                    },
                     enabled = writer.canSend && cantReply == null,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -491,6 +506,7 @@ fun WritingBar(
             open(Writing(draft = picked))
         }
         is Pending.Describe -> Describe(writer, ask.part, ask.picture, close = { asking = null })
+        is Pending.DescribeGif -> DescribeGif(writer, ask.part, close = { asking = null })
         null -> Unit
     }
 }
@@ -506,7 +522,7 @@ private fun Modifier.still(on: Boolean): Modifier = if (!on) this else alpha(0.5
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PartEditor(
-    writer: Writer, part: Draft, index: Int, count: Int, account: AccountContext, describe: (picture: String?) -> Unit,
+    writer: Writer, part: Draft, index: Int, count: Int, account: AccountContext, describe: (picture: String?) -> Unit, describeGif: () -> Unit,
 ) {
     val colors = Parfait.colors
     val typedIn = writer.focused == part.id
@@ -614,10 +630,9 @@ private fun PartEditor(
             part.video?.let { DraftVideo(writer, part, it) { describe(null) } }
             part.gif?.let { gif ->
                 // Described for people who can't see it, at a tap, as a picture is; left empty, the GIF service's words go.
-                var describing by remember { mutableStateOf(false) }
                 Removable({ writer.setGif(part.id, null) }) {
-                    Box(Modifier.clickable(onClickLabel = "Describe the GIF") { describing = true }) {
-                        DraftGif(gif, Modifier.fillMaxWidth().aspectRatio((gif.width.toFloat() / gif.height).coerceIn(0.75f, 3f)).clip(PostSize.corner))
+                    Box(Modifier.clickable(onClickLabel = "Describe the GIF", onClick = describeGif)) {
+                        DraftGif(gif, Modifier.draftMedia(gif.width, gif.height))
                         val described = gif.alt.isNotBlank()
                         Text(
                             if (described) "ALT ✓" else "+ ALT",
@@ -627,7 +642,6 @@ private fun PartEditor(
                         )
                     }
                 }
-                if (describing) DescribeGif(writer, part.id, gif) { describing = false }
             }
             if (index == 0) part.quote?.let { QuotedDraft(it.name, it.handle, it.avatar, it.text) }
             // Its first link's card, or the post it links to, quoted: each with a way not to, as the web and the iOS app have it.
@@ -686,7 +700,7 @@ internal fun Removable(remove: () -> Unit, label: String = "Remove", content: @C
 
 /**
  * A draft's pictures in a row, each as it will be sent: taken out with its cross, described by tapping it, and marked
- * once it has been, as the iOS app has them. One alone is as wide as its shape makes it.
+ * once it has been, as the iOS app has them.
  */
 @Composable
 private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Unit) {
@@ -703,16 +717,16 @@ private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Uni
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (picture in part.images) {
-                val single = part.images.size == 1
-                val shape = (picture.width.toFloat() / picture.height).coerceIn(0.5f, 2.5f)
+                // One alone is as wide as a video would be; several, a little less, so more are in view.
+                val size = if (part.images.size == 1) Modifier.draftMedia(picture.width, picture.height)
+                else Modifier.draftMedia(picture.width, picture.height, 0.66f, 1.5f)
                 Removable({ writer.removePicture(part.id, picture.id) }) {
                     Box(
-                        Modifier.height(if (single) 220.dp else 140.dp).aspectRatio(if (single) shape else shape.coerceIn(0.66f, 1.5f))
-                            .clip(PostSize.corner).background(colors.raised).border(1.dp, colors.edge, PostSize.corner)
+                        size.background(colors.raised).border(1.dp, colors.edge, PostSize.corner)
                             .clickable(onClickLabel = "Describe picture") { describe(picture.id) },
                     ) {
                         DraftThumb(writer, picture, picture.alt.ifEmpty { null }, Modifier.fillMaxSize())
-                        Row(Modifier.align(Alignment.BottomStart).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        FlowRow(Modifier.align(Alignment.BottomStart).padding(6.dp), Arrangement.spacedBy(5.dp), Arrangement.spacedBy(5.dp)) {
                             Text(
                                 if (picture.alt.isBlank()) "+ ALT" else "ALT ✓",
                                 Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
@@ -762,11 +776,13 @@ private fun DraftThumb(writer: Writer, picture: Draft.Attached, description: Str
     AsyncImage(request, description, modifier, contentScale = scale)
 }
 
-/** A draft's video: a frame of it, how far it's got on its way to Bluesky, its cross, and whether it's been described. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** The size a draft's picture, video or GIF is seen at: small, as the iOS app has them, as wide as its shape makes it, within reason. */
+private fun Modifier.draftMedia(width: Int, height: Int, narrowest: Float = 0.75f, widest: Float = 1.8f): Modifier =
+    height(140.dp).aspectRatio((width.toFloat() / height).coerceIn(narrowest, widest)).clip(PostSize.corner)
+
+/** A frame of a draft's video, filling what it's in; a GIF, moving. */
 @Composable
-private fun DraftVideo(writer: Writer, part: Draft, video: Draft.Video, describe: () -> Unit) {
-    val colors = Parfait.colors
+private fun DraftFrame(writer: Writer, video: Draft.Video) {
     val frame by produceState<Bitmap?>(null, video.id) {
         // A GIF's shown by its picture instead.
         if (video.isGif) return@produceState
@@ -784,14 +800,20 @@ private fun DraftVideo(writer: Writer, part: Draft, video: Draft.Video, describe
             }.getOrNull()
         }
     }
+    if (video.isGif) writer.model.draftFiles.file(video.id).let { MovingGif(it, still = it, description = null, Modifier.fillMaxSize()) }
+    frame?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+}
+
+/** A draft's video: a frame of it, how far it's got on its way to Bluesky, its cross, and whether it's been described. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun DraftVideo(writer: Writer, part: Draft, video: Draft.Video, describe: () -> Unit) {
     Removable({ writer.removeVideo(part.id) }) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio((video.width.toFloat() / video.height).coerceIn(0.75f, 2f)).clip(PostSize.corner).background(Color.Black)
-                .clickable(onClickLabel = "Describe video", onClick = describe),
+            Modifier.draftMedia(video.width, video.height).background(Color.Black).clickable(onClickLabel = "Describe video", onClick = describe),
             contentAlignment = Alignment.Center,
         ) {
-            if (video.isGif) writer.model.draftFiles.file(video.id).let { MovingGif(it, still = it, description = null, Modifier.fillMaxSize()) }
-            frame?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            DraftFrame(writer, video)
             if (video.isGif) {
                 Text(
                     "GIF",
@@ -804,24 +826,26 @@ private fun DraftVideo(writer: Writer, part: Draft, video: Draft.Video, describe
             writer.uploading[part.id]?.let { progress ->
                 CircularWavyProgressIndicator({ progress }, Modifier.size(44.dp), color = Color.White, trackColor = Color.White.copy(alpha = 0.3f))
             }
-            Text(
-                if (video.alt.isBlank()) "+ ALT" else "ALT ✓",
-                Modifier.align(Alignment.BottomStart).padding(6.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.labelSmall, color = Color.White,
-            )
-            // Its captions, a WebVTT file for each language: not a GIF's, which has no sound to caption.
-            if (!video.isGif) {
-                var captioning by remember { mutableStateOf(false) }
-                val count = video.captions.orEmpty().size
+            // At either end, or the one over the other where there's no room for both: a tall video, larger words.
+            FlowRow(Modifier.align(Alignment.BottomStart).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
-                    if (count == 0) "+ CC" else "CC $count",
-                    Modifier.align(Alignment.BottomEnd).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Captions") { captioning = true }
-                        .padding(6.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    if (video.alt.isBlank()) "+ ALT" else "ALT ✓",
+                    Modifier.padding(6.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.labelSmall, color = Color.White,
                 )
-                if (captioning) CaptionsSheet(writer, part.id) { captioning = false }
+                // Its captions, a WebVTT file for each language: not a GIF's, which has no sound to caption.
+                if (!video.isGif) {
+                    var captioning by remember { mutableStateOf(false) }
+                    val count = video.captions.orEmpty().size
+                    Text(
+                        if (count == 0) "+ CC" else "CC $count",
+                        Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Captions") { captioning = true }
+                            .padding(6.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall, color = Color.White,
+                    )
+                    if (captioning) CaptionsSheet(writer, part.id) { captioning = false }
+                }
             }
         }
     }
@@ -1242,6 +1266,9 @@ private fun LocalTimeChip(writer: Writer, modifier: Modifier) {
     }
 }
 
+/** What a description's field says while it's empty: that it's needed, where descriptions are (see Settings), as Post may be what opened it. */
+private fun askingFor(usual: String, model: AppModel) = if (model.requireAlt) "Required before posting" else usual
+
 /**
  * Saying what a picture or the video shows, in words, for whoever can't see it: read out by a screen reader, and shown
  * where a picture doesn't load.
@@ -1252,6 +1279,8 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
     val draft = writer.draft(part) ?: return close()
     val was = if (picture != null) draft.images.firstOrNull { it.id == picture }?.alt else draft.video?.alt
     var text by remember { mutableStateOf(was ?: "") }
+    // Written for it meanwhile (see [Writer.generateAlt]), with nothing typed here: to check here.
+    LaunchedEffect(was) { if (text.isBlank()) text = was ?: "" }
     AskDialog(
         if (picture != null) "Describe this picture" else "Describe this video", close,
         // A tap beside it puts it away, but not what's been typed with it.
@@ -1287,9 +1316,15 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
                     )
                     failure?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.liveInk) }
                 }
+                draft.video?.takeIf { picture == null }?.let { video ->
+                    Box(
+                        Modifier.weight(1f, fill = false).align(Alignment.CenterHorizontally).heightIn(max = 220.dp)
+                            .aspectRatio((video.width.toFloat() / video.height).coerceIn(0.5f, 2.5f)).clip(PostSize.corner).background(Color.Black),
+                    ) { DraftFrame(writer, video) }
+                }
                 OutlinedTextField(
                     text, { text = it.take(ImageLimits.MAX_ALT) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 8,
-                    placeholder = { Text("What it shows, for people who can't see it") },
+                    placeholder = { Text(askingFor("What it shows, for people who can't see it", writer.model)) },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 )
             }
@@ -1307,8 +1342,9 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
 
 /** Describing a draft's GIF for people who can't see it, as the iOS app does. Left empty, the GIF service's own words go with it, as in Bluesky's app. */
 @Composable
-private fun DescribeGif(writer: Writer, part: String, gif: Draft.Gif, close: () -> Unit) {
+private fun DescribeGif(writer: Writer, part: String, close: () -> Unit) {
     val colors = Parfait.colors
+    val gif = writer.draft(part)?.gif ?: return close()
     var text by remember { mutableStateOf(gif.alt) }
     AskDialog(
         "Describe the GIF", close, stays = text != gif.alt,
@@ -1317,10 +1353,10 @@ private fun DescribeGif(writer: Writer, part: String, gif: Draft.Gif, close: () 
                 DraftGif(gif, Modifier.weight(1f, fill = false).fillMaxWidth().height(160.dp).clip(PostSize.corner), ContentScale.Fit)
                 OutlinedTextField(
                     text, { text = it.take(ImageLimits.MAX_ALT) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 8,
-                    placeholder = { Text("Describe it") },
+                    placeholder = { Text(askingFor("Describe it", writer.model)) },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 )
-                Text("Left empty, it's described as “${gif.title}”.", style = MaterialTheme.typography.bodySmall, color = colors.faint)
+                if (!writer.model.requireAlt) Text("Left empty, it's described as “${gif.title}”.", style = MaterialTheme.typography.bodySmall, color = colors.faint)
             }
         },
         confirm = {

@@ -163,6 +163,33 @@ class ThreadDraftTest {
     }
 
     @Test
+    fun whatHasNoDescriptionIsFoundPostByPost() {
+        val list = DraftList()
+        list.start("d", "did:plc:me")
+        list.write("one", "d")
+        val second = list.addPost("d", partId = "b")!!
+        assertNull(list.lackingAlt("d"))
+        // Pictures, in order; spaces are no description.
+        list.attach(Draft.Attached("p1", "A cat", 1, 1, "image/jpeg"), "d")
+        list.attach(Draft.Attached("p2", " \n", 1, 1, "image/jpeg"), "d")
+        list.attach(Draft.Attached("p3", "", 1, 1, "image/jpeg"), "d")
+        assertEquals("p2", list.lackingAlt("d")?.undescribedPicture?.id)
+        list.describe("p2", "d", "A dog")
+        assertEquals("p3", list.lackingAlt("d")?.undescribedPicture?.id)
+        list.describe("p3", "d", "A bird")
+        assertNull(list.lackingAlt("d"))
+        // Then the next post's: a GIF, whose service's own words don't count, or a video.
+        list.update(second) { it.copy(gif = Draft.Gif("https://a.test/g.gif", "wave", "", 1, 1, "https://a.test/g.jpg")) }
+        assertEquals(second, list.lackingAlt("d")?.id)
+        list.update(second) { it.copy(gif = it.gif?.copy(alt = "Someone waving")) }
+        assertNull(list.lackingAlt("d"))
+        list.update(second) { it.copy(gif = null, video = Draft.Video("v", "", 1, 1, "video/mp4")) }
+        assertTrue(list.lackingAlt("d")?.let { it.id == second && it.undescribedPicture == null } == true)
+        list.update(second) { it.copy(video = it.video?.copy(alt = "Waves")) }
+        assertNull(list.lackingAlt("d"))
+    }
+
+    @Test
     fun aDraftCarriedToAnotherAccountGoesWholeAndIsSyncedAfresh() {
         val list = DraftList()
         list.start("d", "did:plc:me")

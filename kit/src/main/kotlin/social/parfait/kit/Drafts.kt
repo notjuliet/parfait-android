@@ -179,6 +179,13 @@ data class Draft(
     /** Whether it has pictures, a video or a GIF: beside them there's no place for a page's card. */
     val hasMedia: Boolean get() = images.isNotEmpty() || video != null || gif != null
 
+    /** The first of its pictures without a description. */
+    val undescribedPicture: Attached? get() = images.firstOrNull { Compose.trimmed(it.alt).isEmpty() }
+
+    /** Whether something in it has no description of its own: a picture, its video, or its GIF, whatever the GIF service calls it. */
+    val lacksAlt: Boolean
+        get() = undescribedPicture != null || listOfNotNull(video?.alt, gif?.alt).any { Compose.trimmed(it).isEmpty() }
+
     /** Whether it can take a GIF: nothing else of its kind in it yet. */
     val canAddGif: Boolean get() = !hasMedia
 
@@ -277,6 +284,9 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
 
     /** What goes out: the first post, and those after it with anything in them. */
     fun outgoing(id: String): List<Draft> = parts(id).filterIndexed { index, draft -> index == 0 || draft.hasSomethingToPost }
+
+    /** The first post going out with something undescribed in it, for when descriptions are asked for. */
+    fun lackingAlt(id: String): Draft? = outgoing(id).firstOrNull { it.lacksAlt }
 
     /** Whether there's anything in a draft to keep, in any of its posts. */
     fun worthKeeping(id: String): Boolean = parts(id).any { it.worthKeeping }

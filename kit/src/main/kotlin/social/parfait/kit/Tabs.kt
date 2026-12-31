@@ -29,9 +29,10 @@ enum class PeopleKind {
 enum class SettingsSection(val title: String) {
     @SerialName("appearance") APPEARANCE("Appearance"),
     @SerialName("languages") LANGUAGES("Languages"),
+    @SerialName("accessibility") ACCESSIBILITY("Accessibility"),
     @SerialName("following") FOLLOWING("Following feed"),
     @SerialName("notifications") NOTIFICATIONS("Notifications"),
-    @SerialName("chat") CHAT("Chats"),
+    @SerialName("chat") CHAT("Chat"),
     @SerialName("moderation") MODERATION("Moderation"),
 
     /** Bluesky's word on the account's reports: only listed when the account can read it. */
@@ -48,7 +49,7 @@ enum class SettingsSection(val title: String) {
 
     companion object {
         /** Those listed in Settings itself, in order; the rest are opened from one of them. */
-        val listed = listOf(APPEARANCE, LANGUAGES, FOLLOWING, NOTIFICATIONS, CHAT, MODERATION)
+        val listed = listOf(APPEARANCE, LANGUAGES, ACCESSIBILITY, FOLLOWING, NOTIFICATIONS, CHAT, MODERATION)
     }
 }
 
