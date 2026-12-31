@@ -1565,7 +1565,6 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
     LaunchedEffect(plays, sound, ready, full) {
         held.ahead.watched = full || sound
         if (!ready) return@LaunchedEffect
-        turns?.sound(me, sound)
         // Full screen, its sound is its own to turn on and off, and whether it plays (see VideoFull).
         if (full) return@LaunchedEffect
         held.player.sound(sound)
@@ -1578,6 +1577,11 @@ fun VideoPost(video: Embed.VideoView, ratio: Float) {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 val stopped = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS || reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
                 if (!playWhenReady && stopped && !held.full) sound = false
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                // Given up on, not being made ready again (see [loopingPlayer]).
+                if (held.player.playbackState == Player.STATE_IDLE && !held.full) turns?.cantPlay(me)
             }
         }
         held.player.addListener(listener)
