@@ -174,6 +174,16 @@ class ModerationTest {
     }
 
     @Test
+    fun aLabelSaysWhatItDoesWhenItsOn() {
+        fun shownAs(severity: String, blurs: String) = LabelDefinition.of(LabelDefinition.Described("a", severity, blurs)).shownAs
+        // Covering something, it warns, however quietly it's said; so does one that's an alert.
+        for (severity in listOf("alert", "inform", "none")) for (blurs in listOf("content", "media")) assertEquals("Warn", shownAs(severity, blurs))
+        assertEquals("Warn", shownAs("alert", "none"))
+        assertEquals("Show badge", shownAs("inform", "none"))
+        assertNull(shownAs("none", "none"))
+    }
+
+    @Test
     fun aServicesOwnLabelsActAsItDescribesThem() {
         var options = options { copy(preferencesByLabeler = preferencesByLabeler + (other to emptyMap())) }
         options = options.copy(

@@ -172,10 +172,16 @@ fun LabelerLabels(labeler: String, actions: PostActions, header: @Composable () 
                             }
                         }
                         if (subscribed) {
-                            val now = if (adultOff) LabelPreference.HIDE else visibility(label)
-                            // As Settings' choices look, the same three as Content filters' menus.
+                            // Off, as it's meant to be shown, or what has it left out, in Bluesky's words.
+                            val shownAs = LabelDefinition.of(label).shownAs
+                            val now = when {
+                                adultOff -> LabelPreference.HIDE
+                                shownAs == null && visibility(label) == LabelPreference.WARN -> LabelPreference.IGNORE
+                                else -> visibility(label)
+                            }
                             SegmentedRow(
-                                listOf(LabelPreference.IGNORE to "Show", LabelPreference.WARN to "Warn", LabelPreference.HIDE to "Hide"), now, enabled = !adultOff,
+                                listOfNotNull(LabelPreference.IGNORE to "Off", shownAs?.let { LabelPreference.WARN to it }, LabelPreference.HIDE to "Hide"),
+                                now, enabled = !adultOff,
                             ) { choose(label, it) }
                         }
                     }

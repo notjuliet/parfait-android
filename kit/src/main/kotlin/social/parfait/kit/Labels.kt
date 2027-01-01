@@ -113,6 +113,17 @@ data class LabelDefinition(
     val behavior: Map<LabelTarget, Behavior>,
     val locales: List<Locale>,
 ) {
+    /**
+     * What it does when it's on, short of having what's labelled left out, in Bluesky's words: covers it or warns of it, or
+     * only marks it. Nothing for one that does neither, which is only ever off or left out.
+     */
+    val shownAs: String?
+        get() = when {
+            blur != BlurLevel.NONE || severity == SeverityLevel.ALERT -> "Warn"
+            severity == SeverityLevel.INFORM -> "Show badge"
+            else -> null
+        }
+
     /** Its name and what it's for, in one language, in its service's words. */
     @Serializable
     data class Locale(val lang: String, val name: String, val description: String)
