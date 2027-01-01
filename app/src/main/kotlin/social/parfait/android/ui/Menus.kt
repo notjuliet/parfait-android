@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -22,9 +23,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -441,64 +444,73 @@ fun ReportSheet(subject: Reporting.Subject, actions: PostActions, close: () -> U
                         )
                     }
                 }
-                else -> Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Where it can go, for the reason picked: Bluesky first, then others that take it.
-                    val targets = remember(chosenReason) { Reporting.targets(actions.account.moderation.services, subject, chosenReason.value) }
-                    val chosen = targets.firstOrNull { it.did == to } ?: targets.firstOrNull()
-                    if (targets.size > 1) {
-                        Column {
-                            Text("Send to", Modifier.padding(bottom = 4.dp), style = type.titleSmall, color = colors.faint)
-                            for (each in targets) {
-                                Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                        .selectable(chosen?.did == each.did, enabled = !sending, role = Role.RadioButton) { to = each.did }
-                                        .heightIn(min = 48.dp).padding(horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(each.name, Modifier.weight(1f), style = type.bodyLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (chosen?.did == each.did) Tick(size = 20.dp)
-                                }
-                            }
-                        }
-                    }
-                    Text(
-                        if (chosen == null || chosen.did == Bluesky.LABELER) "Sent to Bluesky's moderators." else "Sent to ${chosen.name}'s moderators.",
-                        style = type.bodyMedium, color = colors.faint,
-                    )
-                    OutlinedTextField(
-                        note, { if (it.length <= Reporting.MAX_NOTE) note = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
-                        placeholder = { Text("Anything they should know (optional)") }, enabled = !sending,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    )
-                    error?.let { Text(it, style = type.bodyMedium, color = colors.liveInk) }
-                    Button(
-                        {
-                            sending = true
-                            error = null
-                            actions.model.act {
-                                try {
-                                    val other = chosen?.takeIf { it.did != Bluesky.LABELER }
-                                    if (other != null) {
-                                        XrpcClient.reporting(session, other.did).report(subject, other.reasonType, note)
-                                        actions.say("Reported to ${other.name}. Thanks.")
-                                    } else {
-                                        XrpcClient.reporting(session).report(subject, chosenReason.value, note)
-                                        actions.say("Thanks, your report was sent")
+                // Where there's hardly any room (a phone on its side, its keyboard up), all of it scrolled.
+                else -> BoxWithConstraints {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()).heightIn(max = maxOf(maxHeight, 300.dp)).padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // Where it can go, for the reason picked: Bluesky first, then others that take it.
+                        val targets = remember(chosenReason) { Reporting.targets(actions.account.moderation.services, subject, chosenReason.value) }
+                        val chosen = targets.firstOrNull { it.did == to } ?: targets.firstOrNull()
+                        // However many there are, scrolled, with where it's going and sending it staying under them.
+                        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (targets.size > 1) {
+                                Column {
+                                    Text("Send to", Modifier.padding(bottom = 4.dp), style = type.titleSmall, color = colors.faint)
+                                    for (each in targets) {
+                                        Row(
+                                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                                .selectable(chosen?.did == each.did, enabled = !sending, role = Role.RadioButton) { to = each.did }
+                                                .heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(each.name, Modifier.weight(1f), style = type.bodyLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (chosen?.did == each.did) Tick(size = 20.dp)
+                                        }
                                     }
-                                    close()
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (failure: Exception) {
-                                    error = trouble(failure, "Couldn't send the report.")
-                                } finally {
-                                    sending = false
                                 }
                             }
-                        },
-                        modifier = Modifier.fillMaxWidth(), enabled = !sending,
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
-                        shapes = ButtonDefaults.shapes(),
-                    ) { Text(if (sending) "Sending…" else "Send report") }
+                            OutlinedTextField(
+                                note, { if (it.length <= Reporting.MAX_NOTE) note = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
+                                placeholder = { Text("Anything they should know (optional)") }, enabled = !sending,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            )
+                        }
+                        Text(
+                            if (chosen == null || chosen.did == Bluesky.LABELER) "Sent to Bluesky's moderators." else "Sent to ${chosen.name}'s moderators.",
+                            style = type.bodyMedium, color = colors.faint,
+                        )
+                        error?.let { Text(it, style = type.bodyMedium, color = colors.liveInk) }
+                        Button(
+                            {
+                                sending = true
+                                error = null
+                                actions.model.act {
+                                    try {
+                                        val other = chosen?.takeIf { it.did != Bluesky.LABELER }
+                                        if (other != null) {
+                                            XrpcClient.reporting(session, other.did).report(subject, other.reasonType, note)
+                                            actions.say("Reported to ${other.name}. Thanks.")
+                                        } else {
+                                            XrpcClient.reporting(session).report(subject, chosenReason.value, note)
+                                            actions.say("Thanks, your report was sent")
+                                        }
+                                        close()
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (failure: Exception) {
+                                        error = trouble(failure, "Couldn't send the report.")
+                                    } finally {
+                                        sending = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(), enabled = !sending,
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.ink, contentColor = colors.paper),
+                            shapes = ButtonDefaults.shapes(),
+                        ) { Text(if (sending) "Sending…" else "Send report") }
+                    }
                 }
             }
         }

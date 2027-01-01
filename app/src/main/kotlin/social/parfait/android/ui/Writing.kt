@@ -71,6 +71,7 @@ import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.then
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -869,7 +870,7 @@ private fun CaptionsSheet(writer: Writer, part: String, close: () -> Unit) {
     // Every language, by name.
     val languages = remember { PostLanguages.all.map { it.first }.sortedBy { PostLanguages.name(it) } }
     ModalBottomSheet(close, containerColor = colors.paper) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
             Text("Captions", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = type.titleLarge, color = colors.ink)
             for (caption in captions) {
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
