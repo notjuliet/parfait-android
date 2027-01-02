@@ -465,7 +465,13 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                         val post = item.post
                         if (post == null) {
                             val why = (item.content as? ThreadItem.Content.Unavailable)?.why ?: "unavailable"
-                            AwayRow("Post $why", above = item != shape.above.first() || shape.startsHigher, below = true, small = false)
+                            val words = when (why) {
+                                "deleted" -> "Deleted post"
+                                "blocked" -> "Blocked post"
+                                "only shown to people signed in" -> "Only shown when signed in"
+                                else -> "Post unavailable"
+                            }
+                            AwayRow(words, above = item != shape.above.first() || shape.startsHigher, below = true, small = false)
                         } else {
                             PostRow(post, actions, interactions, above = item != shape.above.first() || shape.startsHigher, below = true, foldsHidden = post.author.did != author)
                         }
@@ -494,7 +500,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                             Text(
                                 when (why) {
                                     "blocked" -> "Blocked post"
-                                    "only shown to people signed in" -> "Post only shown to people signed in"
+                                    "only shown to people signed in" -> "Only shown when signed in"
                                     // Bluesky says the same of one deleted as of one never there.
                                     else -> "Post not found"
                                 },
@@ -753,7 +759,7 @@ private fun ReplyTree(
         PostRow(node.post, actions, interactions, above = straight, below = deeper || replies.isNotEmpty(), small = true)
         if (deeper) Hanging(last = true, toPicture = false) { Onward("Continue thread") { actions.openThread(node.post) } }
         if (replies.isNotEmpty()) when {
-            folded -> Hanging(last = true, toPicture = false, fold = fold) {
+            folded -> Hanging(last = true, toPicture = false, fold = fold, folded = true) {
                 val count = maxOf(node.post.replyCount, replies.size)
                 Onward(if (count == 1) "1 reply" else "$count replies", arrow = false, act = fold)
             }
@@ -778,7 +784,7 @@ private fun ReplyTree(
  * last. That stretch of the line, a finger wide, folds the branch.
  */
 @Composable
-private fun Hanging(last: Boolean, toPicture: Boolean, fold: (() -> Unit)? = null, content: @Composable () -> Unit) {
+private fun Hanging(last: Boolean, toPicture: Boolean, fold: (() -> Unit)? = null, folded: Boolean = false, content: @Composable () -> Unit) {
     val colors = Parfait.colors
     val into = if (toPicture) TreeLine.PICTURE_TOP + TreeLine.PICTURE / 2 else 20
     Box(
@@ -805,7 +811,7 @@ private fun Hanging(last: Boolean, toPicture: Boolean, fold: (() -> Unit)? = nul
             Box(Modifier.matchParentSize()) {
                 Box(
                     Modifier.offset(x = (TreeLine.X - 12).dp).width(24.dp).then(if (last) Modifier.height((into + 6).dp) else Modifier.fillMaxHeight())
-                        .clickable(onClickLabel = "Fold these replies", onClick = fold),
+                        .clickable(onClickLabel = if (folded) "Show replies" else "Hide replies", onClick = fold),
                 )
             }
         }

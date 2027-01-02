@@ -41,7 +41,7 @@ class InboxTest {
             )
         )
         val open = item("none")
-        assertTrue(open.canAppeal && open.done == "Labeled: spam" && open.subject.what == "account")
+        assertTrue(open.canAppeal && open.done == "Labelled: spam" && open.subject.what == "account")
         assertEquals("Spam", open.action?.policies?.first()?.name)
         assertFalse(item("pending").canAppeal)
         assertEquals("Appeal pending", item("pending").appeal?.words)

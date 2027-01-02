@@ -87,12 +87,12 @@ class OAuthServerTest {
     fun aSignInAsAnotherAccountOrWithoutAtprotoIsRefused() = runTest {
         val servers = FakeServers { Triple(200, token(sub = "did:plc:someone-else"), emptyMap()) }
         val flow = OAuthFlow(OAuthClient.published(), http = servers.http)
-        assertTrue("another account" in failure { flow.finish(pending(), callback) })
+        assertTrue("a different account" in failure { flow.finish(pending(), callback) })
         // And the tokens it was given are handed back: the refresh token, which outlives the other, and the access token.
         val revoked = servers.asked.indices.filter { servers.asked[it].url.encodedPath == "/revoke" }.map { servers.form(it)["token"] }
         assertEquals(listOf("r", "a"), revoked)
         servers.answer = { Triple(200, token(scope = "transition:generic"), emptyMap()) }
-        assertTrue("without atproto" in failure { flow.finish(pending(), callback) })
+        assertTrue("doesn't include atproto" in failure { flow.finish(pending(), callback) })
     }
 
     @Test
@@ -119,7 +119,7 @@ class OAuthServerTest {
         val resolver = IdentityResolver(servers.http)
         // A site's own did:web, and a did:plc as PLC makes them, are asked for (and not found, here).
         for (did in listOf("did:web:example.com", "did:plc:ewvi7nxzyoun6zhxrhs64oiz")) {
-            assertTrue(runCatching { resolver.resolve(did) }.exceptionOrNull() is IdentityError.UnsupportedDid)
+            assertTrue(runCatching { resolver.resolve(did) }.exceptionOrNull() is IdentityError.NoDocument)
         }
         assertEquals(listOf("example.com", "plc.directory"), servers.asked.map { it.url.host })
         // Anything that could lead elsewhere isn't asked for at all.
@@ -183,13 +183,13 @@ class OAuthServerTest {
         val pds = "https://pds.test".toHttpUrl()
         suspend fun check(servers: FakeServers) = failure { OAuthFlow(OAuthClient.published(), http = servers.http).authServer(pds) }
         assertEquals("none", check(serving(described())))
-        assertTrue("secure" in check(serving(described(), issuer = "http://auth.test")))
-        assertTrue("securely" in check(serving(described("token_endpoint" to "http://auth.test/token"))))
-        assertTrue("as atproto has it" in check(serving(described("require_pushed_authorization_requests" to false))))
-        assertTrue("as atproto has it" in check(serving(described("code_challenge_methods_supported" to listOf("plain")))))
-        assertTrue("as atproto has it" in check(serving(described("dpop_signing_alg_values_supported" to listOf("RS256")))))
-        assertTrue("apps like parfait" in check(serving(described("client_id_metadata_document_supported" to false))))
-        assertTrue("describes another" in check(serving(described("issuer" to "https://other.test"))))
+        assertTrue("exactly one HTTPS authorization server" in check(serving(described(), issuer = "http://auth.test")))
+        assertTrue("don't all use HTTPS" in check(serving(described("token_endpoint" to "http://auth.test/token"))))
+        assertTrue("atproto's OAuth requirements" in check(serving(described("require_pushed_authorization_requests" to false))))
+        assertTrue("atproto's OAuth requirements" in check(serving(described("code_challenge_methods_supported" to listOf("plain")))))
+        assertTrue("atproto's OAuth requirements" in check(serving(described("dpop_signing_alg_values_supported" to listOf("RS256")))))
+        assertTrue("client ID metadata documents" in check(serving(described("client_id_metadata_document_supported" to false))))
+        assertTrue("OAuth metadata points to another server" in check(serving(described("issuer" to "https://other.test"))))
     }
 
     private fun session(clientId: String?, expired: Boolean = false) = OAuthSessionData(

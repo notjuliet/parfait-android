@@ -1224,7 +1224,7 @@ private fun SideBar(
             if (!alone) {
                 Box(
                     Modifier.fillMaxWidth().height(52.dp).clip(CircleShape)
-                        .combinedClickable(onClickLabel = "Your profile", onClick = openProfile, onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() })
+                        .combinedClickable(onClickLabel = if (account.isGuest) "Show accounts" else "Open your profile", onClick = openProfile, onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() })
                         .pointerInput(account.did) {
                             // Up or down, the next account, as the bar's pill takes it.
                             var moved = 0f
@@ -1240,7 +1240,7 @@ private fun SideBar(
                             }
                         }
                         .semantics {
-                            contentDescription = "Your profile"
+                            contentDescription = account.pictureLabel
                             customActions = listOf(CustomAccessibilityAction("Accounts") { openAccounts(); true })
                         },
                     contentAlignment = Alignment.Center,
@@ -1277,6 +1277,10 @@ private fun SideBar(
         compose?.invoke()
     }
 }
+
+/** What that picture is called: whose it is, by handle once that's known, as the iOS app says it. */
+private val AccountContext.pictureLabel: String
+    get() = if (isGuest) "Guest" else profile?.handle?.let { "Your profile, @$it" } ?: "Your profile"
 
 /**
  * The picture of whose tabs these are: stepped to by a swipe, it pushes the one before it out of its place, the way the
@@ -1464,9 +1468,9 @@ private fun Bar(
             if (!alone) {
                 val press = remember { MutableInteractionSource() }
                 Box(
-                    Modifier.padding(start = 8.dp).then(motion.picture).semantics { contentDescription = "Your profile" }
+                    Modifier.padding(start = 8.dp).then(motion.picture).semantics { contentDescription = account.pictureLabel }
                         .combinedClickable(
-                            press, indication = null, onClickLabel = "Your profile", onClick = openProfile,
+                            press, indication = null, onClickLabel = if (account.isGuest) "Show accounts" else "Open your profile", onClick = openProfile,
                             onLongClickLabel = "Show accounts", onLongClick = { felt.performHapticFeedback(HapticFeedbackType.LongPress); openAccounts() },
                         ),
                 ) {
@@ -1529,7 +1533,9 @@ private fun Bar(
             val others = model.withNews(account.did)
             if (others.isNotEmpty()) {
                 Box(Modifier.padding(end = 8.dp).semantics(mergeDescendants = true) {
-                    contentDescription = "Unread notifications or messages for " + others.joinToString(" and ") { it.name }
+                    val names = others.map { it.name }
+                    contentDescription = "Unread notifications or messages for " +
+                        if (names.size < 3) names.joinToString(" and ") else names.dropLast(1).joinToString(", ") + ", and " + names.last()
                 }) {
                     Avatar(others[0].profile?.avatar, 22, modifier = Modifier.border(1.5.dp, colors.gold, CircleShape))
                     if (others.size == 2) {
@@ -1581,7 +1587,8 @@ private fun AccountsBar(model: AppModel, account: AccountContext, motion: BarMot
                     // Something new, for any of them: the bell and chats are put away while this is up.
                     val news = each.unread + each.chatUnread > 0
                     PillButton(
-                        if (current) "Your profile" else "Switch to ${each.name}", 44.dp,
+                        // A guest's tap only puts the row away: nothing to say it does.
+                        if (!current) "Switch to ${each.name}" else if (!each.isGuest) "Open your profile" else null, 44.dp,
                         modifier = place.at.semantics { if (current) selected = true },
                         onClick = {
                             close()
@@ -1608,7 +1615,7 @@ private fun AccountsBar(model: AppModel, account: AccountContext, motion: BarMot
             // The settings at the far end, as at the foot of the tabs.
             if (!account.isGuest) {
                 // In their own place, as the iOS app has them, as chats and notifications are.
-                AccountsRound(Icons.SectionSettings, "Settings") {
+                AccountsRound(Icons.SectionSettings, "Settings", "Open Settings") {
                     close()
                     model.openPlace(Tab.Place.SETTINGS, Page(Route.Settings, "Settings"), account.did)
                 }
@@ -1618,9 +1625,9 @@ private fun AccountsBar(model: AppModel, account: AccountContext, motion: BarMot
 }
 
 @Composable
-private fun AccountsRound(icon: ImageVector, label: String, action: () -> Unit) {
+private fun AccountsRound(icon: ImageVector, label: String, clickLabel: String = label, action: () -> Unit) {
     val colors = Parfait.colors
-    PillButton(label, 44.dp, circle = 37.dp, onClick = action) {
+    PillButton(clickLabel, 44.dp, circle = 37.dp, onClick = action) {
         Box(Modifier.matchParentSize().background(colors.ink.copy(alpha = 0.06f)))
         Icon(icon, label, Modifier.size(20.dp), tint = colors.ink)
     }
@@ -1633,7 +1640,7 @@ private fun AccountsRound(icon: ImageVector, label: String, action: () -> Unit) 
  */
 @Composable
 private fun PillButton(
-    label: String, width: Dp, modifier: Modifier = Modifier, circle: Dp = 40.dp, onClick: () -> Unit,
+    label: String?, width: Dp, modifier: Modifier = Modifier, circle: Dp = 40.dp, onClick: () -> Unit,
     /** Over it, outside the circle: a dot on its corner, say. */
     over: @Composable BoxScope.() -> Unit = {},
     content: @Composable BoxScope.() -> Unit,
@@ -1678,7 +1685,7 @@ private fun SignInSheet(model: AppModel, again: AccountContext?, close: () -> Un
             Text(
                 when {
                     again == null -> "You'll be redirected to your hosting provider to sign in."
-                    again.expired -> "Your sign-in to ${again.name} has run out."
+                    again.expired -> again.profile?.handle?.let { "Your sign-in to @$it has expired." } ?: "Your sign-in has expired."
                     again.settingsRefused -> "Signing in again lets parfait read your saved feeds and settings."
                     else -> "Signing in again lets parfait send notifications to this phone."
                 },

@@ -1085,7 +1085,7 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
         }
         // At the far end, as on the web and the iOS app: the post's menu, for a guest too, who can still share it; then the
         // bookmark, last so it's in the same place on every post.
-        Plain(Icons.More, "More") { actions.onMenu(post, tell, light) }
+        Plain(Icons.More, "More", clickLabel = "Show options") { actions.onMenu(post, tell, light) }
         if (!guest) {
             // Filled from its top as it's saved, its ribbon tugged and swinging, as the iOS app and the web have it.
             val saved = done.bookmarked
@@ -1202,9 +1202,9 @@ private fun EditPencil(post: PostView, actions: PostActions, interactions: Inter
 }
 
 @Composable
-private fun Plain(icon: ImageVector, label: String, on: Boolean = false, action: () -> Unit) {
+private fun Plain(icon: ImageVector, label: String, on: Boolean = false, clickLabel: String = label, action: () -> Unit) {
     val colors = Parfait.colors
-    Box(Modifier.clip(CircleShape).clickable(onClickLabel = label, onClick = action).padding(8.dp)) {
+    Box(Modifier.clip(CircleShape).clickable(onClickLabel = clickLabel, onClick = action).padding(8.dp)) {
         Icon(icon, label, Modifier.size(18.dp), tint = if (on) colors.gold else colors.faint)
     }
 }

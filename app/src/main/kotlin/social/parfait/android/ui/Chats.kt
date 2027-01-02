@@ -202,7 +202,9 @@ fun ChatsScreen(actions: PostActions, bottom: Int) {
     // Leaving one, or declining a request, from its row: asked first, as from its own page.
     leaving?.let { convo ->
         val request = convo.isRequest
-        AskToLeave(request, { leaving = null }) { actions.model.act { if (!state.leave(convo.id)) actions.say("Couldn't leave it") } }
+        AskToLeave(request, { leaving = null }) {
+            actions.model.act { if (!state.leave(convo.id)) actions.say(if (request) "Couldn't decline the request" else "Couldn't leave the chat") }
+        }
     }
 }
 
@@ -905,7 +907,7 @@ private fun ReactingBar(state: ConversationState, message: ChatMessage, say: (St
         Icon(Icons.Emoji, null, Modifier.size(15.dp), tint = colors.muted)
         Spacer(Modifier.width(6.dp))
         Text(
-            "React to “${message.text.ifBlank { "this message" }}”", Modifier.weight(1f),
+            if (message.text.isBlank()) "React to this message" else "React to “${message.text}”", Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium, color = colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         // Where the keyboard types: out of sight, only there to be typed in.

@@ -267,7 +267,7 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
             )
             if (!draft.fits && name.isNotBlank()) {
                 Text(
-                    if (!ListLimits.takes(name)) "That name's too long." else "A description can be up to ${ListLimits.DESCRIPTION} characters.",
+                    if (!ListLimits.takes(name)) "A name can be up to ${ListLimits.NAME} characters." else "A description can be up to ${ListLimits.DESCRIPTION} characters.",
                     style = MaterialTheme.typography.bodyMedium, color = colors.goldInk,
                 )
             }
@@ -303,7 +303,12 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
         }
     }
     if (deleting && list != null) {
-        AskToDelete("this list", "Everyone's taken off it too. This can't be undone.", { deleting = false }) {
+        AskToDelete(
+            "this list",
+            if (list.isModeration) "The people on it will no longer be muted or blocked through it, by you or anyone else. This can't be undone."
+            else "Anyone using this list as a feed will lose access. This can't be undone.",
+            { deleting = false },
+        ) {
             deleting = false
             busy = true
             actions.model.act {

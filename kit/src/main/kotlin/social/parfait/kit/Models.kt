@@ -535,7 +535,7 @@ data class Threadgate(
             phrases += if (name != null) "people on $name" else "people on a list"
         }
         val last = phrases.lastOrNull() ?: return null
-        val joined = if (phrases.size < 3) phrases.joinToString(" or ") else phrases.dropLast(1).joinToString(", ") + " or " + last
+        val joined = if (phrases.size < 3) phrases.joinToString(" or ") else phrases.dropLast(1).joinToString(", ") + ", or " + last
         return "Only $joined can reply."
     }
 

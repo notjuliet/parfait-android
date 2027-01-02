@@ -63,7 +63,7 @@ object Gifs {
                 after?.let { addQueryParameter("pos", it) }
             }.build()
         val answer = http.send(Request.Builder().url(url).build())
-        if (answer.status != 200) throw XrpcError(answer.status, null, "Couldn't find GIFs just now.")
+        if (answer.status != 200) throw XrpcError(answer.status, null, "Couldn't load GIFs. Bluesky's GIF service returned ${answer.status}.")
         val body = ParfaitJson.parseToJsonElement(answer.text) as? JsonObject ?: throw Malformed("not an object")
         val results = body.arr("results").lenient(Result::read)
         val next = body.str("next")

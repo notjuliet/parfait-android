@@ -204,8 +204,8 @@ fun SearchScreen(state: SearchState, page: Page, model: AppModel, actions: PostA
     }
     Box(Modifier.fillMaxSize()) {
         when (state.section) {
-            SearchState.Section.TOP -> state.top?.let { FeedList(it, actions, interactions, bottom = bottom) }
-            SearchState.Section.LATEST -> state.latest?.let { FeedList(it, actions, interactions, bottom = bottom) }
+            SearchState.Section.TOP -> state.top?.let { FeedList(it, actions, interactions, bottom = bottom, empty = "No posts found.") }
+            SearchState.Section.LATEST -> state.latest?.let { FeedList(it, actions, interactions, bottom = bottom, empty = "No posts found.") }
             SearchState.Section.PEOPLE -> Found(state.people, "No one found.", bottom, { actions.model.act { state.loadPeople(account) } }) { who ->
                 PersonRow(who, actions, interactions)
             }
@@ -395,7 +395,7 @@ fun SearchCard(
                             Spacer(Modifier.width(14.dp))
                             Text(words, Modifier.weight(1f), style = type.bodyLarge, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             IconButton({ model.forgetSearch(account.did, words) }) {
-                                Icon(Icons.Close, "Forget", Modifier.size(18.dp), tint = colors.faint)
+                                Icon(Icons.Close, "Remove “$words”", Modifier.size(18.dp), tint = colors.faint)
                             }
                         }
                     }

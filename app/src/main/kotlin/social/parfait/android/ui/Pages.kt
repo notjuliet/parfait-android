@@ -99,7 +99,7 @@ private val PeopleKind.empty: String
         PeopleKind.KNOWN -> "No one you follow follows them."
         PeopleKind.MUTED -> "You haven't muted anyone."
         PeopleKind.BLOCKED -> "You haven't blocked anyone."
-        PeopleKind.MEMBERS -> "No one's on this list yet."
+        PeopleKind.MEMBERS -> "This list is currently empty."
     }
 
 /**
@@ -223,9 +223,10 @@ class PeopleState(
     companion object {
         fun of(actor: String, kind: PeopleKind) = PeopleState(kind.empty) { account, cursor -> account.client.people(kind, actor, cursor) }
 
-        fun members(list: String): PeopleState {
+        /** `empty` is what's said with no one on it: a starter pack says it its own way. */
+        fun members(list: String, empty: String = PeopleKind.MEMBERS.empty): PeopleState {
             val places = mutableMapOf<String, String>()
-            return PeopleState(PeopleKind.MEMBERS.empty, places) { account, cursor ->
+            return PeopleState(empty, places) { account, cursor ->
                 account.client.listMembers(list, cursor).let { (members, next) ->
                     for (member in members) places[member.who.did] = member.item
                     members.map { it.who } to next
@@ -684,7 +685,7 @@ private fun ListAbout(state: ListPageState, actions: PostActions, line: Boolean 
                         throw cancelled
                     } catch (_: Exception) {
                         state.muted = muted
-                        actions.say("Couldn't change that")
+                        actions.say(if (muted) "Couldn't unmute the list" else "Couldn't mute the list")
                     }
                 }
             }

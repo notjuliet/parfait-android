@@ -146,6 +146,13 @@ sealed class OAuthError(message: String) : Exception(message) {
     /** An answer to a sign-in other than the one under way: that one's still to be finished. */
     class OtherSignIn : Mismatch("the response was for another sign-in")
 
+    /**
+     * Approved as another account than the one asked for, on the server's page: theirs to put right, by signing in again
+     * as the one they meant. `handle` is that one's, where it has one; its DID stands in for it otherwise.
+     */
+    class OtherAccount(handle: String?, did: String) :
+        OAuthError("You signed in as a different account. Sign in again as ${handle?.let { "@$it" } ?: did}.")
+
     class Unsupported(what: String) : OAuthError("Couldn't sign in with your hosting provider: $what.")
 
     /** The sign-in has run out and can't be renewed: signing in again is the way back. */
@@ -166,6 +173,8 @@ data class PendingAuthorization(
     val server: AuthServerMetadata,
     /** The account it was started for: the one signed in must be it, as atproto has it. */
     val account: String,
+    /** That account's handle, to name it by if another's signed in instead. */
+    val handle: String? = null,
 )
 
 /**
@@ -210,7 +219,7 @@ class OAuthFlow(
         val page = server.authorizationEndpoint.toHttpUrl().newBuilder()
             .encodedQuery("client_id=${client.clientId.formEncoded}&request_uri=${requestUri.formEncoded}")
             .build()
-        return PendingAuthorization(page.toString(), state, verifier, key, server, identity.did)
+        return PendingAuthorization(page.toString(), state, verifier, key, server, identity.did, identity.handle)
     }
 
     /** Finishes a sign-in with the address the person was sent back to. */
@@ -241,7 +250,7 @@ class OAuthFlow(
         // start again, as the one asked for.
         if (token.sub != pending.account) {
             revoke(token, pending)
-            throw OAuthError.Mismatch("signed in as another account than ${pending.account}")
+            throw OAuthError.OtherAccount(pending.handle, pending.account)
         }
         // The server says which account it signed in: that account must be one it speaks for.
         val identity = resolver.resolve(token.sub)
@@ -400,8 +409,9 @@ class OAuthFlow(
     private suspend fun wellKnown(name: String, server: HttpUrl): JsonObject {
         val request = Request.Builder().url("${server.origin}/.well-known/$name").header("accept", "application/json").build()
         val answer = http.send(request)
-        if (answer.status != 200) throw OAuthError.Unsupported("${server.host} has no $name")
-        return ParfaitJson.parseToJsonElement(answer.text) as? JsonObject ?: throw OAuthError.Unsupported("${server.host} has no $name")
+        if (answer.status == 404) throw OAuthError.Unsupported("${server.host} has no $name metadata")
+        if (answer.status != 200) throw OAuthError.Unsupported("${server.host} returned ${answer.status} for its $name metadata")
+        return ParfaitJson.parseToJsonElement(answer.text) as? JsonObject ?: throw OAuthError.Unsupported("${server.host} has no $name metadata")
     }
 
     companion object {

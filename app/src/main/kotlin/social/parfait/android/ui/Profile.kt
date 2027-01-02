@@ -416,10 +416,13 @@ fun MadeRow(picture: String?, sign: ImageVector, name: String, about: String, op
     }
 }
 
-/** What someone's made, one under another, under their profile, more of it as its end nears: still being read, or a word where there's none. */
+/**
+ * What someone's made (`what`, "feeds"), one under another, under their profile, more of it as its end nears: still being
+ * read, or a word where there's none.
+ */
 @Composable
 fun <T : Any> MadeList(
-    made: Paged<T>, empty: String, header: @Composable () -> Unit, bottom: Int, account: AccountContext, alsoRefresh: suspend () -> Unit, row: @Composable (T) -> Unit,
+    made: Paged<T>, what: String, empty: String, header: @Composable () -> Unit, bottom: Int, account: AccountContext, alsoRefresh: suspend () -> Unit, row: @Composable (T) -> Unit,
 ) {
     val colors = Parfait.colors
     val scope = rememberCoroutineScope()
@@ -432,7 +435,7 @@ fun <T : Any> MadeList(
             item("header") { header() }
             when {
                 shown == null -> item("waiting") {
-                    if (made.failed) TryAgain("Couldn't load them.", Modifier.fillMaxWidth().padding(24.dp)) { scope.launch { made.refresh(account) } } else OnItsWay()
+                    if (made.failed) TryAgain("Couldn't load $what.", Modifier.fillMaxWidth().padding(24.dp)) { scope.launch { made.refresh(account) } } else OnItsWay()
                 }
                 shown.isEmpty() -> item("none") {
                     Text(
@@ -799,15 +802,15 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
             ProfileState.Section.LIKES ->
                 if (state.profile?.basic?.did == account.did) KeptPosts(state.likes, interactions.likedHere, interactions::isUnliked, actions, interactions, bottom, whoToo)
                 else FeedList(state.likes, actions, interactions, bottom = bottom, alsoRefresh = whoToo)
-            ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "No feeds yet.", none, bottom, account, whoToo) { feed -> FeedRow(feed, actions) }
-            ProfileState.Section.LISTS -> MadeList(state.madeLists, "No lists.", none, bottom, account, whoToo) { list ->
+            ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "feeds", "No feeds yet.", none, bottom, account, whoToo) { feed -> FeedRow(feed, actions) }
+            ProfileState.Section.LISTS -> MadeList(state.madeLists, "lists", "No lists.", none, bottom, account, whoToo) { list ->
                 MadeRow(list.avatar, if (list.isModeration) Icons.Block else Icons.List, list.name, if (list.isModeration) "Moderation list" else "List") {
                     actions.model.push(Route.FeedList(list.uri), list.name, list.avatar)
                 }
             }
             // Your own: a way to make another at the top, as the iOS app has it.
             ProfileState.Section.PACKS -> MadeList(
-                state.madePacks, "No starter packs yet.",
+                state.madePacks, "starter packs", "No starter packs yet.",
                 if ((state.profile?.basic?.did ?: state.actor) != account.did || account.isGuest) none else ({
                     NewRow("New starter pack") { makingPack = true }
                     Hairline()

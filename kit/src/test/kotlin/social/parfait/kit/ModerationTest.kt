@@ -248,7 +248,7 @@ class ModerationTest {
     @Test
     fun aMuteByListNamesTheList() {
         val post = post(author = mapOf("viewer" to mapOf("muted" to true, "mutedByList" to mapOf("name" to "Noise", "uri" to "at://x"))))
-        assertEquals("Muted by your list “Noise”", shown(post, options(), DisplayContext.CONTENT_LIST).filters.first().name)
+        assertEquals("Muted through the list “Noise”", shown(post, options(), DisplayContext.CONTENT_LIST).filters.first().name)
     }
 
     @Test

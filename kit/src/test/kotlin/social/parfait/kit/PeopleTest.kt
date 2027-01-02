@@ -35,7 +35,7 @@ class ChatTest {
         assertTrue(last.line == "hello there" && last.sender == "did:plc:a" && !last.isDeleted)
         assertEquals(listOf("💛" to listOf("did:plc:me", "did:plc:a")), last.reactionGroups)
         val gone = """{ "${'$'}type": "chat.bsky.convo.defs#deletedMessageView", "id": "m3", "rev": "r", "sender": { "did": "did:plc:a" }, "sentAt": "2026-11-28T10:00:00.000Z" }"""
-        assertEquals("Message deleted", ChatMessage.read(read(gone)).line)
+        assertEquals("Deleted message", ChatMessage.read(read(gone)).line)
     }
 
     @Test

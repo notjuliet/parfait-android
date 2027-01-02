@@ -16,7 +16,10 @@ data class Identity(
 
 sealed class IdentityError(message: String) : Exception(message) {
     class UnknownHandle(handle: String) : IdentityError("No account found for @$handle.")
-    class UnsupportedDid(did: String) : IdentityError("$did isn't a kind of account parfait knows.")
+    class UnsupportedDid(did: String) : IdentityError("That DID method isn't supported by parfait.")
+    /** Its DID document couldn't be had: refused, with the status it was refused with, or not one that can be read. */
+    class NoDocument(did: String, host: String? = null, status: Int? = null) :
+        IdentityError("Couldn't find the PDS for $did." + if (status != null) " $host returned $status." else "")
     class NoServer(did: String) : IdentityError("Could not find $did's PDS.")
 }
 
@@ -63,9 +66,10 @@ class IdentityResolver(
             web.matches(did) -> "https://${did.removePrefix("did:web:")}/.well-known/did.json"
             else -> throw IdentityError.UnsupportedDid(did)
         }
-        val answer = http.send(Request.Builder().url(url).build())
-        if (answer.status != 200) throw IdentityError.UnsupportedDid(did)
-        return ParfaitJson.parseToJsonElement(answer.text) as? JsonObject ?: throw IdentityError.UnsupportedDid(did)
+        val request = Request.Builder().url(url).build()
+        val answer = http.send(request)
+        if (answer.status != 200) throw IdentityError.NoDocument(did, request.url.host, answer.status)
+        return ParfaitJson.parseToJsonElement(answer.text) as? JsonObject ?: throw IdentityError.NoDocument(did)
     }
 }
 

@@ -171,8 +171,8 @@ class XrpcError(
     override val message: String?,
     /** The start of what the server sent, when it wasn't an XRPC refusal: for looking into it. */
     val body: String? = null,
-) : Exception(message ?: error ?: "The server answered $status.") {
-    val description: String get() = message ?: error ?: "The server answered $status."
+) : Exception(message ?: error ?: "The server returned $status.") {
+    val description: String get() = message ?: error ?: "The server returned $status."
 
     /** Whether what was asked for isn't there, rather than couldn't be read just now. */
     val isGone: Boolean

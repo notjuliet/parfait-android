@@ -473,7 +473,7 @@ class ConversationState(val id: String, private val account: AccountContext) {
                 throw cancelled
             } catch (_: Exception) {
                 change { it.copy(reactions = if (had) it.reactions + mine else it.reactions - mine) }
-                say("Couldn't react to it")
+                say(if (had) "Couldn't remove that reaction" else "Couldn't add that reaction")
             }
         }
     }
@@ -491,6 +491,8 @@ class ConversationState(val id: String, private val account: AccountContext) {
     }
 
     suspend fun leave(say: (String) -> Unit) {
-        if (chats?.leave(id) == true) left = true else say("Couldn't leave it")
+        // Declined, for a request, as its menu has it.
+        val request = convo?.awaitsAnswer(me) == true
+        if (chats?.leave(id) == true) left = true else say(if (request) "Couldn't decline the request" else "Couldn't leave the chat")
     }
 }

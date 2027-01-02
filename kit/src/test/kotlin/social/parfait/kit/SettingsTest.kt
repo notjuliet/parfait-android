@@ -139,7 +139,7 @@ class PostSettingsTest {
         assertEquals(both, again)
         assertEquals(json("\$type" to "app.bsky.feed.threadgate#listRule", "list" to list), PostInteraction.ReplyRule.OnList(list).record)
         assertNull(PostInteraction.ReplyRule.of("app.bsky.feed.threadgate#listRule"))
-        assertEquals("A list can reply", PostInteraction(listOf(PostInteraction.ReplyRule.OnList(list)), true).label)
+        assertEquals("People on a list can reply", PostInteraction(listOf(PostInteraction.ReplyRule.OnList(list)), true).label)
 
         // As Bluesky gives it with a post: and said as the web says it.
         val gate = Threadgate.read(
@@ -147,7 +147,7 @@ class PostSettingsTest {
                 """{"record":{"allow":[{"${'$'}type":"app.bsky.feed.threadgate#followerRule"},{"${'$'}type":"app.bsky.feed.threadgate#listRule","list":"at://x/app.bsky.graph.list/1"},{"${'$'}type":"app.bsky.feed.threadgate#listRule","list":"at://x/app.bsky.graph.list/2"}]},"lists":[{"uri":"at://x/app.bsky.graph.list/1","name":"Pals"}]}"""
             ) as JsonObject
         )
-        assertEquals("Some can reply", gate.label)
+        assertEquals("Some people can reply", gate.label)
         assertEquals("Only @alex.test's followers, people on Pals, or people on a list can reply.", gate.why("alex.test"))
     }
 
@@ -156,7 +156,7 @@ class PostSettingsTest {
         val keys = (0 until 50).map { RecordKey.new() }
         assertTrue(keys == keys.sorted() && keys.toSet().size == 50)
         assertEquals("Anyone can reply", PostInteraction.ANYONE.label)
-        assertEquals("Nobody can reply", PostInteraction(emptyList(), true).label)
+        assertEquals("No one can reply", PostInteraction(emptyList(), true).label)
 
         val card = PostCard("https://a.test", "A", "about", null)
         val quote = RecordRef("at://did:plc:a/app.bsky.feed.post/1", "c")

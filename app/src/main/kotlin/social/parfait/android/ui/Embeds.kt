@@ -527,7 +527,7 @@ fun QuoteCard(quote: Embed.Quote, actions: PostActions) {
             }
         }
         is Embed.Quote.Blocked -> Note(frame, "Blocked post")
-        is Embed.Quote.Unavailable -> Note(frame, "Post ${quote.why}")
+        is Embed.Quote.Unavailable -> Note(frame, if (quote.why == "removed") "Removed by its author" else "Deleted post")
         is Embed.Quote.Feed -> Shared(frame, quote.feed.avatar, Icons.Feed, quote.feed.displayName, "Feed by @${quote.feed.creator.handle}") {
             actions.model.openFeed(Route.Feed(quote.feed.uri), quote.feed.displayName, quote.feed.avatar)
         }

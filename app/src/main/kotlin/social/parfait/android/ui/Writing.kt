@@ -632,7 +632,7 @@ private fun PartEditor(
             part.gif?.let { gif ->
                 // Described for people who can't see it, at a tap, as a picture is; left empty, the GIF service's words go.
                 Removable({ writer.setGif(part.id, null) }) {
-                    Box(Modifier.clickable(onClickLabel = "Describe the GIF", onClick = describeGif)) {
+                    Box(Modifier.clickable(onClickLabel = if (gif.alt.isBlank()) "Add alt text" else "Edit alt text", onClick = describeGif)) {
                         DraftGif(gif, Modifier.draftMedia(gif.width, gif.height))
                         val described = gif.alt.isNotBlank()
                         Text(
@@ -724,7 +724,7 @@ private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Uni
                 Removable({ writer.removePicture(part.id, picture.id) }) {
                     Box(
                         size.background(colors.raised).border(1.dp, colors.edge, PostSize.corner)
-                            .clickable(onClickLabel = "Describe picture") { describe(picture.id) },
+                            .clickable(onClickLabel = if (picture.alt.isBlank()) "Add alt text" else "Edit alt text") { describe(picture.id) },
                     ) {
                         DraftThumb(writer, picture, picture.alt.ifEmpty { null }, Modifier.fillMaxSize())
                         FlowRow(Modifier.align(Alignment.BottomStart).padding(6.dp), Arrangement.spacedBy(5.dp), Arrangement.spacedBy(5.dp)) {
@@ -811,7 +811,7 @@ private fun DraftFrame(writer: Writer, video: Draft.Video) {
 private fun DraftVideo(writer: Writer, part: Draft, video: Draft.Video, describe: () -> Unit) {
     Removable({ writer.removeVideo(part.id) }) {
         Box(
-            Modifier.draftMedia(video.width, video.height).background(Color.Black).clickable(onClickLabel = "Describe video", onClick = describe),
+            Modifier.draftMedia(video.width, video.height).background(Color.Black).clickable(onClickLabel = if (video.alt.isBlank()) "Add alt text" else "Edit alt text", onClick = describe),
             contentAlignment = Alignment.Center,
         ) {
             DraftFrame(writer, video)
@@ -1177,7 +1177,7 @@ private fun Toolbar(
                 // A shield till there's a warning, its sign once there is, as the iOS app has it.
                 IconButton({ warning = true }, tool) {
                     Icon(
-                        if (draft.labels.isEmpty()) Icons.Moderation else Icons.ContentWarning, if (draft.labels.isEmpty()) "Add a content warning" else "Warning",
+                        if (draft.labels.isEmpty()) Icons.Moderation else Icons.ContentWarning, if (draft.labels.isEmpty()) "Add a content warning" else "Content warning: ${warningName(draft.labels.first())}",
                         Modifier.size(19.dp), tint = if (draft.labels.isEmpty()) colors.muted else colors.gold,
                     )
                 }

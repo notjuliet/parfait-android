@@ -61,10 +61,16 @@ data class ListMembership(val list: ListInfo, val item: String?) {
 }
 
 /** A list changed somewhere else since it was read here. */
-class ListChangedElsewhere : Exception("This list changed elsewhere. Open it again.")
+class ListChangedElsewhere : Exception("This list was just updated somewhere else. Saving again will replace that change with yours.")
+
+/** A list deleted somewhere else since it was read here: nothing to save it over. */
+class ListDeletedElsewhere : Exception("Couldn't save, because this list was deleted somewhere else.")
 
 /** A starter pack changed somewhere else since it was read here. */
-class PackChangedElsewhere : Exception("This starter pack changed elsewhere. Open it again.")
+class PackChangedElsewhere : Exception("This starter pack was just updated somewhere else. Saving again will replace that change with yours.")
+
+/** A starter pack deleted somewhere else since it was read here: nothing to save it over. */
+class PackDeletedElsewhere : Exception("Couldn't save, because this starter pack was deleted somewhere else.")
 
 /** Someone on a list, with their place on it: what's taken away to take them off. */
 data class ListMember(val item: String, val who: ProfileBasic) {
@@ -99,7 +105,7 @@ suspend fun XrpcClient.createList(draft: ListDraft, did: String): String {
 /** Changes a list's name, words or picture: its kind and when it was made kept, written only over the version just read. */
 suspend fun XrpcClient.updateList(uri: String, draft: ListDraft, did: String) {
     val rkey = RecordAddress.parse(uri)?.rkey ?: throw IllegalArgumentException("not a record's address: $uri")
-    val found = ownRecord("app.bsky.graph.list", rkey, did) ?: throw ListChangedElsewhere()
+    val found = ownRecord("app.bsky.graph.list", rkey, did) ?: throw ListDeletedElsewhere()
     var record = found.value.with("name" to JsonPrimitive(Compose.trimmed(draft.name)))
     record = described(draft.description, record)
     record = when (val avatar = draft.avatar) {
@@ -236,7 +242,7 @@ suspend fun XrpcClient.createStarterPack(draft: PackDraft, did: String): String 
 /** Changes a starter pack's name, words or feeds, and its list's name with it; written over the version just read. */
 suspend fun XrpcClient.updateStarterPack(uri: String, draft: PackDraft, did: String) {
     val rkey = RecordAddress.parse(uri)?.rkey ?: throw IllegalArgumentException("not a record's address: $uri")
-    val found = ownRecord("app.bsky.graph.starterpack", rkey, did) ?: throw PackChangedElsewhere()
+    val found = ownRecord("app.bsky.graph.starterpack", rkey, did) ?: throw PackDeletedElsewhere()
     val name = Compose.trimmed(draft.name)
     val record = described(
         draft.description,

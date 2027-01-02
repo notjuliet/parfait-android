@@ -363,6 +363,8 @@ fun FeedList(
     asLeft: (List<FeedSlice>) -> List<FeedSlice> = { it },
     /** What else is read again as it's refreshed: what the page is about. */
     alsoRefresh: suspend () -> Unit = {},
+    /** What's said with no posts: a search says it found none. */
+    empty: String = "No posts yet.",
 ) {
     val slices = asLeft(state.slices.filterNot { state.leftOutNow(it, interactions) })
     val scope = rememberCoroutineScope()
@@ -404,7 +406,7 @@ fun FeedList(
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     when {
                         state.error != null -> TryAgain(state.error ?: "", Modifier.padding(24.dp)) { scope.launch { state.refresh(account) } }
-                        state.started && !state.loading -> Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.faint)
+                        state.started && !state.loading -> Text(empty, style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.faint)
                         else -> PostsLoading(Modifier.align(Alignment.TopCenter).padding(top = LocalPageTop.current))
                     }
                 }
@@ -427,7 +429,7 @@ fun FeedList(
                         when {
                             state.loading && !state.refreshing -> Waiting()
                             state.error != null -> TryAgain(state.error ?: "") { scope.launch { if (state.slices.isEmpty()) state.refresh(account) else state.more(account) } }
-                            state.started && slices.isEmpty() -> Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.faint)
+                            state.started && slices.isEmpty() -> Text(empty, style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.faint)
                         }
                     }
                 }

@@ -76,7 +76,7 @@ fun SubscribeButton(labeler: String, actions: PostActions) {
                 throw cancelled
             } catch (_: Exception) {
                 here = subscribed
-                actions.say("Couldn't change that")
+                actions.say(if (subscribed) "Couldn't unsubscribe" else "Couldn't subscribe")
             } finally {
                 busy = false
             }

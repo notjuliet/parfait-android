@@ -661,7 +661,7 @@ private suspend fun XrpcClient.write(records: List<Pair<JsonObject, PostInteract
     // As Bluesky made them, by address: the versions it says, which are those worked out.
     val made = done.arr("results").lenient { (it.str("uri") ?: "") to (it.str("cid") ?: "") }.toMap()
     return uris.map { uri ->
-        RecordRef(uri, made[uri]?.takeIf { it.isNotEmpty() } ?: throw XrpcError(200, null, "Bluesky didn't say where the post went."))
+        RecordRef(uri, made[uri]?.takeIf { it.isNotEmpty() } ?: throw XrpcError(200, null, "Your hosting provider returned an incomplete response, but the post probably went through. Check your profile before posting again."))
     }
 }
 

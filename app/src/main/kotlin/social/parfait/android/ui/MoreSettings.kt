@@ -235,7 +235,7 @@ fun ReportsAndAppeals(actions: PostActions) {
     val inbox = remember(session) { XrpcClient.reporting(session) }
     var appealing by remember { mutableStateOf<ModInbox.Actioned?>(null) }
     if (!canReadInbox(actions)) {
-        Note("To see this, sign out of this account and back in.")
+        Note("parfait lacks permission to show your reports and appeals.")
         return
     }
     val standing = rememberFetched(session) { inbox.inboxStanding() }

@@ -201,11 +201,11 @@ private fun Nothing(what: String) {
     )
 }
 
-/** What's not here yet: on its way, or not to be had, with a way to try again. */
+/** What's not here yet (`what`, "your feeds"): on its way, or not to be had, with a way to try again. */
 @Composable
-private fun NotYet(failed: Boolean, actions: PostActions, load: suspend (AccountContext) -> Unit) {
+private fun NotYet(failed: Boolean, what: String, actions: PostActions, load: suspend (AccountContext) -> Unit) {
     if (!failed) return OnItsWay()
-    TryAgain("Couldn't load them.", Modifier.fillMaxWidth().padding(24.dp)) {
+    TryAgain("Couldn't load $what.", Modifier.fillMaxWidth().padding(24.dp)) {
         actions.model.act {
             if (actions.account.preferences == null) actions.model.settleSettings(now = true)
             load(actions.account)
@@ -264,7 +264,7 @@ private fun SavedRow(
 private fun SavedFeeds(state: SavedState, actions: PostActions, bottom: Int) {
     val saved = state.saved.value?.filter { it !is SavedFeed.OfList }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom, top = 8.dp)) {
-        if (saved == null) item("waiting") { NotYet(state.saved.failed, actions, state::loadSaved) }
+        if (saved == null) item("waiting") { NotYet(state.saved.failed, "your feeds", actions, state::loadSaved) }
         items(saved.orEmpty(), key = { it.id }) { item ->
             when (item) {
                 is SavedFeed.Following -> SavedRow(
@@ -294,7 +294,7 @@ private fun SavedLists(state: SavedState, actions: PostActions, bottom: Int, mak
         if (!actions.account.isGuest) item("new") { NewRow("New list", make) }
         if (own == null || savedLists == null) {
             item("waiting") {
-                NotYet(state.ownLists.failed || state.saved.failed, actions) {
+                NotYet(state.ownLists.failed || state.saved.failed, "your lists", actions) {
                     state.loadSaved(it)
                     state.loadLists(it)
                 }
@@ -364,7 +364,7 @@ private fun OwnPacks(state: SavedState, actions: PostActions, bottom: Int, make:
     LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding(bottom, top = 8.dp)) {
         if (!actions.account.isGuest) item("new") { NewRow("New starter pack", make) }
         when {
-            packs == null -> item("waiting") { NotYet(state.packs.failed, actions, state::loadPacks) }
+            packs == null -> item("waiting") { NotYet(state.packs.failed, "your starter packs", actions, state::loadPacks) }
             packs.isEmpty() -> item("none") { Nothing("No starter packs yet.") }
         }
         items(packs.orEmpty(), key = { it.uri }) { pack ->
@@ -405,7 +405,7 @@ class StarterPackState(val uri: String) {
     var adding by mutableStateOf(false)
 
     /** Who's in it, a page at a time, once its list is known. */
-    fun people(): PeopleState? = members ?: pack?.info?.list?.let { list -> PeopleState.members(list).also { members = it } }
+    fun people(): PeopleState? = members ?: pack?.info?.list?.let { list -> PeopleState.members(list, "No one is in this starter pack yet.").also { members = it } }
 
     suspend fun load(account: AccountContext) {
         failed = false
