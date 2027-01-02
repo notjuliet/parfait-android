@@ -74,7 +74,7 @@ object PictureFitting {
             }
             // Still too big at the least quality worth sending: smaller.
             side = (longest * 0.75f).roundToInt()
-            if (side < ImageLimits.MIN_SIDE) error("This picture is too big to send.")
+            if (side < ImageLimits.MIN_SIDE) error("This image is too big to send.")
         }
     }
 
@@ -88,7 +88,7 @@ object PictureFitting {
         }
         try {
             val rect = ProfilePicture.pixels(part, bitmap.width, bitmap.height)
-            if (rect.width < 1 || rect.height < 1) error("Couldn't crop that picture.")
+            if (rect.width < 1 || rect.height < 1) error("Couldn't crop that image.")
             val cut = Bitmap.createBitmap(bitmap, rect.x, rect.y, rect.width, rect.height)
             try {
                 return fit(encode(cut, Bitmap.CompressFormat.PNG, 100))
