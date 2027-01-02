@@ -927,7 +927,7 @@ private fun openProfile(model: AppModel, account: AccountContext) {
 }
 
 private fun openChats(model: AppModel, account: AccountContext) =
-    model.openPlace(Tab.Place.CHATS, Page(Route.Chats, "Chats"), account.did)
+    model.openPlace(Tab.Place.CHATS, Page(Route.Chats, "Chat"), account.did)
 
 private fun openNotifications(model: AppModel, account: AccountContext) =
     model.openPlace(Tab.Place.NOTIFICATIONS, Page(Route.Notifications, "Notifications"), account.did)
@@ -1271,7 +1271,7 @@ private fun SideBar(
         if (account.isGuest) RoundButton(Icons.Search, "Search", action = openSearch)
         else {
             val bell = InboxHalf(Icons.Bell, "Notifications", tab?.place == Tab.Place.NOTIFICATIONS, account.unread > 0, openNotifications)
-            val chats = InboxHalf(Icons.Chats, "Chats", tab?.place == Tab.Place.CHATS, account.chatUnread > 0, openChats).takeIf { account.chat != null }
+            val chats = InboxHalf(Icons.Chats, "Chat", tab?.place == Tab.Place.CHATS, account.chatUnread > 0, openChats).takeIf { account.chat != null }
             InboxPill(listOfNotNull(bell, chats), vertical = true)
         }
         compose?.invoke()
@@ -1403,7 +1403,7 @@ private fun Bar(
             else {
                 // Notifications and chats in one pill, as one place to look, as the iOS app has them.
                 val bell = InboxHalf(Icons.Bell, "Notifications", tab?.place == Tab.Place.NOTIFICATIONS, account.unread > 0, openNotifications)
-                val chats = InboxHalf(Icons.Chats, "Chats", tab?.place == Tab.Place.CHATS, account.chatUnread > 0, openChats)
+                val chats = InboxHalf(Icons.Chats, "Chat", tab?.place == Tab.Place.CHATS, account.chatUnread > 0, openChats)
                     .takeIf { account.chat != null }
                 InboxPill(listOfNotNull(bell, chats).let { if (leftHanded) it.reversed() else it })
             }
@@ -1684,7 +1684,7 @@ private fun SignInSheet(model: AppModel, again: AccountContext?, close: () -> Un
             Text(if (again != null) "Sign in again" else "Sign in", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = colors.ink)
             Text(
                 when {
-                    again == null -> "You'll be redirected to your hosting provider to sign in."
+                    again == null -> "You'll be redirected to your hosting provider to sign in. parfait never sees your password."
                     again.expired -> again.profile?.handle?.let { "Your sign-in to @$it has expired." } ?: "Your sign-in has expired."
                     again.settingsRefused -> "Signing in again lets parfait read your saved feeds and settings."
                     else -> "Signing in again lets parfait send notifications to this phone."

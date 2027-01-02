@@ -466,7 +466,7 @@ fun FeedScreen(state: FeedPageState, page: String, actions: PostActions, interac
         else -> null
     }
     Box(Modifier.fillMaxSize()) {
-        FeedList(state.posts, actions, interactions, header = header, bottom = bottom, alsoRefresh = { state.load(account) })
+        FeedList(state.posts, actions, interactions, header = header, bottom = bottom, alsoRefresh = { state.load(account) }, empty = "This feed is currently empty.")
         val info = state.info
         if (info != null && !account.isGuest) {
             RisingCard(state.showsCard, bottom, close = { state.showsCard = false }) { FeedAbout(state, actions, line = false) }
@@ -570,7 +570,7 @@ fun ListScreen(state: ListPageState, page: String, actions: PostActions, interac
     val section = if (moderation) ListPageState.Section.PEOPLE else state.section
     Box(Modifier.fillMaxSize()) {
         when (section) {
-            ListPageState.Section.POSTS -> FeedList(state.posts, actions, interactions, bottom = bottom, alsoRefresh = { state.load(account) })
+            ListPageState.Section.POSTS -> FeedList(state.posts, actions, interactions, bottom = bottom, alsoRefresh = { state.load(account) }, empty = "No posts from this list yet.")
             ListPageState.Section.PEOPLE -> PeopleList(
                 state.people, actions, interactions, bottom = bottom, followable = !moderation,
                 remove = if (ownList(state, actions)) ({ who -> takeOff(state.people, who, actions) }) else null,

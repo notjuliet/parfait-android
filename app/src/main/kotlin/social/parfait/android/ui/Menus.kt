@@ -251,8 +251,9 @@ fun PostMenu(post: PostView, actions: PostActions, interactions: Interactions, t
         ) { later { interactions.delete(ask.post, account, actions.say) } }
         is Asking.DeleteThread -> Confirm(
             "Delete ${ask.posts.size} posts?",
+            // From its first post, all of it goes; from further down, from there on.
             if (ask.posts.first().record.reply == null) "Other people's replies will remain. This can't be undone."
-            else "Other people's replies will remain. This can't be undone.",
+            else "Your earlier posts and other people's replies will remain. This can't be undone.",
             "Delete ${ask.posts.size} posts",
             dismiss = { asking = null; close() },
         ) { later { interactions.deleteThread(ask.posts, account, actions.say) } }

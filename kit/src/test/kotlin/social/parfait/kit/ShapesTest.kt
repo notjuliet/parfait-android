@@ -271,12 +271,26 @@ class TabTest {
     }
 
     @Test
+    fun aPageParfaitNamesGoesByWhatItsCalledNow() {
+        val list = TabList()
+        list.setPinned(feeds, me)
+        val chats = list.openPlace(Tab.Place.CHATS, Page(Route.Chats, "Chats"), me)
+        val settings = list.openPlace(Tab.Place.SETTINGS, Page(Route.Settings, "Settings"), me)
+        list.push(Page(Route.SettingsPart(SettingsSection.CHAT), "Chats"))
+        val others = list.ordered(me)
+        list.dropRetired()
+        assertEquals("Chat", list.tab(chats)?.root?.title)
+        assertEquals(listOf("Settings", "Chat"), list.tab(settings)?.let { listOf(it.root.title, it.current.title) })
+        assertEquals(others, list.ordered(me))
+    }
+
+    @Test
     fun placesAreNeitherTabsNorInOneAndBackGoesWhereYouCameFrom() {
         val list = TabList()
         list.setPinned(feeds, me)
         val one = list.ordered(me)[1]
         list.activate(one.id)
-        val chats = list.openPlace(Tab.Place.CHATS, Page(Route.Chats, "Chats"), me)
+        val chats = list.openPlace(Tab.Place.CHATS, Page(Route.Chats, "Chat"), me)
         assertEquals(chats, list.active)
         assertTrue(list.ordered(me).none { it.id == chats })
         assertEquals(true, list.tab(one.id)?.path?.isEmpty())
@@ -287,7 +301,7 @@ class TabTest {
         assertEquals(one.id, list.cameFrom(bell)?.id)
         list.activate(one.id)
         list.push(thread("a"))
-        assertEquals(chats, list.openPlace(Tab.Place.CHATS, Page(Route.Chats, "Chats"), me))
+        assertEquals(chats, list.openPlace(Tab.Place.CHATS, Page(Route.Chats, "Chat"), me))
         assertEquals(1, list.tabs.count { it.place == Tab.Place.CHATS })
         assertEquals(true, list.tab(chats)?.path?.isEmpty())
         list.setPinned(listOf(PinnedFeed.DISCOVER), TabList.GUEST)

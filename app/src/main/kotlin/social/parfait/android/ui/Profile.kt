@@ -801,7 +801,7 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
             ProfileState.Section.MEDIA -> MediaWall(state.feeds.getValue(section), actions, interactions, none, bottom, state.wall, whoToo)
             ProfileState.Section.LIKES ->
                 if (state.profile?.basic?.did == account.did) KeptPosts(state.likes, interactions.likedHere, interactions::isUnliked, actions, interactions, bottom, whoToo)
-                else FeedList(state.likes, actions, interactions, bottom = bottom, alsoRefresh = whoToo)
+                else FeedList(state.likes, actions, interactions, bottom = bottom, alsoRefresh = whoToo, empty = "Nothing liked yet.")
             ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "feeds", "No feeds yet.", none, bottom, account, whoToo) { feed -> FeedRow(feed, actions) }
             ProfileState.Section.LISTS -> MadeList(state.madeLists, "lists", "No lists.", none, bottom, account, whoToo) { list ->
                 MadeRow(list.avatar, if (list.isModeration) Icons.Block else Icons.List, list.name, if (list.isModeration) "Moderation list" else "List") {

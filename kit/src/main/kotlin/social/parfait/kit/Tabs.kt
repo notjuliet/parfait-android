@@ -111,6 +111,14 @@ data class Page(
     val image: String? = null,
 ) {
     constructor(route: Route, title: String, image: String? = null) : this(UUID.randomUUID().toString(), route, title, image)
+
+    /** Itself by its name now, if it's one parfait names. */
+    internal val named: Page
+        get() = when (route) {
+            Route.Chats -> copy(title = "Chat")
+            is Route.SettingsPart -> copy(title = route.section.title)
+            else -> this
+        }
 }
 
 /**
@@ -483,9 +491,12 @@ class TabList(
         setPath(before + listOfNotNull(onward), tab.id)
     }
 
-    /** Tabs an older version kept that this one no longer has: Drafts, now a sheet of the post being written. */
+    /**
+     * Tabs an older version kept that this one no longer has: Drafts, now a sheet of the post being written. And those
+     * parfait names itself go by what they're called now, not when they were kept.
+     */
     fun dropRetired() {
-        tabsHeld = tabsHeld.filter { it.root.route != Route.Drafts }
+        tabsHeld = tabsHeld.filter { it.root.route != Route.Drafts }.map { tab -> tab.copy(root = tab.root.named, path = tab.path.map { it.named }) }
         tidy()
     }
 

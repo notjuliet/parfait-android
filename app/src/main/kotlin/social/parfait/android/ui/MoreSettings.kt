@@ -87,7 +87,7 @@ private val NotificationPreferences.Kind.title: String
     }
 
 /** Changed here at once, saved behind, and put back with a word if Bluesky won't take it. */
-private fun changing(actions: PostActions, undo: () -> Unit, save: suspend () -> Unit) {
+private fun changing(actions: PostActions, undo: () -> Unit, otherwise: String = "Couldn't change that", save: suspend () -> Unit) {
     actions.model.act {
         try {
             save()
@@ -95,7 +95,7 @@ private fun changing(actions: PostActions, undo: () -> Unit, save: suspend () ->
             throw cancelled
         } catch (_: Exception) {
             undo()
-            actions.say("Couldn't change that")
+            actions.say(otherwise)
         }
     }
 }
@@ -186,7 +186,7 @@ fun NotificationSettings(actions: PostActions) {
                 listOf(PostNotices.FOLLOWERS to "Followers", PostNotices.MUTUALS to "Mutuals", PostNotices.NONE to "No one"), now,
             ) { choice ->
                 notices.value = choice
-                changing(actions, { notices.value = now }) { account.repo.setPostNotices(choice, did) }
+                changing(actions, { notices.value = now }, "Couldn't change who can get notified") { account.repo.setPostNotices(choice, did) }
             }
         }
         // Whose posts you're told of: a page of its own.
@@ -211,7 +211,7 @@ fun PostSubscriptions(actions: PostActions) {
                 }
                 TextButton({
                     subscribed.value = people.filter { it.did != who.did }
-                    changing(actions, { subscribed.value = subscribed.value.orEmpty() + who }) { account.client.setPostSubscription(who.did, posts = false, replies = false) }
+                    changing(actions, { subscribed.value = subscribed.value.orEmpty() + who }, "Couldn't turn that off") { account.client.setPostSubscription(who.did, posts = false, replies = false) }
                 }) { Text("Turn off", color = colors.muted) }
             }
         } }
@@ -235,7 +235,7 @@ fun ReportsAndAppeals(actions: PostActions) {
     val inbox = remember(session) { XrpcClient.reporting(session) }
     var appealing by remember { mutableStateOf<ModInbox.Actioned?>(null) }
     if (!canReadInbox(actions)) {
-        Note("parfait lacks permission to show your reports and appeals.")
+        Note("parfait needs one more permission to show your reports and appeals. Sign out of this account and back in to allow it.")
         return
     }
     val standing = rememberFetched(session) { inbox.inboxStanding() }

@@ -182,7 +182,8 @@ fun SettingsScreen(actions: PostActions, bottom: Int) {
         }
     }
     if (leaving) {
-        Confirm("Sign out of ${account.called}?", "Your other accounts will remain signed in.", "Sign out", { leaving = false }) {
+        val others = if (actions.model.accounts.size > 1) " Your other accounts will remain signed in." else ""
+        Confirm("Sign out of ${account.called}?", "Your drafts will stay on this device.$others", "Sign out", { leaving = false }) {
             actions.model.signOut(account)
         }
     }
@@ -455,7 +456,9 @@ fun Toggle(title: String, on: Boolean, enabled: Boolean = true, change: (Boolean
 }
 
 /** Changed at once here, saved behind, and put back with a word if Bluesky won't take it. `feeds`: it changes what they leave out. */
-private fun saving(actions: PostActions, undo: () -> Unit, feeds: Boolean = false, save: suspend () -> Unit) {
+private fun saving(
+    actions: PostActions, undo: () -> Unit, feeds: Boolean = false, otherwise: String = "Couldn't save that setting", save: suspend () -> Unit,
+) {
     actions.model.act {
         try {
             save()
@@ -464,7 +467,7 @@ private fun saving(actions: PostActions, undo: () -> Unit, feeds: Boolean = fals
             throw cancelled
         } catch (_: Exception) {
             undo()
-            actions.say("Couldn't save that")
+            actions.say(otherwise)
         }
     }
 }
@@ -679,7 +682,7 @@ private fun ChatSettings(actions: PostActions) {
     // Written back whole, so changing one keeps the other; put back by itself (`undo`) if it can't be saved.
     fun change(next: ChatDeclaration, undo: ChatDeclaration.() -> ChatDeclaration) {
         declaration.value = next
-        saving(actions, { declaration.value = declaration.value?.undo() }) { account.repo.setChatDeclaration(next, did) }
+        saving(actions, { declaration.value = declaration.value?.undo() }, otherwise = "Couldn't save chat settings") { account.repo.setChatDeclaration(next, did) }
     }
     // Each a choice of three, side by side, as the iOS app has them.
     val choices = listOf(Incoming.ALL to "Everyone", Incoming.FOLLOWING to "Following", Incoming.NONE to "No one")
@@ -790,7 +793,7 @@ private fun MutedWords(actions: PostActions) {
     // back by itself if that can't be saved.
     fun change(next: List<MutedWord>, undo: (List<MutedWord>) -> List<MutedWord>, save: suspend () -> Unit) {
         muted.value = next
-        saving(actions, { muted.value = muted.value?.let(undo) }, feeds = true, save)
+        saving(actions, { muted.value = muted.value?.let(undo) }, feeds = true, "Couldn't save your muted words", save)
     }
     fun mute() {
         val value = typed.trim().removePrefix("#").takeIf { it.isNotEmpty() } ?: return
@@ -877,7 +880,7 @@ private fun Labelers(actions: PostActions) = OnceRead(actions) {
                     if (who.did != Bluesky.LABELER) {
                         TextButton({
                             gone = gone + who.did
-                            saving(actions, { gone = gone - who.did }, feeds = true) { account.repo.setLabeler(who.did, false) }
+                            saving(actions, { gone = gone - who.did }, feeds = true, "Couldn't unsubscribe") { account.repo.setLabeler(who.did, false) }
                         }) { Text("Unsubscribe", color = colors.liveInk) }
                     } else {
                         Text("Always on", style = MaterialTheme.typography.bodyMedium, color = colors.faint)

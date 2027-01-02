@@ -114,7 +114,7 @@ class SavedState {
 @Composable
 fun KeptPosts(
     state: FeedState, kept: List<Interactions.Kept>, gone: (PostView) -> Boolean, actions: PostActions, interactions: Interactions, bottom: Int,
-    alsoRefresh: suspend () -> Unit = {},
+    alsoRefresh: suspend () -> Unit = {}, empty: String = "Nothing liked yet.",
 ) {
     val ready = state.started && !state.loading
     fun stays(post: PostView) = !gone(post) && interactions.gone(post) != Interactions.Gone.DELETED
@@ -122,7 +122,7 @@ fun KeptPosts(
         // Bluesky can take a moment to list one: those from just before are looked for too.
         if (ready) for (each in kept.filter { it.at.isAfter(state.readAt.minusSeconds(30)) && stays(it.post) }.reversed()) state.prepend(listOf(FeedViewPost(each.post)), actions.account)
     }
-    FeedList(state, actions, interactions, bottom = bottom, asLeft = { slices -> slices.filter { stays(it.item.post) } }, alsoRefresh = alsoRefresh)
+    FeedList(state, actions, interactions, bottom = bottom, asLeft = { slices -> slices.filter { stays(it.item.post) } }, alsoRefresh = alsoRefresh, empty = empty)
 }
 
 @Composable
@@ -154,7 +154,7 @@ fun SavedScreen(state: SavedState, actions: PostActions, interactions: Interacti
     }
     Box(Modifier.fillMaxSize()) {
         when (state.section) {
-            SavedState.Section.BOOKMARKS -> KeptPosts(state.bookmarks, interactions.bookmarkedHere, interactions::isUnsaved, actions, interactions, bottom)
+            SavedState.Section.BOOKMARKS -> KeptPosts(state.bookmarks, interactions.bookmarkedHere, interactions::isUnsaved, actions, interactions, bottom, empty = "No saved posts yet.")
             SavedState.Section.LIKES -> KeptPosts(state.likes, interactions.likedHere, interactions::isUnliked, actions, interactions, bottom)
             SavedState.Section.FEEDS -> SavedFeeds(state, actions, bottom)
             SavedState.Section.LISTS -> SavedLists(state, actions, bottom) { making = SavedState.Section.LISTS }
@@ -405,7 +405,7 @@ class StarterPackState(val uri: String) {
     var adding by mutableStateOf(false)
 
     /** Who's in it, a page at a time, once its list is known. */
-    fun people(): PeopleState? = members ?: pack?.info?.list?.let { list -> PeopleState.members(list, "No one is in this starter pack yet.").also { members = it } }
+    fun people(): PeopleState? = members ?: pack?.info?.list?.let { list -> PeopleState.members(list, "This starter pack is currently empty.").also { members = it } }
 
     suspend fun load(account: AccountContext) {
         failed = false

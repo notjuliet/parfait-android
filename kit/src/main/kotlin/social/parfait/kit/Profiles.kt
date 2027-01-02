@@ -153,7 +153,7 @@ object ImageFitting {
 }
 
 /** A profile changed somewhere else since it was read here: saved over, that would be undone. */
-class ProfileChangedElsewhere : Exception("Your profile was updated elsewhere. Reload, then make your changes again.")
+class ProfileChangedElsewhere : Exception("Your profile was updated elsewhere. Close this and open it again, then make your changes.")
 
 /** Bluesky didn't say where a link was saved. */
 class LinkNotPlaced : Exception("Couldn't save your profile. Your hosting provider returned an incomplete response while saving your links.")
