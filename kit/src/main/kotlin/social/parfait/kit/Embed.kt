@@ -99,6 +99,17 @@ sealed interface Embed {
             else -> null
         }
 
+    /**
+     * What of it there is to see, as on the web and the iOS app: nothing of a list of pictures with none in it, as some posts
+     * come with, and the quote alone beside one. Kept, the room for a strip of them was left empty.
+     */
+    val seen: Embed?
+        get() = when {
+            this is Images && images.isEmpty() -> null
+            this is RecordWithMedia && withMedia.seen == null -> Record(record)
+            else -> this
+        }
+
     /** Its pictures, video or link, apart from anything it quotes. */
     val media: Embed?
         get() = when (this) {
@@ -132,7 +143,7 @@ sealed interface Embed {
                     uri = body.need("uri"),
                     author = ProfileBasic.read(body.needObject("author")),
                     record = body.obj("value")?.let { runCatching { PostRecord.read(it) }.getOrNull() } ?: PostRecord.EMPTY,
-                    embeds = body.arr("embeds").lenient(::read),
+                    embeds = body.arr("embeds").lenient(::read).mapNotNull { it.seen },
                     indexedAt = body.date("indexedAt"),
                     labels = body.arr("labels").lenient(Label::read),
                     cid = body.str("cid"),

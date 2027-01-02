@@ -307,7 +307,7 @@ data class PostView(
             cid = body.need("cid"),
             author = ProfileBasic.read(body.needObject("author")),
             record = body.obj("record")?.let { runCatching { PostRecord.read(it) }.getOrNull() } ?: PostRecord.EMPTY,
-            embed = body.obj("embed")?.let { runCatching { Embed.read(it) }.getOrNull() },
+            embed = body.obj("embed")?.let { runCatching { Embed.read(it) }.getOrNull() }?.seen,
             replyCount = body.int("replyCount") ?: 0,
             repostCount = body.int("repostCount") ?: 0,
             likeCount = body.int("likeCount") ?: 0,

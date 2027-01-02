@@ -117,6 +117,28 @@ class FeedTest {
     }
 
     @Test
+    fun aListOfPicturesWithNoneInItIsNothing() {
+        fun read(embed: String) = post(
+            """{ "uri": "at://did:plc:a/app.bsky.feed.post/1", "cid": "c", "author": { "did": "did:plc:a", "handle": "a.test" },
+                "indexedAt": "2026-11-27T12:00:00Z", "record": { "text": "x" }, "embed": $embed }"""
+        ).embed
+        fun quoted(embeds: String) = """{ "record": { "${'$'}type": "app.bsky.embed.record#viewRecord", "uri": "at://did:plc:b/app.bsky.feed.post/2",
+            "author": { "did": "did:plc:b", "handle": "b.test" }, "value": { "text": "quoted" }, "embeds": [ $embeds ] } }"""
+        val picture = """{ "${'$'}type": "app.bsky.embed.images#view", "images": [ { "thumb": "https://cdn.example/t", "fullsize": "https://cdn.example/f", "alt": "" } ] }"""
+        for (none in listOf(
+            """{ "${'$'}type": "app.bsky.embed.images#view", "images": [] }""",
+            """{ "${'$'}type": "app.bsky.embed.gallery#view", "items": [ { "${'$'}type": "app.bsky.embed.gallery#somethingElse" } ] }""",
+        )) {
+            assertNull(read(none))
+            // Beside a quote, the quote alone; and in one, its other pictures still.
+            val beside = assertIs<Embed.Record>(read("""{ "${'$'}type": "app.bsky.embed.recordWithMedia#view", "media": $none, "record": ${quoted("$none, $picture")} }"""))
+            assertIs<Embed.Images>(assertIs<Embed.Quote.Post>(beside.record).post.embeds.single())
+        }
+        assertIs<Embed.Images>(read(picture))
+        assertIs<Embed.RecordWithMedia>(read("""{ "${'$'}type": "app.bsky.embed.recordWithMedia#view", "media": $picture, "record": ${quoted("")} }"""))
+    }
+
+    @Test
     fun aPostIsCountedAlikeWhereverItShows() {
         val json = """
         {
