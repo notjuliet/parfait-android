@@ -24,6 +24,9 @@ import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -48,6 +51,7 @@ import social.parfait.kit.CropFrame
 import social.parfait.kit.Draft
 import social.parfait.kit.ImageLimits
 import social.parfait.kit.LinkCard
+import social.parfait.kit.LinkKind
 import social.parfait.kit.PictureLink
 import social.parfait.kit.PostCard
 import social.parfait.kit.PostImage
@@ -73,20 +77,22 @@ data class Writing(val replyTo: PostView? = null, val quote: PostView? = null, v
 
 /**
  * A post being written, its thread's posts with it, as the iOS app's Writing keeps one: each post's words as they're
- * typed, with the caret; what each one's first link is (a page's card, or a post, which is quoted instead); a video on
- * its way up; and sending the whole of it. What's written is kept in the draft as it's typed, so it's there to come
+ * typed, with the caret; what each one's links are (a page's card, and a post, which is quoted); a video on its way up; and sending the whole of it. What's written is kept in the draft as it's typed, so it's there to come
  * back to.
  */
 @Stable
 class Writer(val model: AppModel, val account: AccountContext, val id: String, val replyTo: PostView?) {
-    /** What a post's first link was found to be. */
+    /** What a post's first link of a kind was found to be. */
     sealed interface Found {
         val link: String
 
-        /** `read`, or only its address: a page that couldn't be, its link no longer in the words to say so. */
+        /** `read`, or only its address: a page that couldn't be (or a post), its link no longer in the words to say so. */
         data class Card(val card: LinkCard, override val link: String, val read: Boolean = true) : Found
 
-        data class Quote(val post: PostView, override val link: String) : Found
+        data class Quote(val post: PostView, override val link: String) : Found {
+            /** Its author has quotes off: its link stays a link. */
+            val off: Boolean get() = post.viewer?.embeddingDisabled == true
+        }
 
         /** Nothing to show of it: a page that can't be read, or says nothing. */
         data class Nothing(override val link: String) : Found
@@ -106,7 +112,8 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         typingOn++
     }
 
-    private val found = mutableStateMapOf<String, Found>()
+    /** By the post and the kind of link. */
+    private val found = mutableStateMapOf<Pair<String, LinkKind>, Found>()
 
     /** Links put in at once, as written: one backspace takes one out whole (see [erases]). */
     private val put = mutableSetOf<String>()
@@ -234,7 +241,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         uploads.remove(part)?.cancel()
         draft(part)?.let(model::forgetFiles)
         model.changeDrafts { removePost(part) }
-        found.remove(part)
+        for (kind in LinkKind.entries) found.remove(part to kind)
         sync()
         if (focused == part) focused = before
     }
@@ -570,63 +577,84 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
 
     fun setGif(part: String, gif: Draft.Gif?) = model.changeDrafts { update(part) { it.copy(gif = gif) } }
 
-    /** What a post's link was found to be: its card as it was kept with the draft, till it's looked up. */
-    fun found(part: Draft): Found? = found[part.id] ?: part.link?.let { link -> link.card?.let { Found.Card(it, link.uri) } }
+    /** What a post's link of a kind was found to be: a page's card as it was kept with the draft, till it's looked up. */
+    fun found(part: Draft, kind: LinkKind): Found? =
+        found[part.id to kind] ?: part.link?.takeIf { kind == LinkKind.PAGE }?.let { link -> link.card?.let { Found.Card(it, link.uri) } }
 
     /**
-     * Looks up what a post's first link is, `written` in its words: a Bluesky post, quoted as Bluesky's composer quotes one;
-     * or a page's card. With none left there, the one it's kept for since: once there, a card or a quote stays with its link
-     * taken out, as on the web, till another link's is there to take its place.
+     * What a post goes out with for its link of a kind, if it's not been taken off: a page's card has no place beside
+     * pictures, a video or a GIF; a post is quoted beside any of them, where nothing else is and its author lets it be.
      */
-    suspend fun lookUp(part: String, written: String?) {
+    fun shown(part: Draft, kind: LinkKind): Found? = found(part, kind)?.takeIf { seen ->
+        !part.without(kind) && when (seen) {
+            is Found.Quote -> part.quote == null && !seen.off
+            // A post that can't be read, by its address, with no page's card in the way.
+            is Found.Card -> !part.hasMedia && (kind == LinkKind.PAGE || shown(part, LinkKind.PAGE) == null)
+            is Found.Nothing -> false
+        }
+    }
+
+    /**
+     * Looks up what a post's first link of a kind is, `written` in its words: a Bluesky post, quoted as Bluesky's composer
+     * quotes one; or a page's card. With none left there, the one it's kept for since: once there, a card or a quote stays
+     * with its link taken out, as on the web, till another link of its kind is there to take its place.
+     */
+    suspend fun lookUp(part: String, kind: LinkKind, written: String?) {
         val draft = draft(part) ?: return
-        val link = written ?: draft.link?.uri
+        // Quoting a post already, it quotes no other.
+        val link = (written ?: draft.linked(kind)).takeIf { kind == LinkKind.PAGE || draft.quote == null }
         if (link == null) {
-            found.remove(part)
+            found.remove(part to kind)
             return
         }
-        val seen = found(draft)
+        val seen = found(draft, kind)
         // One that couldn't be read is tried again.
         if (seen == null || seen.link != link || seen is Found.Nothing || seen is Found.Card && !seen.read) {
-            val post = LinkCard.postLink(link)?.let { (actor, key) ->
-                quietly { account.client.posts(listOf("at://${account.client.didOf(actor)}/app.bsky.feed.post/$key")).firstOrNull() }
+            val read = when (kind) {
+                LinkKind.PAGE -> LinkCard.fetch(link)?.let { Found.Card(it, link) }
+                LinkKind.POST -> LinkCard.postLink(link)?.let { (actor, key) ->
+                    quietly { account.client.posts(listOf("at://${account.client.didOf(actor)}/app.bsky.feed.post/$key")).firstOrNull() }
+                }?.let { Found.Quote(it, link) }
             }
-            found[part] = when {
-                post != null -> Found.Quote(post, link)
-                else -> LinkCard.fetch(link)?.let { Found.Card(it, link) }
-                    // Not in the words, it'd go without it and nothing said: its address, then.
-                    ?: if (written == null) Found.Card(LinkCard.address(link), link, read = false)
-                    else seen?.takeIf { it.link == draft.link?.uri && it.link != link } ?: Found.Nothing(link)
-            }
+            found[part to kind] = read
+                // Not in the words, it'd go without it and nothing said: its address, then.
+                ?: if (written == null) Found.Card(LinkCard.address(link), link, read = false)
+                else seen?.takeIf { it.link == draft.linked(kind) && it.link != link } ?: Found.Nothing(link)
         } else {
-            found[part] = seen
+            found[part to kind] = seen
         }
-        hold(part)
+        hold(part, kind)
     }
 
     /** Keeps what a post's link was found to be with its draft, for once it's no longer in the words. */
-    private fun hold(part: String) {
-        val draft = draft(part)?.takeIf { !it.noCard } ?: return
-        val link = when (val seen = found[part]) {
-            is Found.Card -> Draft.Linked(seen.link, seen.card.takeIf { seen.read })
-            // Nothing to keep of a post that isn't quoted, its link staying a link.
-            is Found.Quote -> Draft.Linked(seen.link).takeIf { draft.quote == null && seen.post.viewer?.embeddingDisabled != true }
-            is Found.Nothing, null -> null
+    private fun hold(part: String, kind: LinkKind) {
+        val draft = draft(part)?.takeIf { !it.without(kind) } ?: return
+        val seen = found[part to kind]
+        val now = when (kind) {
+            LinkKind.PAGE -> draft.copy(link = (seen as? Found.Card)?.let { Draft.Linked(it.link, it.card.takeIf { _ -> it.read }) })
+            LinkKind.POST -> draft.copy(
+                linkedPost = when (seen) {
+                    // Nothing to keep of a post that isn't quoted, its link staying a link.
+                    is Found.Quote -> Draft.LinkedPost(seen.link, RecordRef(seen.post.uri, seen.post.cid)).takeIf { !seen.off }
+                    is Found.Card -> draft.linkedPost
+                    is Found.Nothing, null -> null
+                },
+            )
         }
-        if (link != draft.link) model.changeDrafts { update(part) { it.copy(link = link) } }
+        if (now != draft) model.changeDrafts { update(part) { it.copy(link = now.link, linkedPost = now.linkedPost) } }
     }
 
-    /** Takes a post's card off, or what it quotes by its link: not made again for a link still in its words. */
-    fun removeCard(part: String) {
+    /** Takes a post's card off, or what it quotes by a link, the other left: not made again for a link still in its words. */
+    fun takeOff(part: String, kind: LinkKind) {
         keep()
-        val written = Compose.firstLink(text(part))
-        if (found[part]?.link != written) found.remove(part)
-        model.changeDrafts { update(part) { it.copy(noCard = written != null, link = null) } }
+        val written = Compose.firstLink(text(part), kind)
+        if (found[part to kind]?.link != written) found.remove(part to kind)
+        model.changeDrafts { update(part) { it.setWithout(kind, written != null).unlinked(kind) } }
     }
 
-    fun restoreCard(part: String) {
-        model.changeDrafts { update(part) { it.copy(noCard = false) } }
-        hold(part)
+    fun putBack(part: String, kind: LinkKind) {
+        model.changeDrafts { update(part) { it.setWithout(kind, false) } }
+        hold(part, kind)
     }
 
     /** Links just put in at once, pasted most likely, remembered as they're written. */
@@ -639,27 +667,23 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
      * post it quotes). One typed out, or being changed further in, goes a letter at a time.
      */
     fun erases(part: String, was: String, now: String, caret: Int): Span? {
-        val draft = draft(part)?.takeIf { !it.noCard } ?: return null
-        val shown = when (val seen = found(draft)) {
-            is Found.Card -> !draft.hasMedia
-            is Found.Quote -> draft.quote == null && seen.post.viewer?.embeddingDisabled != true
-            is Found.Nothing, null -> false
-        }
-        val span = Compose.linkErased(was, now, caret)?.takeIf { shown } ?: return null
-        return span.takeIf { was.substring(it.start, caret) in put && Compose.firstLink(was.substring(it.start, caret)) == found(draft)?.link }
+        val span = Compose.linkErased(was, now, caret) ?: return null
+        val written = was.substring(span.start, caret).takeIf { it in put } ?: return null
+        val link = Compose.firstLink(written) ?: return null
+        return span.takeIf { draft(part)?.let { shown(it, LinkKind.of(link)) }?.link == link }
     }
 
     /**
-     * What a post's link is, as it goes out: looked up now if it hasn't been since it was typed, or pasted and sent at once.
-     * None once it's been said not to go with a card.
+     * What a post's link of a kind is, as it goes out: looked up now if it hasn't been since it was typed, or pasted and sent
+     * at once. None once it's been said not to go with it.
      */
-    private suspend fun linked(part: Draft): Found? {
-        if (part.noCard) return null
-        val written = Compose.firstLink(part.text)
-        val link = written ?: part.link?.uri ?: return null
-        val seen = found[part.id]
-        if (seen?.link != link || seen is Found.Card && !seen.read) lookUp(part.id, written)
-        return found[part.id]
+    private suspend fun linked(part: Draft, kind: LinkKind): Found? {
+        if (part.without(kind)) return null
+        val written = Compose.firstLink(part.text, kind)
+        val link = written ?: part.linked(kind) ?: return null
+        val seen = found[part.id to kind]
+        if (seen?.link != link || seen is Found.Card && !seen.read) lookUp(part.id, kind, written)
+        return shown(part, kind)
     }
 
     /** Who may reply to the thread and quote it: as chosen for it, else the account's own default. */
@@ -733,9 +757,9 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
                 index == 0 && !part.isReply -> chosen
                 else -> PostInteraction(allow = null, quotes = chosen.quotes)
             }
-            val found = linked(part)
-            // Not quoted where its author has quotes off: left a link.
-            val linked = (found as? Found.Quote)?.takeIf { it.post.viewer?.embeddingDisabled != true }
+            // Read at once, where they haven't been yet; a page's first, as it has the card's place.
+            val (page, post) = coroutineScope { LinkKind.entries.map { kind -> async { linked(part, kind) } }.awaitAll() }
+            val linked = post as? Found.Quote
             val ownQuote = if (index == 0) part.quote?.ref else null
             val quote = ownQuote ?: linked?.post?.let { RecordRef(it.uri, it.cid) }
             if (index == 0 && ownQuote == null) quoted = linked?.post?.let { it.uri to it.quoteCount }
@@ -753,7 +777,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
                 }
                 PostVideo(upload(part.id).await(), video.alt, video.width, video.height, captions, gif = video.isGif)
             }
-            val card = (part.gif?.card ?: (found as? Found.Card)?.card?.takeIf { images.isEmpty() && video == null })
+            val card = (part.gif?.card ?: ((page ?: post) as? Found.Card)?.card)
                 ?.let { PostCard(it.uri, it.title, it.description, it.image?.let { picture -> thumb(picture) }) }
             ThreadPart(
                 text = text, quote = quote, images = images, video = video, card = card, interaction = interaction,

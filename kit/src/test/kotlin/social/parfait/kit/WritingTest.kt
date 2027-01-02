@@ -8,6 +8,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -139,6 +140,77 @@ class LinkCardDraftTest {
         assertTrue(first.split("d") && first["d"]?.link == page)
         val out = draft(long, page)
         assertTrue(out.split("d") && out["d"]?.link == page)
+    }
+
+    private val post = Draft.LinkedPost("https://bsky.app/profile/a.test/post/3abc", RecordRef("at://did:plc:a/app.bsky.feed.post/3abc", "c"))
+
+    @Test
+    fun aPageAndAPostAreEachFoundWhereverTheyAre() {
+        for (text in listOf("${post.uri} and ${page.uri}", "${page.uri} and ${post.uri}", "[one](${post.uri}) [two](${page.uri})")) {
+            assertEquals(page.uri to post.uri, Compose.firstLink(text, LinkKind.PAGE) to Compose.firstLink(text, LinkKind.POST), text)
+        }
+        assertNull(Compose.firstLink(post.uri, LinkKind.PAGE))
+        assertNull(Compose.firstLink(page.uri, LinkKind.POST))
+        // A profile's link, or a feed's, is a page's.
+        assertEquals(LinkKind.PAGE, LinkKind.of("https://bsky.app/profile/a.test"))
+    }
+
+    @Test
+    fun aQuoteStaysAsItsLinkGoesAndAPagesComes() {
+        val list = draft(post.uri, null)
+        list.update("d") { it.copy(linkedPost = post) }
+        assertNull(list["d"]?.keptPost)
+        list.write("", "d")
+        assertTrue(list["d"]?.keptPost == post && list.canSend("d") && list.worthKeeping("d"))
+        val alone = list["d"]?.holding
+        list.write(page.uri, "d")
+        list.update("d") { it.copy(link = page) }
+        assertTrue(list["d"]?.keptPost == post && list["d"]?.keptLink == null)
+        list.write("", "d")
+        assertTrue(list["d"]?.keptPost == post && list["d"]?.keptLink == page.uri)
+        assertTrue(list["d"]?.holding != alone)
+        // One taken off, the other's still enough to send.
+        list.update("d") { it.unlinked(LinkKind.PAGE) }
+        assertTrue(list.canSend("d") && list["d"]?.holding == alone)
+        list.update("d") { it.unlinked(LinkKind.POST) }
+        assertFalse(list.canSend("d"))
+    }
+
+    @Test
+    fun aDraftFromWhenItHadOneLinkOpensAsItWas() {
+        fun opened(fields: String) =
+            ParfaitJson.decodeFromString(Draft.serializer(), """{ "id": "d", "account": "did:plc:me", "updatedAt": "2026-11-28T10:00:00Z", $fields }""")
+        val quoting = opened(""""text": "look", "noCard": false, "link": { "uri": "${post.uri}" }""")
+        assertTrue(quoting.linkedPost == Draft.LinkedPost(post.uri) && quoting.link == null)
+        val carded = opened(""""text": "look", "link": { "uri": "${page.uri}" }""")
+        assertTrue(carded.link?.uri == page.uri && carded.linkedPost == null)
+        // Taken off, it's still off: whichever it was.
+        val unquoted = opened(""""text": "${post.uri}", "noCard": true""")
+        assertTrue(unquoted.noLinkQuote && !unquoted.noCard)
+        val uncarded = opened(""""text": "${page.uri}", "noCard": true""")
+        assertTrue(uncarded.noCard && !uncarded.noLinkQuote)
+        // And read again once it's been kept as they are now; a card alone taken off, beside a post's link first, among them.
+        val now = uncarded.copy(text = "${post.uri} ${page.uri}", linkedPost = post)
+        for (each in listOf(quoting, carded, unquoted, uncarded, now)) {
+            assertEquals(each, ParfaitJson.decodeFromString(Draft.serializer(), ParfaitJson.encodeToString(Draft.serializer(), each)))
+        }
+    }
+
+    @Test
+    fun whatWasBeingSentBeforeIsStillToldAsTheSame() {
+        val draft = draft("look", page)["d"]!!
+        // As it was written down then, with nothing said of a quote taken off.
+        assertFalse("noLinkQuote" in draft.holding || "linkedPost" in draft.holding)
+        val whole = ParfaitJson.encodeToString(Draft.serializer(), draft.copy(updatedAt = Instant.EPOCH, link = Draft.Linked(page.uri)))
+        assertEquals(whole.replace("\"noLinkQuote\":false,", ""), draft.holding)
+        assertTrue("noLinkQuote" in draft.copy(noLinkQuote = true).holding)
+    }
+
+    @Test
+    fun splitAQuoteGoesWithItsOwnLink() {
+        val list = draft("${page.uri} " + "A sentence here. ".repeat(25) + post.uri, page)
+        list.update("d") { it.copy(linkedPost = post) }
+        assertTrue(list.split("d") && list["d"]?.link == page && list["d"]?.linkedPost == null)
     }
 }
 
@@ -325,6 +397,59 @@ class DraftSyncTest {
         val gif = "https://static.klipy.com/a/b.gif?hh=100&ww=200"
         list.merge(listOf(arriving("r2", "", gif, 1_000)), me, emptySet(), device, newId = { "gif" })
         assertTrue(list["gif"]?.link == null && list["gif"]?.elsewhere != null)
+    }
+
+    @Test
+    fun aCardAndAQuoteKeptWithoutTheirLinksBothGoThereAndComeBack() {
+        val page = "https://a.test/x"
+        val post = Draft.LinkedPost("https://bsky.app/profile/a.test/post/3abc", RecordRef("at://did:plc:a/app.bsky.feed.post/3abc", "c"))
+        fun there(list: DraftList) = DraftSync.View.read(json("id" to "r", "updatedAt" to "2026-11-28T10:00:00Z", "draft" to DraftSync.remote("d", list, device)))
+        val list = DraftList()
+        list.start("d", me)
+        list.update("d") { it.copy(linkedPost = post) }
+        // Alone, a quoted post's link goes as Bluesky's app keeps it.
+        assertTrue(there(list).draft.posts[0].let { it.link == post.uri && it.quote == null })
+        list.update("d") { it.copy(link = Draft.Linked(page)) }
+        val later = list.addPost("d", text = "later")!!
+        list.update(later) { it.copy(link = Draft.Linked(page), linkedPost = post) }
+        val both = there(list)
+        assertTrue(both.draft.posts.all { it.link == page && it.quote == post.ref })
+        // Beside a GIF, which is kept as a link is, the card isn't, and the quote goes the same.
+        val gif = Draft.Gif("https://static.klipy.com/a/b.gif?hh=100&ww=200", "a gif", width = 200, height = 100, still = "")
+        list.update("d") { it.copy(gif = gif) }
+        assertTrue(there(list).draft.posts[0].let { it.link == null && it.quote == post.ref })
+
+        val other = DraftList()
+        other.merge(listOf(both), me, emptySet(), device, newId = { "new" })
+        val parts = other.parts("new")
+        assertTrue(parts[0].link?.uri == page && parts[0].quote?.ref == post.ref && parts[0].linkedPost == null)
+        assertTrue(parts[1].link?.uri == page && parts[1].keptPost?.ref == post.ref)
+        assertFalse(other.changedHere("new", device))
+    }
+
+    @Test
+    fun aCardKeptBesidePicturesIsntSaidThereButIsStillHereForWhenTheyGo() {
+        val page = Draft.Linked("https://a.test/x", LinkCard.address("https://a.test/x"))
+        val post = Draft.LinkedPost("https://bsky.app/profile/a.test/post/3abc", RecordRef("at://did:plc:a/app.bsky.feed.post/3abc", "c"))
+        fun there(list: DraftList, text: String, updated: String) = DraftSync.View.read(
+            json("id" to "r", "updatedAt" to updated, "draft" to JsonObject(DraftSync.remote("d", list, device)!!.let { body ->
+                body + ("posts" to JsonArray(body.arr("posts")!!.map { JsonObject(it as JsonObject + ("text" to JsonPrimitive(text))) }))
+            })),
+        )
+        val list = DraftList()
+        list.start("d", me)
+        list.write("look", "d")
+        list.update("d") { it.copy(link = page, linkedPost = post, images = listOf(Draft.Attached("p", "", 10, 10, "image/jpeg"))) }
+        // The place for a link is the quote's, then.
+        val view = there(list, "look", "2026-11-28T10:00:00Z")
+        assertTrue(view.draft.posts[0].let { it.link == post.uri && it.quote == null })
+        // Its words changed there, it's still remembered here.
+        list.settle("d", "r", view.updatedAt, device)
+        list.merge(listOf(there(list, "look here", "2026-11-28T11:00:00Z")), me, emptySet(), device)
+        assertTrue(list["d"]?.text == "look here" && list["d"]?.link == page && list["d"]?.linkedPost == post)
+        // With the picture taken out, both are said again.
+        list.update("d") { it.copy(images = emptyList()) }
+        assertTrue(there(list, "look", "2026-11-28T12:00:00Z").draft.posts[0].let { it.link == page.uri && it.quote == post.ref })
     }
 
     @Test

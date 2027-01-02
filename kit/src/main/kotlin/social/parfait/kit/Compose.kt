@@ -177,15 +177,20 @@ object Compose {
     /** A post's words tidied as they're sent: trimmed, and two or more empty lines in a row folded into one. */
     fun tidied(text: String): String = emptyLines.matcher(trimmed(text)).replaceAll("\n\n")
 
-    /** The first link in some text, as it'll be marked: what its card is for. */
-    fun firstLink(text: String): String? {
+    /** The links in some text, as they'll be marked, in order. */
+    private fun links(text: String): List<String> {
         val marked = Written.markdownLinks(text).map { it.span to it.uri }
         val bare = Written.links(text).mapNotNull { found ->
             (found.feature as? Facet.Feature.Link)?.let { Span(found.start, found.end) to it.uri }
         }
         val all = marked + bare.filter { item -> marked.none { item.first.start < it.first.end && it.first.start < item.first.end } }
-        return all.minByOrNull { it.first.start }?.second
+        return all.sortedBy { it.first.start }.map { it.second }
     }
+
+    fun firstLink(text: String): String? = links(text).firstOrNull()
+
+    /** The first link of a kind in some text, wherever it is: what its card is for, or what it quotes a post by. */
+    fun firstLink(text: String, kind: LinkKind): String? = links(text).firstOrNull { LinkKind.of(it) == kind }
 
     /** Where the links written out in some text are. */
     fun linksIn(text: String): List<Span> = Written.links(text).map { Span(it.start, it.end) }
@@ -665,7 +670,16 @@ private suspend fun XrpcClient.write(records: List<Pair<JsonObject, PostInteract
     }
 }
 
-/** What a link adds to a post: its page's card, as Bluesky's own card service reads it. */
+/** What a link adds to a post: a page's its card, a Bluesky post's that post, quoted. A post has one of each, side by side. */
+enum class LinkKind {
+    PAGE, POST;
+
+    companion object {
+        fun of(uri: String): LinkKind = if (LinkCard.postLink(uri) == null) PAGE else POST
+    }
+}
+
+/** A page's card, as Bluesky's own card service reads it. */
 @Serializable
 data class LinkCard(val uri: String, val title: String, val description: String, val image: String? = null) {
     companion object {

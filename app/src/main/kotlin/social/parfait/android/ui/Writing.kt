@@ -118,6 +118,7 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -156,6 +157,7 @@ import social.parfait.kit.Compose
 import social.parfait.kit.Draft
 import social.parfait.kit.ImageLimits
 import social.parfait.kit.LinkCard
+import social.parfait.kit.LinkKind
 import social.parfait.kit.Moderation
 import social.parfait.kit.PictureLink
 import social.parfait.kit.PostInteraction
@@ -544,17 +546,19 @@ private fun PartEditor(
     // A post only just added: its field made.
     LaunchedEffect(part.id) { if (part.id !in writer.fields) writer.sync() }
     LaunchedEffect(writer.focused, writer.typingOn) { if (writer.focused == part.id) quietly { focus.requestFocus() } }
-    // Its first link looked up once typing rests on it.
-    val link = Compose.firstLink(text)
+    // Its first link to a page and its first to a post, each looked up once typing rests on it.
     val waiting = writer.preparing(part.id) > 0
-    LaunchedEffect(link, waiting) {
-        // Not while it may be about to be a picture instead.
-        if (waiting) return@LaunchedEffect
-        delay(600)
-        // Another link than the one it was said not to go with, or none: that's over. Just come back to, it's the same one.
-        val was = writer.found(part)?.link
-        if (was != null && was != link && part.noCard) writer.model.changeDrafts { update(part.id) { it.copy(noCard = false) } }
-        writer.lookUp(part.id, link)
+    val links = remember(text) { LinkKind.entries.associateWith { Compose.firstLink(text, it) } }
+    for ((kind, link) in links) {
+        LaunchedEffect(kind, link, waiting) {
+            // Not while it may be about to be a picture instead.
+            if (waiting) return@LaunchedEffect
+            delay(600)
+            // Another link than the one it was said not to go with, or none: that's over. Just come back to, it's the same one.
+            val was = writer.found(part, kind)?.link
+            if (was != null && was != link && part.without(kind)) writer.model.changeDrafts { update(part.id) { it.setWithout(kind, false) } }
+            writer.lookUp(part.id, kind, link)
+        }
     }
     val bubbleShape = RoundedCornerShape(20.dp)
     Row(
@@ -644,36 +648,30 @@ private fun PartEditor(
                     }
                 }
             }
-            if (index == 0) part.quote?.let { QuotedDraft(it.name, it.handle, it.avatar, it.text) }
-            // Its first link's card, or the post it links to, quoted: each with a way not to, as the web and the iOS app have it.
-            val bare = part.images.isEmpty() && part.video == null && part.gif == null
-            when (val seen = writer.found(part)) {
-                // Its author has quotes off: its link stays a link, said where its quote would be, as on the web and the iOS app.
-                is Writer.Found.Quote -> if ((index > 0 || part.quote == null) && seen.post.viewer?.embeddingDisabled == true) {
-                    Row(Modifier.heightIn(min = 28.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Link, null, Modifier.size(14.dp), tint = colors.faint)
-                        Text("The linked post doesn't allow quote embeds", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
-                    }
-                } else if ((index > 0 || part.quote == null) && !part.noCard) {
-                    Removable({ writer.removeCard(part.id) }, "Remove quote") {
-                        QuotedDraft(seen.post)
-                    }
+            // Its link's card, and the post it quotes under it, as they're posted: each with a way not to, as the web and the
+            // iOS app have it.
+            for (kind in LinkKind.entries) {
+                when (val seen = writer.shown(part, kind)) {
+                    is Writer.Found.Card -> Removable({ writer.takeOff(part.id, kind) }, "Remove link card") { CardDraft(seen.card) }
+                    is Writer.Found.Quote -> Removable({ writer.takeOff(part.id, kind) }, "Remove quote") { QuotedDraft(seen.post) }
+                    is Writer.Found.Nothing, null -> Unit
                 }
-                is Writer.Found.Card -> if (!part.noCard && bare) {
-                    Removable({ writer.removeCard(part.id) }, "Remove link card") { CardDraft(seen.card) }
-                }
-                is Writer.Found.Nothing, null -> Unit
             }
-            // Taken off while its link's still here: a way to have it back.
-            if (part.noCard && bare && writer.found(part).let { it != null && it !is Writer.Found.Nothing } && (index > 0 || part.quote == null)) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(10.dp)).clickable { writer.restoreCard(part.id) }
-                        .heightIn(min = 32.dp).padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Link, null, Modifier.size(16.dp), tint = colors.faint)
-                    Text("  Add link card", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+            if (index == 0) part.quote?.let { QuotedDraft(it.name, it.handle, it.avatar, it.text) }
+            val linked = writer.found(part, LinkKind.POST)
+            // Its author has quotes off: its link stays a link, said where its quote would be, as on the web and the iOS app.
+            if (part.quote == null && (linked as? Writer.Found.Quote)?.off == true) {
+                Row(Modifier.heightIn(min = 28.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Link, null, Modifier.size(14.dp), tint = colors.faint)
+                    Text("The linked post doesn't allow quote embeds", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                 }
+            }
+            // Either taken off while its link's still here: a way to have it back.
+            if (links[LinkKind.PAGE] != null && part.noCard && !part.hasMedia && writer.found(part, LinkKind.PAGE) is Writer.Found.Card) {
+                PutBack(Icons.Link, "Add link card") { writer.putBack(part.id, LinkKind.PAGE) }
+            }
+            if (links[LinkKind.POST] != null && part.noLinkQuote && part.quote == null && (linked as? Writer.Found.Quote)?.off == false) {
+                PutBack(Icons.Quote, "Add quote") { writer.putBack(part.id, LinkKind.POST) }
             }
             if (part.labels.isNotEmpty() && (part.images.isNotEmpty() || part.video != null)) {
                 Text("Content warning: ${part.labels.joinToString { warningName(it) }}", style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
@@ -684,6 +682,19 @@ private fun PartEditor(
                 Icon(Icons.Close, "Remove this post", Modifier.size(18.dp), tint = colors.faint)
             }
         }
+    }
+}
+
+/** A way to have back what a link adds, once it's been taken off. */
+@Composable
+private fun PutBack(icon: ImageVector, label: String, action: () -> Unit) {
+    val colors = Parfait.colors
+    Row(
+        Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = action).heightIn(min = 32.dp).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(16.dp), tint = colors.faint)
+        Text(label, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint)
     }
 }
 
@@ -939,15 +950,21 @@ private fun QuotedDraft(name: String, handle: String, avatar: String?, text: Str
     }
 }
 
-/** The card a draft's first link will go out with: its picture, title and site. */
+/** The card a draft's link will go out with: its picture, title and site, in a row, as the iOS app has it, with room for its cross. */
 @Composable
 private fun CardDraft(card: LinkCard) {
     val colors = Parfait.colors
-    Column(Modifier.fillMaxWidth().clip(PostSize.corner).border(1.dp, colors.line, PostSize.corner)) {
-        card.image?.let { AsyncImage(it, null, Modifier.fillMaxWidth().aspectRatio(1.91f).background(colors.raised), contentScale = ContentScale.Crop) }
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(
+        Modifier.fillMaxWidth().border(1.dp, colors.line, PostSize.corner).padding(start = 10.dp, top = 10.dp, end = 44.dp, bottom = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        card.image?.let { AsyncImage(it, null, Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)).background(colors.raised), contentScale = ContentScale.Crop) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(card.title, style = MaterialTheme.typography.titleSmall, color = colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(Uri.parse(card.uri).host?.removePrefix("www.") ?: card.uri, style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1)
+            Text(
+                Uri.parse(card.uri).host?.removePrefix("www.") ?: card.uri,
+                style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

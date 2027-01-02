@@ -3,18 +3,24 @@ package social.parfait.kit
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KeepGeneratedSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonTransformingSerializer
+import kotlinx.serialization.json.encodeToJsonElement
 
 /**
  * A post being written, kept as it's typed: a new post or a quote, listed among its account's drafts, or a
  * reply, kept on the post it answers.
  */
-@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+@KeepGeneratedSerializer
+@Serializable(with = DraftSerializer::class)
 data class Draft(
     val id: String,
     /** The account it's being written from. */
@@ -37,13 +43,17 @@ data class Draft(
     val langs: List<String>? = null,
     /** Warnings on its pictures, as Bluesky names them ("nudity"). */
     val labels: List<String> = emptyList(),
-    /** Whether its first link's card was taken off. */
+    /** Whether the card of its first link to a page was taken off. */
     val noCard: Boolean = false,
+    /** The same for the post it quotes by its first link to one. */
+    val noLinkQuote: Boolean = false,
     /**
-     * The link its card was last made for, or the post it quotes by one: it keeps it once the link's taken out of the words,
-     * as Bluesky's composer and the web do, until it's taken off or another link's takes its place.
+     * The link its card was last made for: it keeps it once the link's taken out of the words, as Bluesky's composer and the
+     * web do, until it's taken off or another page's takes its place.
      */
     val link: Linked? = null,
+    /** The link to a post it quotes by, kept in the same way and beside its card: one of each. */
+    val linkedPost: LinkedPost? = null,
     /** For a thread: the posts after this one, in order, each a draft of its own, by these ids. */
     val more: List<String> = emptyList(),
     /** For a post after a thread's first: the draft it belongs to. */
@@ -66,23 +76,57 @@ data class Draft(
 
     /** What it holds, all that goes out with it, to tell whether it's changed since it was last sent. */
     internal val holding: String
-        get() = ParfaitJson.encodeToString(
-            serializer(),
-            Draft(
-                id, account, text, Instant.EPOCH, reply, quote, images,
-                // Known once it's been uploaded, not a change to it.
-                video?.copy(uploaded = null), gif, interaction, langs, labels, noCard,
-                // Told by its words, unless it's kept without them; its card, read again, is no change.
-                keptLink?.let { Linked(it) },
-            ),
-        )
+        get() {
+            val held = ParfaitJson.encodeToJsonElement(
+                serializer(),
+                Draft(
+                    id, account, text, Instant.EPOCH, reply, quote, images,
+                    // Known once it's been uploaded, not a change to it.
+                    video?.copy(uploaded = null), gif, interaction, langs, labels, noCard, noLinkQuote,
+                    // Told by its words, unless they're kept without them; read again, they're no change.
+                    keptLink?.let { Linked(it) }, keptPost?.let { LinkedPost(it.uri) },
+                ),
+            ) as JsonObject
+            // Said only if so: what was being sent before drafts said it is still told as the same.
+            return (if (noLinkQuote) held else JsonObject(held - "noLinkQuote")).toString()
+        }
 
-    /** A link a draft has a card for, or quotes a post by; with its page's card, once read: none for a post, which is quoted. */
+    /** A link a draft has a card for, with the card, once read. */
     @Serializable
     data class Linked(val uri: String, val card: LinkCard? = null)
 
-    /** The link it keeps a card or a quote for with no link left in its words. */
-    val keptLink: String? get() = link?.uri?.takeIf { Compose.firstLink(text) == null }
+    /** A link a draft quotes a post by, with the post it leads to, once read. */
+    @Serializable
+    data class LinkedPost(val uri: String, val ref: RecordRef? = null)
+
+    /** The link it keeps a card for with no page's left in its words. */
+    val keptLink: String? get() = link?.uri?.takeIf { Compose.firstLink(text, LinkKind.PAGE) == null }
+
+    /** The one it keeps quoting a post by with no post's left there. */
+    val keptPost: LinkedPost? get() = linkedPost?.takeIf { Compose.firstLink(text, LinkKind.POST) == null }
+
+    /** The link of a kind it was last shown with. */
+    fun linked(kind: LinkKind): String? = when (kind) {
+        LinkKind.PAGE -> link?.uri
+        LinkKind.POST -> linkedPost?.uri
+    }
+
+    /** Whether what its link of a kind adds was taken off. */
+    fun without(kind: LinkKind): Boolean = when (kind) {
+        LinkKind.PAGE -> noCard
+        LinkKind.POST -> noLinkQuote
+    }
+
+    fun setWithout(kind: LinkKind, off: Boolean): Draft = when (kind) {
+        LinkKind.PAGE -> copy(noCard = off)
+        LinkKind.POST -> copy(noLinkQuote = off)
+    }
+
+    /** What its link of a kind adds, no longer kept. */
+    fun unlinked(kind: LinkKind): Draft = when (kind) {
+        LinkKind.PAGE -> copy(link = null)
+        LinkKind.POST -> copy(linkedPost = null)
+    }
 
     /** The files it holds, by id: its pictures (as they were added too, once cropped), its video, and that one's captions. */
     val files: List<String>
@@ -168,7 +212,7 @@ data class Draft(
 
     /** Whether there's anything in it to post: words, pictures or a video, a post quoted, or a link's card, which can go out alone. */
     val hasSomethingToPost: Boolean
-        get() = Compose.trimmed(text).isNotEmpty() || quote != null || hasMedia || link != null
+        get() = Compose.trimmed(text).isNotEmpty() || quote != null || hasMedia || link != null || linkedPost != null
 
     /** Whether there's anything in it to keep: that, or pictures still on the device it was written on. */
     val worthKeeping: Boolean get() = hasSomethingToPost || elsewhere != null
@@ -198,6 +242,27 @@ data class Draft(
     companion object {
         /** Where a reply to a post is kept: one per post, found again from the post. */
         fun replyId(uri: String): String = "reply:$uri"
+    }
+}
+
+/** Reads a draft from when it had one link, for its card or the post it quoted, as what it was. */
+@OptIn(ExperimentalSerializationApi::class)
+internal object DraftSerializer : JsonTransformingSerializer<Draft>(Draft.generatedSerializer()) {
+    override fun transformDeserialize(element: JsonElement): JsonElement {
+        val kept = element as? JsonObject ?: return element
+        if ("noLinkQuote" in kept) return element
+        fun isPost(uri: String?) = uri != null && LinkKind.of(uri) == LinkKind.POST
+        val fields = kept.toMutableMap()
+        val uri = kept.obj("link")?.str("uri")
+        if (isPost(uri)) {
+            fields.remove("link")
+            fields["linkedPost"] = json("uri" to uri)
+        }
+        if (kept["noCard"] == JsonPrimitive(true) && isPost(Compose.firstLink(kept.str("text").orEmpty()))) {
+            fields["noCard"] = JsonPrimitive(false)
+            fields["noLinkQuote"] = JsonPrimitive(true)
+        }
+        return JsonObject(fields)
     }
 }
 
@@ -342,8 +407,10 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
         if (pieces.size <= 1 || (held[owner]?.more?.size ?: 0) + pieces.size > MAX_POSTS) return false
         // A link gone to a later post with the words split off has its card there: kept here too, both would post it. One
         // taken out of the words before stays, as it's meant to.
-        val gone = draft.link != null && Compose.firstLink(draft.text) == draft.link.uri && Compose.firstLink(pieces[0]) != draft.link.uri
-        change(part) { copy(text = pieces[0], link = link.takeUnless { gone }, updatedAt = now) }
+        val gone = LinkKind.entries.filter { kind ->
+            draft.linked(kind)?.let { Compose.firstLink(draft.text, kind) == it && Compose.firstLink(pieces[0], kind) != it } == true
+        }
+        change(part) { gone.fold(copy(text = pieces[0], updatedAt = now)) { left, kind -> left.unlinked(kind) } }
         var after = part
         for (piece in pieces.drop(1)) {
             after = addPost(owner, after, piece, now = now) ?: break
@@ -479,9 +546,19 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
 
     /** What a post on Bluesky has besides its words: its link, with its card if that's been read, and where its pictures are, while it has none of its own. */
     private fun Draft.bringing(post: DraftSync.Post): Draft {
-        // Not said there, it's still the one in the words, if it's that one.
-        val uri = post.link ?: link?.uri?.takeIf { it == Compose.firstLink(post.text) }
-        return copy(link = if (uri == link?.uri) link else uri?.let { Draft.Linked(it) }, elsewhere = if (hasMedia) elsewhere else post.media)
+        // Not said there, each is still the one in the words, if it's that one; a card's never is beside pictures, a video or
+        // a GIF (see DraftSync.post), and is kept for when they're taken out.
+        fun linkOf(kind: LinkKind) = post.link?.takeIf { LinkKind.of(it) == kind }
+            ?: linked(kind)?.takeIf { it == Compose.firstLink(post.text, kind) || kind == LinkKind.PAGE && hasMedia }
+        val page = linkOf(LinkKind.PAGE)
+        val quoted = linkOf(LinkKind.POST)
+        return copy(
+            link = if (page == link?.uri) link else page?.let { Draft.Linked(it) },
+            linkedPost = (if (quoted == linkedPost?.uri) linkedPost else quoted?.let { Draft.LinkedPost(it) })
+                // A thread's later post quotes only by a link: one quoted outright there is from both being kept (see DraftSync.post).
+                ?: post.quote?.takeIf { partOf != null }?.let { ref -> WebLink.post(ref.uri, onBsky = true)?.let { Draft.LinkedPost(it, ref) } },
+            elsewhere = if (hasMedia) elsewhere else post.media,
+        )
     }
 
     companion object {
@@ -541,7 +618,7 @@ object DraftSync {
         val quote: RecordRef?,
         /** Its pictures, video or GIF, as Bluesky keeps them: where they are on the device they were added on. */
         val media: JsonElement?,
-        /** The link it has a card for, or quotes a post by: said beside its words, as it may no longer be in them. */
+        /** The link it has a card for, or else quotes a post by: said beside its words, as it may no longer be in them. */
         val link: String? = null,
         /** Its content warnings, if it says of any. */
         val labels: List<String>? = null,
@@ -584,7 +661,7 @@ object DraftSync {
         if (first.isReply || first.partOf != null) return null
         val posts = parts.map(::post).toMutableList()
         first.quote?.let { quote ->
-            posts[0] = JsonObject(posts[0] + ("embedRecords" to JsonArray(listOf(json("record" to quote.ref.json)))))
+            posts[0] = JsonObject(posts[0] + ("embedRecords" to records(quote.ref)))
         }
         val body = mutableMapOf<String, JsonElement>("posts" to JsonArray(posts), "deviceId" to JsonPrimitive(device), "deviceName" to JsonPrimitive("parfait"))
         first.langs?.takeIf { it.isNotEmpty() }?.let { body["langs"] = toJson(it) }
@@ -594,6 +671,8 @@ object DraftSync {
         }
         return JsonObject(body)
     }
+
+    private fun records(ref: RecordRef) = JsonArray(listOf(json("record" to ref.json)))
 
     private fun post(part: Draft): JsonObject {
         val fields = mutableMapOf<String, JsonElement>("text" to JsonPrimitive(part.text))
@@ -610,8 +689,13 @@ object DraftSync {
             fields["labels"] = json("\$type" to "com.atproto.label.defs#selfLabels", "values" to part.labels.map { json("val" to it) })
         }
         // A GIF is only a link: Bluesky keeps it whole, for any device to post.
-        // So's a card's link, or a quoted post's, as Bluesky's app keeps one: said where it's no longer in the words.
-        (part.gif?.uri ?: part.keptLink)?.let { uri -> fields["embedExternals"] = toJson(listOf(json("uri" to uri))) }
+        // So's a card's link, unless pictures or a video have its place, or a quoted post's, as Bluesky's app keeps one: said
+        // where it's no longer in the words.
+        (part.gif?.uri ?: part.keptLink?.takeUnless { part.hasMedia } ?: part.keptPost?.uri)?.let { uri ->
+            fields["embedExternals"] = toJson(listOf(json("uri" to uri)))
+            // There's room for one: a post quoted beside it goes as one quoted outright.
+            part.keptPost?.takeIf { it.uri != uri }?.ref?.let { fields["embedRecords"] = records(it) }
+        }
         // Pictures on the device it was written on, while it has none of its own: as they were.
         val kept = part.elsewhere as? JsonObject
         if (!part.hasMedia && kept != null) {
