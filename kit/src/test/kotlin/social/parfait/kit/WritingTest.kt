@@ -79,6 +79,29 @@ class EditingTest {
     }
 }
 
+class PictureOrderTest {
+    @Test
+    fun oneHeldGoesToThePlaceItsMiddleIsNearest() {
+        // Two others, 100 and 200 wide, 10 apart: places for one 50 wide start at 0, 110 and 320.
+        fun place(left: Float) = RowOrder.place(listOf(100f, 200f), 50f, 10f, left + 25f)
+        assertEquals(listOf(0, 0, 1, 1, 2, 2), listOf(-80f, 50f, 60f, 210f, 220f, 900f).map(::place))
+        assertEquals(0, RowOrder.place(emptyList(), 50f, 10f, 400f))
+    }
+
+    @Test
+    fun aDraftsPicturesArePutInAnotherOrderAllOfEachKept() {
+        val list = DraftList()
+        list.start("d", "did:plc:me")
+        for (id in listOf("a", "b", "c")) list.attach(Draft.Attached(id, "what $id shows", 10, 10, "image/jpeg"), "d")
+        list.reorder(listOf("c", "a", "b"), "d")
+        assertEquals(listOf("c" to "what c shows", "a" to "what a shows", "b" to "what b shows"), list["d"]?.images?.map { it.id to it.alt })
+        // One added since it was picked up goes last; one taken out is no matter.
+        list.attach(Draft.Attached("e", "", 10, 10, "image/jpeg"), "d")
+        list.reorder(listOf("b", "gone", "c", "a"), "d")
+        assertEquals(listOf("b", "c", "a", "e"), list["d"]?.images?.map { it.id })
+    }
+}
+
 class LinkCardDraftTest {
     private val page = Draft.Linked("https://a.test/x", LinkCard.address("https://a.test/x"))
 

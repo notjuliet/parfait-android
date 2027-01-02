@@ -308,6 +308,12 @@ class DraftList(private val held: MutableMap<String, Draft> = mutableMapOf()) {
 
     fun detach(image: String, id: String) = change(id) { copy(images = images.filter { it.id != image }) }
 
+    /** Puts a draft's pictures in another order, by id; any not among them, added meanwhile, after the rest. */
+    fun reorder(images: List<String>, id: String, now: Instant = Instant.now()) = change(id) {
+        val place = images.withIndex().associate { (at, image) -> image to at }
+        copy(images = this.images.sortedBy { place[it.id] ?: Int.MAX_VALUE }, updatedAt = now)
+    }
+
     /** Says what a picture shows, in words, for whoever can't see it. */
     fun describe(image: String, id: String, alt: String) =
         change(id) { copy(images = images.map { if (it.id == image) it.copy(alt = alt.take(ImageLimits.MAX_ALT)) else it }) }

@@ -14,6 +14,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,6 +33,9 @@ import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -91,6 +98,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -99,6 +108,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -119,17 +129,23 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.platform.PlatformTextInputSession
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
@@ -140,6 +156,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -147,6 +164,7 @@ import coil3.compose.AsyncImage
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -165,6 +183,7 @@ import social.parfait.kit.PostInteraction
 import social.parfait.kit.PostLanguages
 import social.parfait.kit.PostView
 import social.parfait.kit.ProfileBasic
+import social.parfait.kit.RowOrder
 import social.parfait.kit.Span
 import social.parfait.kit.Trackers
 import social.parfait.kit.VideoCaptions
@@ -713,7 +732,7 @@ internal fun Removable(remove: () -> Unit, label: String = "Remove", content: @C
 
 /**
  * A draft's pictures in a row, each as it will be sent: taken out with its cross, described by tapping it, and marked
- * once it has been, as the iOS app has them.
+ * once it has been, as the iOS app has them. Held, then slid along, one goes to another place among them, as on the web.
  */
 @Composable
 private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Unit) {
@@ -728,36 +747,26 @@ private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Uni
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (picture in part.images) {
-                // One alone is as wide as a video would be; several, a little less, so more are in view.
-                val size = if (part.images.size == 1) Modifier.draftMedia(picture.width, picture.height)
-                else Modifier.draftMedia(picture.width, picture.height, 0.66f, 1.5f)
-                Removable({ writer.removePicture(part.id, picture.id) }) {
-                    Box(
-                        size.background(colors.raised).border(1.dp, colors.edge, PostSize.corner)
-                            .clickable(onClickLabel = if (picture.alt.isBlank()) "Add alt text" else "Edit alt text") { describe(picture.id) },
-                    ) {
-                        DraftThumb(writer, picture, picture.alt.ifEmpty { null }, Modifier.fillMaxSize())
-                        FlowRow(Modifier.align(Alignment.BottomStart).padding(6.dp), Arrangement.spacedBy(5.dp), Arrangement.spacedBy(5.dp)) {
-                            Text(
-                                if (picture.alt.isBlank()) "+ ALT" else "ALT ✓",
-                                Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall, color = Color.White,
-                            )
-                            Text(
-                                if (picture.crop == null) "Crop" else "Crop ✓",
-                                Modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.6f))
-                                    .clickable(onClickLabel = "Crop image") { cropping = picture }.padding(horizontal = 6.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall, color = Color.White,
-                            )
-                        }
+        PictureRow(part.images, writer.preparing(part.id) > 0, { order -> writer.reorderPictures(part.id, order) }) { picture, place ->
+            Removable({ writer.removePicture(part.id, picture.id) }) {
+                Box(
+                    Modifier.fillMaxSize().clip(PostSize.corner).background(colors.raised).border(1.dp, colors.edge, PostSize.corner)
+                        .clickable(onClickLabel = if (picture.alt.isBlank()) "Add alt text" else "Edit alt text") { describe(picture.id) },
+                ) {
+                    DraftThumb(writer, picture, picture.alt.ifEmpty { null }, Modifier.fillMaxSize().then(place))
+                    FlowRow(Modifier.align(Alignment.BottomStart).padding(6.dp), Arrangement.spacedBy(5.dp), Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            if (picture.alt.isBlank()) "+ ALT" else "ALT ✓",
+                            Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall, color = Color.White,
+                        )
+                        Text(
+                            if (picture.crop == null) "Crop" else "Crop ✓",
+                            Modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.6f))
+                                .clickable(onClickLabel = "Crop image") { cropping = picture }.padding(horizontal = 6.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall, color = Color.White,
+                        )
                     }
-                }
-            }
-            if (writer.preparing(part.id) > 0) {
-                Box(Modifier.height(140.dp).width(100.dp).clip(PostSize.corner).background(colors.raised), contentAlignment = Alignment.Center) {
-                    Waiting(size = 32.dp)
                 }
             }
         }
@@ -777,6 +786,128 @@ private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Uni
     }
 }
 
+/**
+ * The row they're in, slid along where there are more than fit. Each set at its place, going there when it changes: held, one
+ * follows the finger, the others making way, the row sliding on as it reaches an end; let go, it goes into the place left for
+ * it. `picture` is given what it's held by, under anything it does when tapped, so the press that moved it isn't a tap.
+ */
+@Composable
+private fun PictureRow(
+    images: List<Draft.Attached>, preparing: Boolean, reorder: (List<String>) -> Unit, picture: @Composable (Draft.Attached, held: Modifier) -> Unit,
+) {
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val strip = rememberScrollState()
+    val gap = with(density) { 8.dp.toPx() }
+    val tall = with(density) { DRAFT_MEDIA.dp.toPx() }
+    // One alone is as wide as a video would be; several, a little less, so more are in view.
+    val widths = images.associate { it.id to tall * if (images.size == 1) draftShape(it.width, it.height) else draftShape(it.width, it.height, 0.66f, 1.5f) }
+    val ids = images.map { it.id }
+    // As they are now, for a hold begun before the last change.
+    val idsNow by rememberUpdatedState(ids)
+    val widthsNow by rememberUpdatedState(widths)
+    var lifted by remember { mutableStateOf<String?>(null) }
+    // The order they're shown in while one's held, and where that one is.
+    var order by remember { mutableStateOf<List<String>?>(null) }
+    var slid by remember { mutableFloatStateOf(0f) }
+    fun startsOf(row: List<String>): Map<String, Float> {
+        var start = 0f
+        return row.associateWith { id -> start.also { start += widthsNow.getValue(id) + gap } }
+    }
+
+    /** The others making way for the one held, where it is now. */
+    fun makeWay() {
+        val held = lifted ?: return
+        val width = widthsNow[held] ?: return
+        val others = (order ?: idsNow).filter { it != held && it in widthsNow }
+        val at = RowOrder.place(others.map(widthsNow::getValue), width, gap, slid + width / 2)
+        val now = others.toMutableList().apply { add(at, held) }
+        if (now == order) return
+        if (order != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        order = now
+    }
+    LaunchedEffect(lifted) {
+        val width = widthsNow[lifted ?: return@LaunchedEffect] ?: return@LaunchedEffect
+        // Past an end of what's in view, the row slides on under it, the further past the faster.
+        while (true) {
+            withFrameNanos { }
+            val before = slid - strip.value
+            val after = before + width - strip.viewportSize
+            val by = if (before < 0) before else if (after > 0) after else continue
+            slid += strip.scrollBy(by * 0.1f)
+            makeWay()
+        }
+    }
+    val starts = startsOf(order?.filter { it in widths } ?: ids)
+    val end = starts.entries.lastOrNull()?.let { it.value + widths.getValue(it.key) + gap } ?: 0f
+    val waiting = with(density) { 100.dp.toPx() }
+    Box(Modifier.horizontalScroll(strip).size(with(density) { (if (preparing) end + waiting else end - gap).toDp() }, DRAFT_MEDIA.dp)) {
+        for (each in images) key(each.id) {
+            val goal = starts[each.id] ?: 0f
+            val held = lifted == each.id
+            val x = remember { Animatable(goal) }
+            LaunchedEffect(goal, held) { if (!held) x.animateTo(goal, spring(stiffness = Spring.StiffnessMediumLow)) }
+            val lift by animateFloatAsState(if (held) 1f else 0f, spring(stiffness = Spring.StiffnessMedium), label = "lift")
+            Box(
+                Modifier
+                    .offset { IntOffset((if (held) slid else x.value).roundToInt(), 0) }
+                    .zIndex(if (held) 1f else 0f)
+                    .graphicsLayer {
+                        scaleX = 1f + 0.05f * lift
+                        scaleY = 1f + 0.05f * lift
+                    }
+                    .size(with(density) { widths.getValue(each.id).toDp() }, DRAFT_MEDIA.dp)
+                    .semantics {
+                        val at = ids.indexOf(each.id)
+                        fun move(to: Int): Boolean {
+                            reorder(ids.toMutableList().apply { add(to, removeAt(at)) })
+                            return true
+                        }
+                        customActions = listOfNotNull(
+                            CustomAccessibilityAction("Move left") { move(at - 1) }.takeIf { at > 0 },
+                            CustomAccessibilityAction("Move right") { move(at + 1) }.takeIf { at < ids.lastIndex },
+                        )
+                    },
+            ) {
+                picture(
+                    each,
+                    if (images.size < 2) Modifier else Modifier.pointerInput(each.id) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val hold = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                            slid = startsOf(idsNow)[each.id] ?: return@awaitEachGesture
+                            order = idsNow
+                            lifted = each.id
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            drag(hold.id) { change ->
+                                slid += change.positionChange().x
+                                change.consume()
+                                makeWay()
+                            }
+                            // Let go: the press that began it isn't a tap. Into its new place, from where it was left.
+                            currentEvent.changes.forEach { it.consume() }
+                            val left = slid
+                            scope.launch {
+                                x.snapTo(left)
+                                order?.takeIf { it != idsNow }?.let(reorder)
+                                order = null
+                                lifted = null
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        if (preparing) {
+            Box(
+                Modifier.offset { IntOffset(end.roundToInt(), 0) }.size(100.dp, DRAFT_MEDIA.dp).clip(PostSize.corner).background(Parfait.colors.raised),
+                contentAlignment = Alignment.Center,
+            ) { Waiting(size = 32.dp) }
+        }
+    }
+}
+
 /** A draft's picture as it is now: drawn again once cropped, the same file with other pixels. */
 @Composable
 private fun DraftThumb(writer: Writer, picture: Draft.Attached, description: String?, modifier: Modifier, scale: ContentScale = ContentScale.Crop) {
@@ -790,8 +921,12 @@ private fun DraftThumb(writer: Writer, picture: Draft.Attached, description: Str
 }
 
 /** The size a draft's picture, video or GIF is seen at: small, as the iOS app has them, as wide as its shape makes it, within reason. */
-private fun Modifier.draftMedia(width: Int, height: Int, narrowest: Float = 0.75f, widest: Float = 1.8f): Modifier =
-    height(140.dp).aspectRatio((width.toFloat() / height).coerceIn(narrowest, widest)).clip(PostSize.corner)
+private fun Modifier.draftMedia(width: Int, height: Int): Modifier = height(DRAFT_MEDIA.dp).aspectRatio(draftShape(width, height)).clip(PostSize.corner)
+
+private const val DRAFT_MEDIA = 140
+
+/** Its width over its height, within reason. */
+private fun draftShape(width: Int, height: Int, narrowest: Float = 0.75f, widest: Float = 1.8f): Float = (width.toFloat() / height).coerceIn(narrowest, widest)
 
 /** A frame of a draft's video, filling what it's in; a GIF, moving. */
 @Composable

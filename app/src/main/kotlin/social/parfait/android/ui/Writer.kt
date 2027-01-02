@@ -465,6 +465,8 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
         return AltText.describe(small, langs().first(), words, replyTo?.record?.text)
     }
 
+    fun reorderPictures(part: String, order: List<String>) = model.changeDrafts { reorder(order, part) }
+
     fun removePicture(part: String, picture: String) {
         model.draftFiles.delete(picture)
         model.draftFiles.delete("$picture.original")
