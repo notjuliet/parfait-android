@@ -118,13 +118,42 @@ data class ThreadShape(
     val tree: List<Node> = emptyList(),
 ) {
     /** A reply, and the replies to it that came, each with theirs. */
-    data class Node(val post: PostView, val more: Int, val replies: List<Node>) {
+    data class Node(
+        val post: PostView, val more: Int, val replies: List<Node>,
+        /** What it went on with past where the tree stops, straight down from it, once asked for. */
+        val onward: Onward? = null,
+    ) {
         val id: String get() = post.uri
     }
 
     /** A reply, and under it the conversation it started: at each step the reply Bluesky ranks first. */
-    data class Branch(val posts: List<PostView>, val more: Int) {
+    data class Branch(
+        val posts: List<PostView>,
+        /** How many more replies its last post has: where it goes on past what came. */
+        val more: Int,
+        /** Whether it's been followed as far as it goes: those are for its last post's own page. */
+        val ended: Boolean = false,
+    ) {
         val id: String get() = posts.firstOrNull()?.uri ?: ""
+
+        /** Whether it was only cut short, as far down as was asked for: there's more of it to follow. */
+        val goesOn: Boolean get() = posts.size >= DEPTH && more > 0 && !ended
+    }
+
+    /** What a conversation cut short goes on with, as it's asked for, a stretch at a time; and how many more replies the last has. */
+    data class Onward(val posts: List<PostView> = emptyList(), val more: Int = 0, val ended: Boolean = false)
+
+    /** The thread with what its conversations went on with since it came, each by the address of the post it was cut short at. */
+    fun carrying(onward: Map<String, Onward>): ThreadShape {
+        if (onward.isEmpty()) return this
+        fun nodes(from: List<Node>): List<Node> = from.map { it.copy(replies = nodes(it.replies), onward = onward[it.id]) }
+        return copy(
+            branches = branches.map { branch ->
+                val rest = branch.posts.lastOrNull()?.let { onward[it.uri] } ?: return@map branch
+                Branch(branch.posts + rest.posts, rest.more, rest.ended)
+            },
+            tree = nodes(tree),
+        )
     }
 
     /** Where each reply under the post is, top to bottom, by address: the order it's read in. */
@@ -155,7 +184,14 @@ data class ThreadShape(
             if (hidden && noted) apart += post
             return !hidden
         }
-        fun nodes(from: List<Node>): List<Node> = from.mapNotNull { node -> if (kept(node.post, asTree)) node.copy(replies = nodes(node.replies)) else null }
+        fun nodes(from: List<Node>): List<Node> = from.mapNotNull { node ->
+            if (!kept(node.post, asTree)) return@mapNotNull null
+            val onward = node.onward?.let { on ->
+                val shown = on.posts.takeWhile { kept(it, asTree) }
+                if (shown.size == on.posts.size) on else Onward(shown, ended = true)
+            }
+            node.copy(replies = nodes(node.replies), onward = onward)
+        }
         val talk = branches.mapNotNull { branch ->
             val shown = branch.posts.takeWhile { kept(it, !asTree) }
             if (shown.size == branch.posts.size) branch else if (shown.isEmpty()) null else Branch(shown, 0)
@@ -164,8 +200,32 @@ data class ThreadShape(
     }
 
     companion object {
-        /** How many steps down a thread shown as a tree goes, before "Continue thread". */
+        /** How many steps down a thread shown as a tree goes, before "Continue thread"; and one that isn't. */
         const val TREE_DEPTH = 6
+        const val DEPTH = 3
+
+        /**
+         * How a conversation goes on from a post, among the replies to it: at each step the one Bluesky ranks first, as in a
+         * branch; or only by `author`, in a thread they wrote as one. And how many more replies the last has.
+         */
+        internal fun onward(items: List<ThreadItem>, author: String? = null): Onward {
+            val posts = mutableListOf<PostView>()
+            var more = items.firstOrNull { it.depth == 0 }?.post?.replyCount ?: 0
+            // Under a reply that's passed over, its own are too.
+            var skipBelow: Int? = null
+            for (item in items.filter { it.depth >= 1 }) {
+                if (skipBelow?.let { item.depth > it } == true) continue
+                skipBelow = null
+                val post = item.post?.takeIf { item.depth == posts.size + 1 && !item.hiddenByThreadgate && (author == null || it.author.did == author) }
+                if (post == null) {
+                    skipBelow = item.depth
+                    continue
+                }
+                posts += post
+                more = item.moreReplies
+            }
+            return Onward(posts, more)
+        }
 
         fun of(items: List<ThreadItem>): ThreadShape {
             val above = items.filter { it.depth < 0 }.sortedBy { it.depth }
@@ -256,28 +316,32 @@ enum class ReplySort {
 suspend fun XrpcClient.thread(uri: String, sort: ReplySort = ReplySort.TOP, tree: Boolean = false): ThreadPage =
     query(
         "app.bsky.unspecced.getPostThreadV2",
-        "anchor" to uri, "above" to true, "below" to if (tree) ThreadShape.TREE_DEPTH else 3,
+        "anchor" to uri, "above" to true, "below" to if (tree) ThreadShape.TREE_DEPTH else ThreadShape.DEPTH,
         "branchingFactor" to if (tree) 6 else 1, "sort" to sort.rawValue, read = ThreadPage::read,
     )
 
-/** A post of someone's and the rest of their thread after it, as the web finds it (its lib/thread-load.ts threadFrom). */
+/**
+ * How a conversation goes on from a post, a stretch at a time: as it's ranked, or only by whoever wrote it (see
+ * [ThreadShape.onward]). About ten steps, the most Bluesky gives at once, however many it's asked for.
+ */
+suspend fun XrpcClient.goOn(from: PostView, sort: ReplySort = ReplySort.TOP, own: Boolean = false): ThreadShape.Onward {
+    val page = query(
+        "app.bsky.unspecced.getPostThreadV2", "anchor" to from.uri, "above" to false, "below" to 20, "branchingFactor" to 1,
+        "sort" to sort.rawValue, read = ThreadPage::read,
+    )
+    return ThreadShape.onward(page.thread, from.author.did.takeIf { own })
+}
+
+/**
+ * A post of someone's and the rest of their thread after it: each of their own posts answering the one before, as far down as
+ * it goes; others' replies left out. Asked on from the last till there's no more: fewer steps than asked for isn't its end.
+ */
 suspend fun XrpcClient.threadFrom(post: PostView): List<PostView> {
     val thread = mutableListOf(post)
-    val steps = 20
     while (true) {
-        val page = query(
-            "app.bsky.unspecced.getPostThreadV2", "anchor" to thread.last().uri, "above" to false, "below" to steps,
-            "branchingFactor" to 1, read = ThreadPage::read,
-        )
-        var deepest = 0
-        for (item in page.thread) {
-            val found = item.post ?: continue
-            if (found.author.did != post.author.did || found.record.reply?.parent?.uri != thread.last().uri) continue
-            thread += found
-            deepest = item.depth
-        }
-        // Ended short of how far down it asked: there's no more of it.
-        if (deepest < steps) return thread
+        val next = goOn(thread.last(), own = true)
+        thread += next.posts
+        if (next.posts.isEmpty() || next.more == 0) return thread
     }
 }
 
@@ -286,7 +350,7 @@ suspend fun XrpcClient.ownThread(uri: String): List<PostView> {
     var found = listOf<PostView>()
     var anchor = uri
     var alone: PostView? = null
-    for (round in 0 until 10) {
+    for (round in 0 until 20) {
         val page = query(
             "app.bsky.unspecced.getPostThreadV2", "anchor" to anchor, "above" to (round == 0), "below" to 20, "branchingFactor" to 1,
             read = ThreadPage::read,

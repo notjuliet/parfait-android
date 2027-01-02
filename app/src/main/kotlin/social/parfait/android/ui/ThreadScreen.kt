@@ -79,6 +79,7 @@ import social.parfait.kit.ThreadItem
 import social.parfait.kit.ThreadPage
 import social.parfait.kit.ThreadShape
 import social.parfait.kit.Unavailable
+import social.parfait.kit.goOn
 import social.parfait.kit.likers
 import social.parfait.kit.otherReplies
 import social.parfait.kit.quotes
@@ -192,17 +193,71 @@ class ThreadState(
 
     fun readsAs(sort: ReplySort, tree: Boolean): Boolean = readAs == (sort to tree)
 
+    /** The thread as it came: its [shape] is this with what its conversations went on with since. */
+    private var came: ThreadShape? = null
+
+    /** What conversations cut short went on with, once asked for, each by the post it was cut short at: kept as it's read again. */
+    private var onward = emptyMap<String, ThreadShape.Onward>()
+
+    /** Those being followed on just now, and those that couldn't be, the last time. */
+    var goingOn by mutableStateOf(emptySet<String>())
+        private set
+    var notGoneOn by mutableStateOf(emptySet<String>())
+        private set
+
+    /**
+     * Follows a conversation on from where it was cut short (`cut`), here, under it, rather than on a page of its own, one on
+     * another as it goes on, as the web and the iOS app do: a stretch at a time; or, of a thread someone wrote as one (`own`),
+     * the rest of it, as it comes.
+     */
+    suspend fun goOn(cut: PostView, own: Boolean, account: AccountContext) {
+        val reading = readAs ?: return
+        if (cut.uri in goingOn) return
+        goingOn += cut.uri
+        notGoneOn -= cut.uri
+        var theirs = own
+        try {
+            while (true) {
+                val had = onward[cut.uri]
+                val next = account.client.goOn(had?.posts?.lastOrNull() ?: cut, reading.first, theirs)
+                // In another order since, or as a tree: it's not that conversation any more.
+                if (readAs != reading) return
+                // Theirs up to here, but others' from here on: a conversation like any other.
+                if (theirs && next.posts.isEmpty() && had == null) {
+                    theirs = false
+                    continue
+                }
+                // None: what it has is by others, or isn't to be shown here.
+                onward += cut.uri to ThreadShape.Onward(had?.posts.orEmpty() + next.posts, next.more, ended = next.posts.isEmpty())
+                shape = came?.carrying(onward)
+                if (!theirs || next.more == 0 || next.posts.isEmpty()) return
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            notGoneOn += cut.uri
+        } finally {
+            goingOn -= cut.uri
+        }
+    }
+
     private fun show(page: ThreadPage, sort: ReplySort, asTree: Boolean) {
         // In another order, as it comes; else each reply where it was, so none moves under you.
         val read = ThreadShape.of(page.thread).let { if (readAs == null || readAs?.first == sort) it.keeping(order) else it }
+        if (readAs != sort to asTree) {
+            onward = emptyMap()
+            notGoneOn = emptySet()
+        }
         readAs = sort to asTree
         order = read.replyOrder
+        came = read
+        val now = read.carrying(onward)
         ownThreadLength = page.ownThreadLength
         // Those kept apart stay as they're read again, but for any that's among the rest now; not if there are some for the
         // first time, still to be asked for.
-        others = if (page.hasOtherReplies && !hasOthers) null else shownUris(read).let { shown -> others?.filter { it.uri !in shown } }
+        others = if (page.hasOtherReplies && !hasOthers) null else shownUris(now).let { shown -> others?.filter { it.uri !in shown } }
         hasOthers = page.hasOtherReplies
-        shape = read
+        shape = now
     }
 
     /** How long its author's own thread is, as far as the stretch loaded shows: worth reading as one from three. */
@@ -516,7 +571,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                             // As a tree: every reply under the one it answers, each root apart from the next.
                             if (model.threadTree) items(laid.tree.filter { interactions.gone(it.post) == null }, key = { "tree" + it.id }) { node ->
                                 Arriving(state) {
-                                    ReplyTree(node, depth = 1, steps = 1, most = most, actions = actions, interactions = interactions)
+                                    ReplyTree(node, state, depth = 1, steps = 1, most = most, actions = actions, interactions = interactions)
                                     Hairline()
                                 }
                             } else for (branch in laid.branches) {
@@ -524,8 +579,15 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                                     item(post.uri) {
                                         Arriving(state) {
                                             PostRow(post, actions, interactions, above = index > 0, below = index < branch.posts.lastIndex || branch.more > 0)
-                                            if (index == branch.posts.lastIndex && branch.more > 0) {
-                                                ThreadGap("${branch.more} more ${if (branch.more == 1) "reply" else "replies"}", last = true) { actions.openThread(post) }
+                                            if (index == branch.posts.lastIndex && branch.goesOn) {
+                                                // Where it was cut short as it came, which what it went on with since goes under.
+                                                val cut = branch.posts[ThreadShape.DEPTH - 1]
+                                                ThreadGap(onwardWords(state, cut), last = true, trailing = { if (cut.uri in state.goingOn) GoingOn() }) {
+                                                    val own = branch.posts.all { it.author.did == cut.author.did }
+                                                    model.act { state.goOn(cut, own, account) }
+                                                }
+                                            } else if (index == branch.posts.lastIndex && branch.more > 0) {
+                                                ThreadGap(moreReplies(branch.more), last = true) { actions.openThread(post) }
                                             }
                                         }
                                     }
@@ -645,6 +707,16 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
     }
 }
 
+private fun moreReplies(count: Int): String = "$count more ${if (count == 1) "reply" else "replies"}"
+
+/** The way on with a conversation from where it was cut short, in words: to try again, where it couldn't be had. */
+private fun onwardWords(state: ThreadState, cut: PostView): String =
+    if (cut.uri in state.notGoneOn) "Couldn't load more replies. Try again" else "Continue thread"
+
+/** Beside those words, while it's on its way. */
+@Composable
+private fun GoingOn() = CircularProgressIndicator(Modifier.padding(start = 8.dp).size(14.dp), color = Parfait.colors.faint, strokeWidth = 1.5.dp)
+
 /** A section still being read, or a word where there's nothing in it, or it couldn't be, with a way to try again. */
 @Composable
 private fun SectionWaiting(loading: Boolean, empty: String, failure: String?, again: suspend () -> Unit) {
@@ -658,7 +730,7 @@ private fun SectionWaiting(loading: Boolean, empty: String, failure: String?, ag
 
 /** Every reply a thread's shape shows, as a conversation or as a tree, by address. */
 private fun shownUris(shape: ThreadShape): Set<String> {
-    fun under(nodes: List<ThreadShape.Node>): List<String> = nodes.flatMap { listOf(it.id) + under(it.replies) }
+    fun under(nodes: List<ThreadShape.Node>): List<String> = nodes.flatMap { node -> listOf(node.id) + under(node.replies) + node.onward?.posts.orEmpty().map { it.uri } }
     return (shape.branches.flatMap { branch -> branch.posts.map { it.uri } } + under(shape.tree)).toSet()
 }
 
@@ -741,37 +813,43 @@ private object TreeLine {
  * A reply, and under it every reply to it, and theirs, each a step further in, as a tree: who answers whom, at a glance,
  * as on the web and the iOS app. A tap on a branch's line folds it away, and back. Its one reply, when it has only one,
  * goes straight on under it rather than a step in, so a long back-and-forth keeps its width. As far in as there's room
- * for (`most` steps), it goes on in its own thread.
+ * for (`most` steps), or as came, it's gone on with when asked, straight down from there.
  */
 @Composable
 private fun ReplyTree(
-    node: ThreadShape.Node, depth: Int, steps: Int, most: Int, actions: PostActions, interactions: Interactions,
+    node: ThreadShape.Node, state: ThreadState, depth: Int, steps: Int, most: Int, actions: PostActions, interactions: Interactions,
     /** The one reply to the one above: straight under it, joined by a straight line. */
     straight: Boolean = false,
 ) {
     var folded by rememberSaveable(node.id) { mutableStateOf(false) }
     val atEdge = steps >= most
     val replies = if (atEdge) emptyList() else node.replies.filter { interactions.gone(it.post) == null }
-    val deeper = (atEdge || depth >= ThreadShape.TREE_DEPTH) && replies.isEmpty() && node.post.replyCount > 0
+    val onward = node.onward
+    val deeper = (atEdge || depth >= ThreadShape.TREE_DEPTH) && replies.isEmpty() && (onward?.more ?: node.post.replyCount) > 0
     val only = replies.singleOrNull()?.takeIf { node.more == 0 }
     val fold = { folded = !folded }
     Column {
-        PostRow(node.post, actions, interactions, above = straight, below = deeper || replies.isNotEmpty(), small = true)
-        if (deeper) Hanging(last = true, toPicture = false) { Onward("Continue thread") { actions.openThread(node.post) } }
+        val line = onward?.posts.orEmpty()
+        PostRow(node.post, actions, interactions, above = straight, below = deeper || replies.isNotEmpty() || line.isNotEmpty(), small = true)
+        line.forEachIndexed { index, post -> PostRow(post, actions, interactions, above = true, below = deeper || index < line.lastIndex, small = true) }
+        if (deeper) Hanging(last = true, toPicture = false) {
+            if (onward?.ended == true) Onward(moreReplies(onward.more)) { actions.openThread(line.lastOrNull() ?: node.post) }
+            else Onward(onwardWords(state, node.post), arrow = false, busy = node.id in state.goingOn) { actions.model.act { state.goOn(node.post, own = false, actions.account) } }
+        }
         if (replies.isNotEmpty()) when {
             folded -> Hanging(last = true, toPicture = false, fold = fold, folded = true) {
                 val count = maxOf(node.post.replyCount, replies.size)
                 Onward(if (count == 1) "1 reply" else "$count replies", arrow = false, act = fold)
             }
-            only != null -> ReplyTree(only, depth + 1, steps, most, actions, interactions, straight = true)
+            only != null -> ReplyTree(only, state, depth + 1, steps, most, actions, interactions, straight = true)
             else -> {
                 replies.forEachIndexed { index, reply ->
                     Hanging(last = index == replies.lastIndex && node.more == 0, toPicture = true, fold = fold) {
-                        ReplyTree(reply, depth + 1, steps + 1, most, actions, interactions)
+                        ReplyTree(reply, state, depth + 1, steps + 1, most, actions, interactions)
                     }
                 }
                 if (node.more > 0) Hanging(last = true, toPicture = false, fold = fold) {
-                    Onward(if (node.more == 1) "1 more reply" else "${node.more} more replies") { actions.openThread(node.post) }
+                    Onward(moreReplies(node.more)) { actions.openThread(node.post) }
                 }
             }
         }
@@ -820,7 +898,7 @@ private fun Hanging(last: Boolean, toPicture: Boolean, fold: (() -> Unit)? = nul
 
 /** A way on from a tree, in words: a little in from where the line curves into it. */
 @Composable
-private fun Onward(text: String, arrow: Boolean = true, act: () -> Unit) {
+private fun Onward(text: String, arrow: Boolean = true, busy: Boolean = false, act: () -> Unit) {
     val colors = Parfait.colors
     Row(
         Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(onClick = act).padding(start = 22.dp),
@@ -828,5 +906,6 @@ private fun Onward(text: String, arrow: Boolean = true, act: () -> Unit) {
     ) {
         Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.faint)
         if (arrow) Icon(Icons.Go, null, Modifier.size(14.dp), tint = colors.faint)
+        if (busy) GoingOn()
     }
 }
