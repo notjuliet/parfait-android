@@ -206,7 +206,7 @@ fun SearchScreen(state: SearchState, page: Page, model: AppModel, actions: PostA
         when (state.section) {
             SearchState.Section.TOP -> state.top?.let { FeedList(it, actions, interactions, bottom = bottom, empty = "No posts found.") }
             SearchState.Section.LATEST -> state.latest?.let { FeedList(it, actions, interactions, bottom = bottom, empty = "No posts found.") }
-            SearchState.Section.PEOPLE -> Found(state.people, "No one found.", bottom, { actions.model.act { state.loadPeople(account) } }) { who ->
+            SearchState.Section.PEOPLE -> Found(state.people, "No user found.", bottom, { actions.model.act { state.loadPeople(account) } }) { who ->
                 PersonRow(who, actions, interactions)
             }
             SearchState.Section.FEEDS -> Found(state.feeds, "No feeds found.", bottom, { actions.model.act { state.loadFeeds(account) } }) { feed -> FeedRow(feed, actions) }

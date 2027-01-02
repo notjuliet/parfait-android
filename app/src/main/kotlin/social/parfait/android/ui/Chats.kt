@@ -334,7 +334,7 @@ private fun NewChat(actions: PostActions, close: () -> Unit) {
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                 if (failed || found?.isEmpty() == true) item("none") {
                     Text(
-                        if (failed) "Couldn't search people." else "No one found.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        if (failed) "Couldn't search people." else "No user found.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         style = MaterialTheme.typography.bodyLarge, color = colors.faint,
                     )
                 }
