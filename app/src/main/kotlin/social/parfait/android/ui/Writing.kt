@@ -652,7 +652,7 @@ private fun PartEditor(
                 is Writer.Found.Quote -> if ((index > 0 || part.quote == null) && seen.post.viewer?.embeddingDisabled == true) {
                     Row(Modifier.heightIn(min = 28.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Link, null, Modifier.size(14.dp), tint = colors.faint)
-                        Text("Quotes are off for that post, so this will stay a link.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                        Text("The linked post doesn't allow quote embeds", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                     }
                 } else if ((index > 0 || part.quote == null) && !part.noCard) {
                     Removable({ writer.removeCard(part.id) }, "Remove quote") {

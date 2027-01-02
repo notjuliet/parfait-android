@@ -715,7 +715,7 @@ private fun ListAbout(state: ListPageState, actions: PostActions, line: Boolean 
             if (asking) {
                 Confirm(
                     "Block everyone on this list?",
-                    "People on this list, now or added later, won't see your posts, and you won't see theirs. They won't be able to follow, mention, or reply to you. Blocks are public.",
+                    "People on this list, now or added later, won't see your posts, and you won't be able to see theirs. They won't be able to follow, mention, or reply to you. Blocks are public.",
                     "Block", dismiss = { asking = false },
                 ) {
                     val did = account.viewer ?: return@Confirm

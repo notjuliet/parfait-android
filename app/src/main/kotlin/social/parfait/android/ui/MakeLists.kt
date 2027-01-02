@@ -305,7 +305,7 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
     if (deleting && list != null) {
         AskToDelete(
             "this list",
-            if (list.isModeration) "The people on it will no longer be muted or blocked through it, by you or anyone else. This can't be undone."
+            if (list.isModeration) "Any mutes and blocks through this list will be lost. This can't be undone."
             else "Anyone using this list as a feed will lose access. This can't be undone.",
             { deleting = false },
         ) {
@@ -507,7 +507,7 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
         }
     }
     if (deleting && pack != null) {
-        AskToDelete("this starter pack", "It will be deleted for everyone, but existing follows will remain. This can't be undone.", { deleting = false }) {
+        AskToDelete("this starter pack", "It will be deleted for everyone. Existing follows will remain. This can't be undone.", { deleting = false }) {
             deleting = false
             busy = true
             actions.model.act {

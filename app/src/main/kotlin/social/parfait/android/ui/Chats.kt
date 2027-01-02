@@ -588,7 +588,7 @@ private fun RowScope.ConvoTitle(state: ConversationState, convo: ChatConvo, chat
 @Composable
 private fun AskToLeave(request: Boolean, dismiss: () -> Unit, leave: () -> Unit) =
     if (request) Confirm("Decline this request?", "They won't know.", "Decline", dismiss, confirm = leave)
-    else Confirm("Leave this chat?", "Messages will be deleted for you, not for anyone else.", "Leave", dismiss, confirm = leave)
+    else Confirm("Leave this chat?", "Messages will be deleted only for you.", "Leave", dismiss, confirm = leave)
 
 /** A group's members, as Bluesky's app lists them, whoever runs it first: each a way to their profile, with following them. */
 @OptIn(ExperimentalMaterial3Api::class)

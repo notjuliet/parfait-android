@@ -166,7 +166,7 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
             ) {
                 tooNew?.let { days ->
                     Text(
-                        "You'll be able to edit posts in ${if (days == 1) "1 day" else "$days days"}, once your account is a week old.",
+                        "You'll be able to edit posts in ${if (days == 1) "1 day" else "$days days"}.",
                         style = type.bodyMedium, color = colors.muted,
                     )
                 }
