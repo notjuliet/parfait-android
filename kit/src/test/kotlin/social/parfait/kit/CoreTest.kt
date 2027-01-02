@@ -269,7 +269,7 @@ class RecordTest {
         val client = XrpcClient(server)
         client.post(
             ThreadPart("  hi @juliet.paris and @nobody.example, see example.com #swift \n", langs = listOf("en")),
-            Compose.replyRefs(parent), "did:plc:me", resolver = client,
+            Compose.replyRefs(parent), "did:plc:me", resolver = client, anyone = client,
         )
         val written = server.body(server.sent.size - 1)
         assertEquals("app.bsky.feed.post", written.str("collection"))

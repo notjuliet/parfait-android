@@ -527,10 +527,10 @@ internal sealed interface NewEmbed {
 }
 
 /** A post's record, as it's sent: its words with their links, mentions and tags, what it answers, carries and is written in, and its warnings. */
-internal suspend fun newPost(part: ThreadPart, reply: ReplyRefs?, createdAt: String, resolver: XrpcClient): JsonObject {
-    val (text, facets) = Compose.richText(Compose.tidied(part.text)) { handle ->
-        quietly { resolver.didOf(handle) }
-    }
+internal suspend fun newPost(
+    part: ThreadPart, reply: ReplyRefs?, createdAt: String, resolver: XrpcClient, anyone: XrpcClient = XrpcClient.guest,
+): JsonObject {
+    val (text, facets) = Compose.richText(Compose.tidied(part.text)) { resolver.mentioned(it, anyone) }
     return newPostRecord(text, facets, reply, NewEmbed.of(part.images, part.video, part.card, part.quote), part.langs, part.labels, createdAt)
 }
 
@@ -562,8 +562,9 @@ internal fun newPostRecord(
  */
 suspend fun XrpcClient.post(
     part: ThreadPart, reply: ReplyRefs? = null, did: String, resolver: XrpcClient = XrpcClient.guest, key: String? = null,
+    anyone: XrpcClient = XrpcClient.guest,
 ): RecordRef {
-    val record = newPost(part, reply, Instant.now().atproto, resolver)
+    val record = newPost(part, reply, Instant.now().atproto, resolver, anyone)
     val interaction = part.interaction
     if (interaction == null || interaction == PostInteraction.ANYONE) {
         return createRecord(did, "app.bsky.feed.post", record, key)

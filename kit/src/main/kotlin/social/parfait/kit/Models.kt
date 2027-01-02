@@ -19,6 +19,9 @@ data class ProfileBasic(
     /** What they've said they're doing just now, as Bluesky sends it along with them. */
     internal val liveStatus: LiveStatus? = null,
 ) {
+    /** Whether they've a handle that works: one that doesn't lead back to them, Bluesky gives as this, the same for all. */
+    val hasHandle: Boolean get() = handle != "handle.invalid"
+
     /** How the account looking stands with someone, as each post says of its author. */
     data class Viewer(
         val muted: Boolean = false,

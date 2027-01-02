@@ -260,9 +260,7 @@ suspend fun XrpcClient.messages(convo: String, cursor: String? = null, limit: In
  * linked, as the web sends a message; its formatting left as it's typed.
  */
 suspend fun XrpcClient.send(text: String, convo: String, answering: String? = null, post: RecordRef? = null, resolver: XrpcClient = XrpcClient.guest): ChatMessage {
-    val (sent, facets) = Compose.richText(Compose.trimmed(text), formatting = false) { handle ->
-        quietly { resolver.didOf(handle) }
-    }
+    val (sent, facets) = Compose.richText(Compose.trimmed(text), formatting = false) { resolver.mentioned(it) }
     val message = json(
         "text" to sent,
         "facets" to facets.takeIf { it.isNotEmpty() }?.map { it.json },

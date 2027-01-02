@@ -116,9 +116,7 @@ suspend fun XrpcClient.edit(
     if (found == null || found.cid != post.cid) throw PostChangedElsewhere()
     var record = found.value
     if (text != null) {
-        val (words, facets) = Compose.richText(Compose.tidied(text)) { handle ->
-            quietly { resolver.didOf(handle) }
-        }
+        val (words, facets) = Compose.richText(Compose.tidied(text)) { resolver.mentioned(it) }
         record = JsonObject(record - "facets" + ("text" to JsonPrimitive(words)) + (if (facets.isEmpty()) emptyMap() else mapOf("facets" to JsonArray(facets.map { it.json }))))
     }
     if (langs != null) record = JsonObject(record - "langs" + (if (langs.isEmpty()) emptyMap() else mapOf("langs" to JsonArray(langs.map(::JsonPrimitive)))))

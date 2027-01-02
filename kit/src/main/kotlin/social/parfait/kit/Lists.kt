@@ -82,9 +82,7 @@ internal suspend fun described(description: String, record: JsonObject): JsonObj
     var kept = JsonObject(record - "description" - "descriptionFacets")
     val trimmed = Compose.trimmed(description)
     if (trimmed.isEmpty()) return kept
-    val (text, facets) = Compose.richText(trimmed) { handle ->
-        quietly { XrpcClient.guest.didOf(handle) }
-    }
+    val (text, facets) = Compose.richText(trimmed) { XrpcClient.guest.mentioned(it) }
     kept = kept.with("description" to JsonPrimitive(text))
     return if (facets.isEmpty()) kept else kept.with("descriptionFacets" to JsonArray(facets.map { it.json }))
 }

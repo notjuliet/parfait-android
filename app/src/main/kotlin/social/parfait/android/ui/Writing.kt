@@ -158,6 +158,7 @@ import social.parfait.kit.Draft
 import social.parfait.kit.ImageLimits
 import social.parfait.kit.LinkCard
 import social.parfait.kit.LinkKind
+import social.parfait.kit.Mentions
 import social.parfait.kit.Moderation
 import social.parfait.kit.PictureLink
 import social.parfait.kit.PostInteraction
@@ -997,7 +998,8 @@ internal fun Suggestions(field: TextFieldState, account: AccountContext, onlyPeo
             if (standing != Suggesting.PEOPLE) standing = Suggesting.SLOWLY
         }
         delay(200)
-        val found = quietly { account.client.suggestPeople(typed) }?.distinctBy { it.did }
+        // Those with no handle that works can't be mentioned by it.
+        val found = quietly { account.client.suggestPeople(typed) }?.distinctBy { it.did }?.filter { it.hasHandle }?.also(Mentions::learn)
         slow.cancel()
         if (!found.isNullOrEmpty()) {
             people = found
