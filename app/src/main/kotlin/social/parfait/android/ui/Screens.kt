@@ -447,7 +447,7 @@ private fun SectionChip(title: String, sign: ImageVector, chosen: Boolean, news:
                 .combinedClickable(
                     role = Role.Tab,
                     onLongClick = if (chosen) null else ({ scope.launch { tip.show() } }),
-                    onLongClickLabel = "Show its name",
+                    onLongClickLabel = "Show label",
                     onClick = choose,
                 )
                 .semantics {

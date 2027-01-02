@@ -224,7 +224,7 @@ internal fun BoxScope.TabsPanel(
             Modifier.fillMaxSize().background(Color.Black.copy(alpha = PAGE_DIM))
                 .pointerInput(Unit) { detectTapGestures { close() } }
                 .semantics {
-                    contentDescription = "Close tabs"
+                    contentDescription = "Hide tabs"
                     onClick { close(); true }
                 },
         )
@@ -288,7 +288,7 @@ internal fun BoxScope.TabsPanel(
                     val saved: @Composable () -> Unit = {
                         if (!account.isGuest) {
                             Box(
-                                Modifier.size(52.dp).liftedButton().clickable(onClickLabel = "Saved") {
+                                Modifier.size(52.dp).liftedButton().clickable(onClickLabel = "Open Saved") {
                                     close()
                                     model.openPlace(Tab.Place.SAVED, Page(Route.Saved, "Saved"), account.did)
                                 },
@@ -521,7 +521,7 @@ private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> 
                         ) { model.switchAccount(each.did) }
                         .then(place.holds)
                         .semantics {
-                            contentDescription = each.name + if (news) ", something new" else ""
+                            contentDescription = each.name + if (news) ", unread notifications or messages" else ""
                             selected = front
                         },
                     contentAlignment = Alignment.Center,
@@ -542,14 +542,14 @@ private fun AccountsRow(model: AppModel, account: AccountContext, signIn: () -> 
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(40.dp).background(colors.ink.copy(alpha = 0.06f), CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Add, if (model.accounts.isEmpty()) "Sign in" else "Add an account", Modifier.size(24.dp), tint = colors.muted)
+                    Icon(Icons.Add, if (model.accounts.isEmpty()) "Sign in" else "Add account", Modifier.size(24.dp), tint = colors.muted)
                 }
             }
         }
         if (!account.isGuest) {
             Row(
                 Modifier.padding(start = 8.dp).heightIn(min = 44.dp).clip(CircleShape).background(colors.ink.copy(alpha = 0.06f))
-                    .clickable(onClickLabel = "Settings", onClick = settings).padding(horizontal = 16.dp),
+                    .clickable(onClickLabel = "Open Settings", onClick = settings).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.SectionSettings, null, Modifier.size(20.dp), tint = colors.ink)

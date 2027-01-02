@@ -88,7 +88,7 @@ data class ModerationCause(
                 words?.name ?: BUILTIN_NAMES[definition.identifier] ?: definition.identifier
             }
             is Kind.Blocking, Kind.BlockedBy -> "Blocked"
-            is Kind.Muted -> kind.list?.let { "Muted by your list “$it”" } ?: "Muted account"
+            is Kind.Muted -> kind.list?.let { "Muted through the list “$it”" } ?: "Muted account"
             Kind.MutedTemporarily -> "Muted account"
             Kind.MutedWord -> "Muted word"
             Kind.Hidden -> "Hidden post"

@@ -225,23 +225,23 @@ object Reporting {
 
     /** The kinds of report, each with what it covers, as Bluesky's moderators sort them. */
     val groups: List<Group> = listOf(
-        Group("misleading", "Spam or misleading", "Spam, scams, fake accounts or false information", listOf(
+        Group("misleading", "Spam or misleading", "Spam, scams, fake accounts, or false information", listOf(
             r("MisleadingSpam", "Spam"), r("MisleadingScam", "Scam"), r("MisleadingBot", "Fake account or bot"),
             r("MisleadingImpersonation", "Impersonation"), r("MisleadingElections", "False information about elections"),
             r("MisleadingOther", "Something else misleading"),
         )),
-        Group("harassment", "Harassment or hate", "Trolling, targeted abuse, hate speech or doxxing", listOf(
+        Group("harassment", "Harassment or hate", "Trolling, targeted abuse, hate speech, or doxxing", listOf(
             r("HarassmentTroll", "Trolling"), r("HarassmentTargeted", "Targeted harassment"),
             r("HarassmentHateSpeech", "Hate speech"), r("HarassmentDoxxing", "Sharing someone's private information"),
             r("HarassmentOther", "Something else abusive"),
         )),
-        Group("violence", "Violence", "Threats, graphic violence or extremism", listOf(
+        Group("violence", "Violence", "Threats, graphic violence, or extremism", listOf(
             r("ViolenceThreats", "Threats or incitement"), r("ViolenceGraphicContent", "Graphic violence"),
             r("ViolenceGlorification", "Glorifying violence"), r("ViolenceExtremistContent", "Extremist content"),
             r("ViolenceTrafficking", "Human trafficking"), r("ViolenceAnimal", "Animal cruelty"),
             r("ViolenceOther", "Something else violent"),
         )),
-        Group("sexual", "Adult content", "Unlabelled, non-consensual or abusive sexual content", listOf(
+        Group("sexual", "Adult content", "Unlabelled, non-consensual, or abusive sexual content", listOf(
             r("SexualUnlabeled", "Adult content without a warning"), r("SexualNCII", "Intimate images shared without consent"),
             r("SexualDeepfake", "Sexual deepfake"), r("SexualAbuseContent", "Sexual abuse"),
             r("SexualAnimal", "Sexual content involving animals"), r("SexualOther", "Something else sexual"),
@@ -251,14 +251,14 @@ object Reporting {
             r("ChildSafetyPrivacy", "A minor's private information"), r("ChildSafetyHarassment", "Harassment of a minor"),
             r("ChildSafetyOther", "Something else"),
         )),
-        Group("self-harm", "Self-harm", "Encouraging self-harm, eating disorders or dangerous acts", listOf(
+        Group("self-harm", "Self-harm", "Encouraging self-harm, eating disorders, or dangerous acts", listOf(
             r("SelfHarmContent", "Encouraging self-harm or suicide"), r("SelfHarmED", "Encouraging eating disorders"),
             r("SelfHarmStunts", "Dangerous challenges or stunts"), r("SelfHarmSubstances", "Dangerous drug use"),
             r("SelfHarmOther", "Something else"),
         )),
-        Group("rules", "Breaking Bluesky's rules", "Selling banned goods, hacking or evading a ban", listOf(
+        Group("rules", "Breaking Bluesky's rules", "Selling banned goods, hacking, or evading a ban", listOf(
             r("RuleProhibitedSales", "Selling banned goods or services"), r("RuleSiteSecurity", "Hacking or phishing"),
-            r("RuleBanEvasion", "Evading a ban"), r("RuleOther", "Another rule"),
+            r("RuleBanEvasion", "Evading a ban"), r("RuleOther", "Breaking another rule"),
         )),
         Group("other", "Something else", "Anything not covered above", listOf(r("Other", "Something else"))),
     )

@@ -15,9 +15,9 @@ data class Identity(
 )
 
 sealed class IdentityError(message: String) : Exception(message) {
-    class UnknownHandle(handle: String) : IdentityError("No account found for $handle.")
+    class UnknownHandle(handle: String) : IdentityError("No account found for @$handle.")
     class UnsupportedDid(did: String) : IdentityError("$did isn't a kind of account parfait knows.")
-    class NoServer(did: String) : IdentityError("$did doesn't say which server holds it.")
+    class NoServer(did: String) : IdentityError("Could not find $did's PDS.")
 }
 
 /** A did:plc, as PLC makes them: 24 letters and digits of base32. */

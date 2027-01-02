@@ -287,7 +287,7 @@ fun WritingBar(
     val fromLink = writer.fromLink?.takeIf { from -> writer.draft(from.part)?.files?.contains(from.media) == true }
     DisposableEffect(fromLink) {
         val notice = fromLink?.let { from ->
-            Notice(if (from.gif) "Added as a GIF" else "Added as a picture", "Undo" to { writer.linkBack(from) }) {
+            Notice(if (from.gif) "Added as a GIF" else "Added as an image", "Undo" to { writer.linkBack(from) }) {
                 if (writer.fromLink == from) writer.fromLink = null
             }
         }
@@ -402,7 +402,7 @@ fun WritingBar(
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            writer.error = "Couldn't save it as your default"
+                            writer.error = "Couldn't save your default for new posts"
                         }
                     }
                 },
@@ -432,7 +432,7 @@ fun WritingBar(
                 Box(Modifier.weight(1f), contentAlignment = if (leftHanded) Alignment.CenterEnd else Alignment.CenterStart) {
                     Row(
                         Modifier.clip(CircleShape)
-                            .clickable(enabled = switchable, onClickLabel = "Write as another account") { choosing = true }
+                            .clickable(enabled = switchable, onClickLabel = "Switch account") { choosing = true }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -460,7 +460,7 @@ fun WritingBar(
                 if (post == null && count > 0) {
                     Box(
                         Modifier.padding(horizontal = 6.dp).size(36.dp).clip(CircleShape).background(colors.ink.copy(alpha = 0.06f))
-                            .clickable(onClickLabel = "Drafts, $count") { asking = Pending.Drafts },
+                            .clickable(onClickLabel = "Open drafts ($count)") { asking = Pending.Drafts },
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Drafts, "Drafts", Modifier.size(18.dp), tint = colors.muted) }
                 }
@@ -599,9 +599,9 @@ private fun PartEditor(
                         if (text.isEmpty()) {
                             Text(
                                 when {
-                                    index > 0 -> "Say more…"
+                                    index > 0 -> "Say more"
                                     writer.replyTo != null -> "Write your reply"
-                                    else -> "What's up?"
+                                    else -> "What's on your mind?"
                                 },
                                 style = MaterialTheme.typography.bodyLarge, color = colors.faint,
                             )
@@ -613,8 +613,8 @@ private fun PartEditor(
             val remaining = Compose.remaining(text)
             if (remaining < 0) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${-remaining} too many for one post", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk)
-                    TextButton({ writer.split(part.id) }) { Text("Split into posts") }
+                    Text("-${-remaining}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk)
+                    TextButton({ writer.split(part.id) }) { Text("Split into thread") }
                 }
             }
             DraftPictures(writer, part, describe)
@@ -623,7 +623,7 @@ private fun PartEditor(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.PictureMissing, null, Modifier.padding(top = 2.dp).size(16.dp), tint = colors.faint)
                     Text(
-                        "Its pictures are on the device it was started on, and won't be posted from here.",
+                        "This draft's media is on another device, so posting from here will leave it out.",
                         style = MaterialTheme.typography.bodySmall, color = colors.muted,
                     )
                 }
@@ -652,10 +652,10 @@ private fun PartEditor(
                 is Writer.Found.Quote -> if ((index > 0 || part.quote == null) && seen.post.viewer?.embeddingDisabled == true) {
                     Row(Modifier.heightIn(min = 28.dp).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Link, null, Modifier.size(14.dp), tint = colors.faint)
-                        Text("  Quotes are off, kept as a link", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                        Text("Quotes are off for that post, so this will stay a link.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                     }
                 } else if ((index > 0 || part.quote == null) && !part.noCard) {
-                    Removable({ writer.removeCard(part.id) }, "Don't quote it") {
+                    Removable({ writer.removeCard(part.id) }, "Remove quote") {
                         QuotedDraft(seen.post)
                     }
                 }
@@ -676,12 +676,12 @@ private fun PartEditor(
                 }
             }
             if (part.labels.isNotEmpty() && (part.images.isNotEmpty() || part.video != null)) {
-                Text("Warning: ${part.labels.joinToString { warningName(it) }}", style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
+                Text("Content warning: ${part.labels.joinToString { warningName(it) }}", style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
             }
         }
         if (index > 0) {
             IconButton({ writer.removePost(part.id) }, Modifier.size(36.dp)) {
-                Icon(Icons.Close, "Take this post out", Modifier.size(18.dp), tint = colors.faint)
+                Icon(Icons.Close, "Remove this post", Modifier.size(18.dp), tint = colors.faint)
             }
         }
     }
@@ -736,7 +736,7 @@ private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Uni
                             Text(
                                 if (picture.crop == null) "Crop" else "Crop ✓",
                                 Modifier.clip(RoundedCornerShape(5.dp)).background(Color.Black.copy(alpha = 0.6f))
-                                    .clickable(onClickLabel = "Crop picture") { cropping = picture }.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    .clickable(onClickLabel = "Crop image") { cropping = picture }.padding(horizontal = 6.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.labelSmall, color = Color.White,
                             )
                         }
@@ -755,7 +755,7 @@ private fun DraftPictures(writer: Writer, part: Draft, describe: (String) -> Uni
             Text(
                 when {
                     asking -> "Generating…"
-                    part.id in writer.describeFailed -> "Couldn't describe every picture. Try again"
+                    part.id in writer.describeFailed -> "Couldn't generate alt text for every image. Try again"
                     else -> "Generate alt text"
                 },
                 Modifier.clickable(enabled = !asking) { writer.generateAlt(part.id) }.padding(vertical = 4.dp),
@@ -887,12 +887,12 @@ private fun CaptionsSheet(writer: Writer, part: String, close: () -> Unit) {
                                         choosing = false
                                         writer.setCaptionLanguage(part, caption.id, code)
                                     },
-                                    trailingIcon = { if (code == caption.lang) Tick("Chosen") },
+                                    trailingIcon = { if (code == caption.lang) Tick("Selected") },
                                 )
                             }
                         }
                     }
-                    IconButton({ writer.removeCaption(part, caption.id) }) { Icon(Icons.Delete, "Take out ${caption.name}", tint = colors.faint) }
+                    IconButton({ writer.removeCaption(part, caption.id) }) { Icon(Icons.Delete, "Remove ${caption.name}", tint = colors.faint) }
                 }
             }
             if (captions.size < VideoCaptions.MOST) {
@@ -909,7 +909,7 @@ private fun CaptionsSheet(writer: Writer, part: String, close: () -> Unit) {
                 }
             }
             Text(
-                writer.error ?: "A WebVTT file for each language, up to ${VideoCaptions.MAX_BYTES / 1000} KB each.",
+                writer.error ?: "One WebVTT file per language, up to ${VideoCaptions.MAX_BYTES / 1000} KB each.",
                 Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = type.bodyMedium, color = if (writer.error != null) colors.liveInk else colors.faint,
             )
         }
@@ -1009,9 +1009,9 @@ internal fun Suggestions(field: TextFieldState, account: AccountContext, onlyPeo
         when (now) {
             Suggesting.NOTHING -> Spacer(Modifier.fillMaxWidth())
             Suggesting.SLOWLY -> Row(row.then(words), verticalAlignment = Alignment.CenterVertically) { Waiting(size = 26.dp) }
-            Suggesting.NO_ONE -> Row(row.then(words), verticalAlignment = Alignment.CenterVertically) { Text("No one found", style = style, color = colors.faint) }
+            Suggesting.NO_ONE -> Row(row.then(words), verticalAlignment = Alignment.CenterVertically) { Text("No user found.", style = style, color = colors.faint) }
             Suggesting.FAILED -> Row(row.clickable { tries++ }.then(words), verticalAlignment = Alignment.CenterVertically) {
-                Text("Couldn't look anyone up. ", style = style, color = colors.faint)
+                Text("Couldn't search people. ", style = style, color = colors.faint)
                 Text("Try again", style = style, color = colors.goldInk)
             }
             Suggesting.PEOPLE -> LazyRow(
@@ -1164,7 +1164,7 @@ private fun Toolbar(
         val canPictures = draft != null && (draft.roomForImages > 0 || (draft.images.isEmpty() && draft.video == null && draft.gif == null))
         // Sized as the iOS app's, 1.2 times its words: what's added at 20, what's set at 19.
         IconButton(pickMedia, tool, enabled = canPictures) {
-            Icon(Icons.Picture, "Add pictures or a video", Modifier.size(20.dp), tint = if (canPictures) colors.muted else colors.faint)
+            Icon(Icons.Picture, "Add images or a video", Modifier.size(20.dp), tint = if (canPictures) colors.muted else colors.faint)
         }
         // The word in a frame, drawn in the set's own lines, sized as the picture button beside it.
         IconButton(pickGif, tool, enabled = draft?.canAddGif == true) {
@@ -1177,7 +1177,7 @@ private fun Toolbar(
                 // A shield till there's a warning, its sign once there is, as the iOS app has it.
                 IconButton({ warning = true }, tool) {
                     Icon(
-                        if (draft.labels.isEmpty()) Icons.Moderation else Icons.ContentWarning, if (draft.labels.isEmpty()) "Add a warning" else "Warning",
+                        if (draft.labels.isEmpty()) Icons.Moderation else Icons.ContentWarning, if (draft.labels.isEmpty()) "Add a content warning" else "Warning",
                         Modifier.size(19.dp), tint = if (draft.labels.isEmpty()) colors.muted else colors.gold,
                     )
                 }
@@ -1236,9 +1236,9 @@ private fun Toolbar(
         // As far from the language as the globe is on its other side, edge to edge: the circle shows where it starts.
         Box(
             Modifier.padding(start = 10.dp, end = 4.dp).size(34.dp).clip(CircleShape).background(colors.ink.copy(alpha = 0.07f))
-                .clickable(enabled = ready, onClickLabel = "Add a post to the thread", role = Role.Button) { writer.addPost() },
+                .clickable(enabled = ready, onClickLabel = "Add another post", role = Role.Button) { writer.addPost() },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Add, "Add a post to the thread", Modifier.size(18.dp), tint = colors.ink.copy(alpha = if (ready) 1f else 0.4f)) }
+        ) { Icon(Icons.Add, "Add another post", Modifier.size(18.dp), tint = colors.ink.copy(alpha = if (ready) 1f else 0.4f)) }
         // How much room is left: a ring filling, its count once it's nearly full. Its right edge in line with sending's below.
         Box(Modifier.padding(end = 6.dp).size(28.dp), contentAlignment = Alignment.Center) {
             val used = ((Compose.LIMIT - remaining).toFloat() / Compose.LIMIT).coerceIn(0f, 1f)
@@ -1283,7 +1283,7 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
     // Written for it meanwhile (see [Writer.generateAlt]), with nothing typed here: to check here.
     LaunchedEffect(was) { if (text.isBlank()) text = was ?: "" }
     AskDialog(
-        if (picture != null) "Describe this picture" else "Describe this video", close,
+        if (picture != null) "Alt text" else "Alt text", close,
         // A tap beside it puts it away, but not what's been typed with it.
         stays = text != (was ?: ""),
         text = {
@@ -1307,7 +1307,7 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
-                                    failure = "Couldn't describe it. Try again"
+                                    failure = "Couldn't generate alt text. Try again."
                                 } finally {
                                     generating = false
                                 }
@@ -1348,16 +1348,16 @@ private fun DescribeGif(writer: Writer, part: String, close: () -> Unit) {
     val gif = writer.draft(part)?.gif ?: return close()
     var text by remember { mutableStateOf(gif.alt) }
     AskDialog(
-        "Describe the GIF", close, stays = text != gif.alt,
+        "Alt text", close, stays = text != gif.alt,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DraftGif(gif, Modifier.weight(1f, fill = false).fillMaxWidth().height(160.dp).clip(PostSize.corner), ContentScale.Fit)
                 OutlinedTextField(
                     text, { text = it.take(ImageLimits.MAX_ALT) }, Modifier.fillMaxWidth(), minLines = 3, maxLines = 8,
-                    placeholder = { Text(askingFor("Describe it", writer.model)) },
+                    placeholder = { Text(askingFor("Describe this GIF", writer.model)) },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 )
-                if (!writer.model.requireAlt) Text("Left empty, it's described as “${gif.title}”.", style = MaterialTheme.typography.bodySmall, color = colors.faint)
+                if (!writer.model.requireAlt) Text("Default alt text: “${gif.title}”.", style = MaterialTheme.typography.bodySmall, color = colors.faint)
             }
         },
         confirm = {

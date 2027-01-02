@@ -247,7 +247,7 @@ object SearchAssist {
 
     /** The filters, in the order they're suggested, and what each means. */
     val filters = listOf(
-        Filter("from:", "From…"), Filter("mentions:", "Mentioning…"), Filter("has:media", "Pictures or video"),
+        Filter("from:", "From…"), Filter("mentions:", "Mentioning…"), Filter("has:media", "Images or video"),
         Filter("has:video", "Video"), Filter("is:reply", "A reply"), Filter("-is:reply", "Not a reply"), Filter("since:", "Since…"),
         Filter("until:", "Until…"), Filter("lang:", "In language…"), Filter("domain:", "Linking to…"),
     )

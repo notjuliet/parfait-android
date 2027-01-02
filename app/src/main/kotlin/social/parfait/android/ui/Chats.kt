@@ -150,7 +150,7 @@ fun ChatsScreen(actions: PostActions, bottom: Int) {
                             ConvoMenu(holding == convo.id, convo, me, close = { holding = null }, actions, leave = { leaving = convo }) { done ->
                                 actions.model.act {
                                     when (done) {
-                                        ConvoDone.ACCEPT -> if (!state.accept(convo.id)) actions.say("Couldn't accept it")
+                                        ConvoDone.ACCEPT -> if (!state.accept(convo.id)) actions.say("Couldn't accept the request")
                                         ConvoDone.MUTE -> if (!state.setMuted(!convo.muted, convo)) actions.say("Couldn't change that")
                                     }
                                 }
@@ -169,7 +169,7 @@ fun ChatsScreen(actions: PostActions, bottom: Int) {
                                 state.section == ChatsState.Section.REQUESTS -> Text("No requests.", style = MaterialTheme.typography.bodyLarge, color = colors.faint)
                                 // None yet: a way to start one under it, as the iOS app has it.
                                 else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    Text("No conversations yet.", style = MaterialTheme.typography.bodyLarge, color = colors.faint)
+                                    Text("No chats yet.", style = MaterialTheme.typography.bodyLarge, color = colors.faint)
                                     Text(
                                         "New chat", Modifier.clip(CircleShape).clickable(role = Role.Button) { starting = true }.padding(horizontal = 10.dp, vertical = 4.dp),
                                         style = MaterialTheme.typography.titleMedium, color = colors.goldInk,
@@ -194,7 +194,7 @@ fun ChatsScreen(actions: PostActions, bottom: Int) {
         // A conversation started, where the new post button is on other pages.
         Box(
             overBarEnd(bottom).size(52.dp).liftedButton()
-                .clickable(onClickLabel = "New chat") { starting = true },
+                .clickable(onClickLabel = "Start a new chat") { starting = true },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.NewChat, "New chat", Modifier.size(22.dp), tint = colors.ink) }
     }
@@ -263,7 +263,7 @@ private fun ConvoRow(convo: ChatConvo, me: String, hold: () -> Unit, open: () ->
     val type = MaterialTheme.typography
     val unread = convo.isUnread(me)
     Row(
-        Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Conversation options", onLongClick = hold, onClick = open)
+        Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Show chat options", onLongClick = hold, onClick = open)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -328,11 +328,11 @@ private fun NewChat(actions: PostActions, close: () -> Unit) {
     }
     ModalBottomSheet(close, sheetState = wholeSheet(), containerColor = colors.paper) {
         Column(Modifier.fillMaxHeight().imePadding()) {
-            FindField(field, "Who to write to", Modifier.padding(horizontal = 16.dp, vertical = 8.dp).typedInAtOnce())
+            FindField(field, "Find someone to message", Modifier.padding(horizontal = 16.dp, vertical = 8.dp).typedInAtOnce())
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                 if (failed || found?.isEmpty() == true) item("none") {
                     Text(
-                        if (failed) "Couldn't look for them." else "No one found.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        if (failed) "Couldn't search people." else "No one found.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         style = MaterialTheme.typography.bodyLarge, color = colors.faint,
                     )
                 }
@@ -350,7 +350,7 @@ private fun NewChat(actions: PostActions, close: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(who.called, style = MaterialTheme.typography.titleMedium, color = if (allowed) colors.ink else colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (!allowed || who.givenName != null) Text(
-                                if (allowed) "@${who.handle}" else "Doesn't take messages from you",
+                                if (allowed) "@${who.handle}" else "Doesn't accept messages from you",
                                 style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -371,7 +371,7 @@ fun openChatWith(actions: PostActions, who: ProfileBasic) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            actions.say(if (failure is XrpcError && failure.status in 400..499) "@${who.handle} doesn't take messages from you" else "Couldn't open the chat")
+            actions.say(if (failure is XrpcError && failure.status in 400..499) "@${who.handle} doesn't accept messages from you" else "Couldn't open the chat")
         }
     }
 }
@@ -471,7 +471,7 @@ fun ConversationScreen(state: ConversationState, actions: PostActions, interacti
                     if (placed.isEmpty() && !convo.awaitsAnswer(me)) {
                         item("empty") {
                             Text(
-                                "Nothing said yet.", Modifier.fillMaxWidth().padding(24.dp), style = MaterialTheme.typography.bodyLarge, color = colors.faint,
+                                "No messages yet.", Modifier.fillMaxWidth().padding(24.dp), style = MaterialTheme.typography.bodyLarge, color = colors.faint,
                                 textAlign = TextAlign.Center,
                             )
                         }
@@ -499,9 +499,9 @@ fun ConversationScreen(state: ConversationState, actions: PostActions, interacti
                 enter = fadeIn() + scaleIn(initialScale = 0.8f), exit = fadeOut() + scaleOut(targetScale = 0.8f),
             ) {
                 Box(
-                    Modifier.size(44.dp).liftedButton().clickable(onClickLabel = "Newest messages") { scope.launch { state.list.animateScrollToItem(0) } },
+                    Modifier.size(44.dp).liftedButton().clickable(onClickLabel = "Go to the newest messages") { scope.launch { state.list.animateScrollToItem(0) } },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.ToLatest, "Newest messages", Modifier.size(20.dp), tint = colors.ink) }
+                ) { Icon(Icons.ToLatest, "Go to the newest messages", Modifier.size(20.dp), tint = colors.ink) }
             }
         }
     }
@@ -552,7 +552,7 @@ private fun RowScope.ConvoTitle(state: ConversationState, convo: ChatConvo, chat
         }
     }
     Box {
-        IconButton({ menu = true }) { Icon(Icons.More, "Conversation options", tint = colors.muted) }
+        IconButton({ menu = true }) { Icon(Icons.More, "Show chat options", tint = colors.muted) }
         Menu(menu, { menu = false }) {
             when {
                 single -> MenuRow(Icons.Person, "View profile") { menu = false; actions.openProfile(others[0]) }
@@ -585,8 +585,8 @@ private fun RowScope.ConvoTitle(state: ConversationState, convo: ChatConvo, chat
 /** Leaving a conversation, or declining a request: asked first, from its row or its own page. */
 @Composable
 private fun AskToLeave(request: Boolean, dismiss: () -> Unit, leave: () -> Unit) =
-    if (request) Confirm("Decline this request?", "They aren't told.", "Decline", dismiss, confirm = leave)
-    else Confirm("Leave this conversation?", "It goes from your chats, its messages with it. The others keep theirs.", "Leave", dismiss, confirm = leave)
+    if (request) Confirm("Decline this request?", "They won't know.", "Decline", dismiss, confirm = leave)
+    else Confirm("Leave this chat?", "Messages will be deleted for you, not for anyone else.", "Leave", dismiss, confirm = leave)
 
 /** A group's members, as Bluesky's app lists them, whoever runs it first: each a way to their profile, with following them. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -685,7 +685,7 @@ private fun MessageRow(
                 // The words in their bubble; a post sent with them under it, out of it, as the iOS app and the web have it;
                 // a post sent alone in the bubble's place.
                 Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val hold = Modifier.combinedClickable(onLongClickLabel = "Message options", onLongClick = { if (!sending && !message.isDeleted) holding = true }) {}
+                    val hold = Modifier.combinedClickable(onLongClickLabel = "Show message options", onLongClick = { if (!sending && !message.isDeleted) holding = true }) {}
                     if (message.isDeleted || message.text.isNotEmpty() || message.answers != null || message.embed == null) {
                         Column(
                             Modifier.widthIn(max = 300.dp).clip(shape).background(if (mine) colors.bubble else colors.raised).then(hold)
@@ -696,7 +696,7 @@ private fun MessageRow(
                             message.answers?.takeIf { !message.isDeleted }?.let { answered ->
                                 Column(
                                     Modifier.offset(x = (-5).dp).clip(RoundedCornerShape(10.dp)).background(colors.ink.copy(alpha = 0.06f))
-                                        .clickable(enabled = answered.id.isNotEmpty(), onClickLabel = "Show the message it answers") { show(answered.id) }
+                                        .clickable(enabled = answered.id.isNotEmpty(), onClickLabel = "Show the message this replies to") { show(answered.id) }
                                         .padding(horizontal = 9.dp, vertical = 5.dp),
                                     verticalArrangement = Arrangement.spacedBy(1.dp),
                                 ) {
@@ -710,7 +710,7 @@ private fun MessageRow(
                                 }
                             }
                             when {
-                                message.isDeleted -> Text("Message deleted", style = type.bodyLarge.copy(fontStyle = FontStyle.Italic), color = colors.faint)
+                                message.isDeleted -> Text("Deleted message", style = type.bodyLarge.copy(fontStyle = FontStyle.Italic), color = colors.faint)
                                 message.text.isNotEmpty() -> RichTextView(message.text, message.facets ?: emptyList(), actions, style = type.bodyLarge)
                             }
                         }
@@ -724,9 +724,9 @@ private fun MessageRow(
                         }
                         // Any other, from the keyboard's own emoji, as the iOS app has it.
                         Box(
-                            Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = "Another emoji") { holding = false; state.reactingTo = message },
+                            Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = "React with another emoji") { holding = false; state.reactingTo = message },
                             contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.Add, "Another emoji", Modifier.size(20.dp), tint = colors.muted) }
+                        ) { Icon(Icons.Add, "React with another emoji", Modifier.size(20.dp), tint = colors.muted) }
                     }
                     MenuRow(Icons.Reply, "Reply") { holding = false; state.answering = message }
                     if (message.text.isNotEmpty()) {
@@ -815,15 +815,15 @@ fun ChatBar(state: ConversationState, actions: PostActions) {
                     Icon(Icons.Reply, null, Modifier.size(15.dp), tint = colors.faint)
                     Spacer(Modifier.width(6.dp))
                     Text("$who: ${answered.line}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Box(Modifier.size(30.dp).clip(CircleShape).clickable(onClickLabel = "Don't reply to it") { state.answering = null }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.Close, "Don't reply to it", Modifier.size(15.dp), tint = colors.faint)
+                    Box(Modifier.size(30.dp).clip(CircleShape).clickable(onClickLabel = "Cancel reply") { state.answering = null }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Close, "Cancel reply", Modifier.size(15.dp), tint = colors.faint)
                     }
                 }
             }
             // The post its link attaches, as it will show under the message, with a way not to.
             state.attaching?.let { post ->
                 Box(Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp)) {
-                    Removable({ state.declined = state.postLink }, "Don't attach it") {
+                    Removable({ state.declined = state.postLink }, "Remove attached post") {
                         QuotedDraft(post)
                     }
                 }
@@ -910,8 +910,8 @@ private fun ReactingBar(state: ConversationState, message: ChatMessage, say: (St
         )
         // Where the keyboard types: out of sight, only there to be typed in.
         BasicTextField(catcher, Modifier.size(1.dp).alpha(0f).focusRequester(focus), lineLimits = TextFieldLineLimits.SingleLine)
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = "Don't react") { state.reactingTo = null }, contentAlignment = Alignment.Center) {
-            Icon(Icons.Close, "Don't react", Modifier.size(15.dp), tint = colors.faint)
+        Box(Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = "Close without reacting") { state.reactingTo = null }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Close, "Close without reacting", Modifier.size(15.dp), tint = colors.faint)
         }
     }
 }

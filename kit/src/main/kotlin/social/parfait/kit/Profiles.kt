@@ -153,10 +153,10 @@ object ImageFitting {
 }
 
 /** A profile changed somewhere else since it was read here: saved over, that would be undone. */
-class ProfileChangedElsewhere : Exception("Your profile changed elsewhere. Open it again.")
+class ProfileChangedElsewhere : Exception("Your profile was updated elsewhere. Reload, then make your changes again.")
 
 /** Bluesky didn't say where a link was saved. */
-class LinkNotPlaced : Exception("Bluesky didn't say where a link was saved.")
+class LinkNotPlaced : Exception("Couldn't save your profile. Your hosting provider returned an incomplete response while saving your links.")
 
 /** An account's own profile as stored, read from its own server: an empty one if it was never set up. */
 suspend fun XrpcClient.storedProfile(did: String): StoredProfile =

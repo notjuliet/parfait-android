@@ -209,8 +209,8 @@ private val NotificationFilter.title: String
 
 private val NotificationFilter.empty: String
     get() = when (this) {
-        NotificationFilter.ALL -> "Nothing yet. Replies, likes and new followers show up here."
-        NotificationFilter.CONVERSATIONS -> "No replies, mentions or quotes yet."
+        NotificationFilter.ALL -> "No notifications yet."
+        NotificationFilter.CONVERSATIONS -> "No replies, mentions, or quotes yet."
         NotificationFilter.FOLLOWERS -> "No new followers yet."
     }
 
@@ -251,7 +251,7 @@ private fun NotificationRow.Reason.did(count: Int): String = when (this) {
     NotificationRow.Reason.MANY_LIKE -> "liked $count of your posts"
     NotificationRow.Reason.MANY_REPOST -> "reposted $count of your posts"
     NotificationRow.Reason.MANY_POSTS -> "posted $count times"
-    NotificationRow.Reason.STARTER_PACK_JOINED -> "joined via your starter pack"
+    NotificationRow.Reason.STARTER_PACK_JOINED -> "signed up with your starter pack"
     NotificationRow.Reason.VERIFIED -> "verified you"
     NotificationRow.Reason.UNVERIFIED -> "removed your verification"
     NotificationRow.Reason.CONTACT_MATCH -> "is in your contacts"

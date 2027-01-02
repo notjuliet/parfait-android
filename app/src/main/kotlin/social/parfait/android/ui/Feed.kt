@@ -218,7 +218,7 @@ class FeedState(
             // The page left the screen meanwhile: not a failure, and loaded when it's back.
             throw cancelled
         } catch (failure: Exception) {
-            if (mine == reading) error = trouble(failure, "Couldn't load this.")
+            if (mine == reading) error = trouble(failure, "Couldn't load posts.")
         } finally {
             if (mine == reading) {
                 loading = false

@@ -237,7 +237,7 @@ fun ProfileMore(profile: ProfileDetailed, actions: PostActions, interactions: In
     Box {
         Box(
             Modifier.size(HEADER_BUTTON).clip(CircleShape).border(1.dp, colors.line, CircleShape)
-                .clickable(onClickLabel = "More") { open = true },
+                .clickable(onClickLabel = "Show options") { open = true },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.More, "More", Modifier.size(18.dp), tint = colors.ink) }
         Menu(open, { open = false }) {
@@ -250,7 +250,7 @@ fun ProfileMore(profile: ProfileDetailed, actions: PostActions, interactions: In
                 Text("Open as", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
                 for (each in others) {
                     DropdownMenuItem(
-                        { MenuText(if (each.isGuest) "Signed out" else each.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        { MenuText(if (each.isGuest) "Guest" else each.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         { open = false; actions.openProfileAs(who, each) },
                         leadingIcon = { Avatar(each.profile?.avatar, 24) },
                     )
@@ -300,7 +300,7 @@ fun ProfileMore(profile: ProfileDetailed, actions: PostActions, interactions: In
     when (asking) {
         ProfileAsking.Block -> Confirm(
             "Block @${who.handle}?",
-            "Neither of you will see the other's posts or be able to reply. Blocks are public.",
+            "Neither of you will see the other's posts, and they won't be able to follow, mention, or reply to you. Blocks are public.",
             "Block", dismiss = { asking = null },
         ) {
             asking = null
@@ -343,7 +343,7 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
             refused?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk) }
             lists.Shown("Couldn't load your lists.") { shown ->
                 if (shown.isEmpty()) Text(
-                    "You haven't made any lists yet.", Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium, color = colors.muted,
+                    "You haven't created any lists yet.", Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium, color = colors.muted,
                 ) else LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
                     items(shown, key = { it.list.uri }) { membership ->
                         val list = membership.list
@@ -362,7 +362,7 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
                                             throw cancelled
                                         } catch (_: Exception) {
                                             places[list.uri] = item
-                                            refused = "Couldn't take them off ${list.name}"
+                                            refused = "Couldn't remove them from ${list.name}"
                                         }
                                     }
                                 } else {
@@ -374,7 +374,7 @@ internal fun AddToLists(who: ProfileBasic, actions: PostActions, close: () -> Un
                                             throw cancelled
                                         } catch (_: Exception) {
                                             places[list.uri] = null
-                                            refused = "Couldn't put them on ${list.name}"
+                                            refused = "Couldn't add them to ${list.name}"
                                         }
                                     }
                                 }
@@ -489,7 +489,7 @@ fun MediaWall(
                         when {
                             state.loading -> Waiting(size = 32.dp)
                             state.error != null -> TryAgain(state.error ?: "") { scope.launch { if (tiles.isEmpty()) state.refresh(account) else state.more(account) } }
-                            else -> Text("No photos or videos yet.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                            else -> Text("No media yet.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                         }
                     }
                 }
@@ -503,8 +503,8 @@ private val MediaTile.Kind.said: String
     get() = when (this) {
         MediaTile.Kind.VIDEO -> "Video"
         MediaTile.Kind.GIF -> "GIF"
-        MediaTile.Kind.IMAGES -> "Pictures"
-        else -> "Picture"
+        MediaTile.Kind.IMAGES -> "Images"
+        else -> "Image"
     }
 
 /**
@@ -601,7 +601,7 @@ class ProfileState(val actor: String) {
         // A labeler's labels first, as what it's for.
         LABELS("Labels", null),
         POSTS("Posts", AuthorSection.POSTS), REPLIES("Replies", AuthorSection.REPLIES), MEDIA("Media", AuthorSection.MEDIA),
-        LIKES("Likes", null), FEEDS("Feeds", null), LISTS("Lists", null), PACKS("Packs", null);
+        LIKES("Likes", null), FEEDS("Feeds", null), LISTS("Lists", null), PACKS("Starter packs", null);
         val icon: ImageVector
             get() = when (this) {
                 LABELS -> Icons.SectionLabels
@@ -799,7 +799,7 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
             ProfileState.Section.LIKES ->
                 if (state.profile?.basic?.did == account.did) KeptPosts(state.likes, interactions.likedHere, interactions::isUnliked, actions, interactions, bottom, whoToo)
                 else FeedList(state.likes, actions, interactions, bottom = bottom, alsoRefresh = whoToo)
-            ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "No feeds.", none, bottom, account, whoToo) { feed -> FeedRow(feed, actions) }
+            ProfileState.Section.FEEDS -> MadeList(state.madeFeeds, "No feeds yet.", none, bottom, account, whoToo) { feed -> FeedRow(feed, actions) }
             ProfileState.Section.LISTS -> MadeList(state.madeLists, "No lists.", none, bottom, account, whoToo) { list ->
                 MadeRow(list.avatar, if (list.isModeration) Icons.Block else Icons.List, list.name, if (list.isModeration) "Moderation list" else "List") {
                     actions.model.push(Route.FeedList(list.uri), list.name, list.avatar)
@@ -807,7 +807,7 @@ fun ProfileScreen(state: ProfileState, actions: PostActions, interactions: Inter
             }
             // Your own: a way to make another at the top, as the iOS app has it.
             ProfileState.Section.PACKS -> MadeList(
-                state.madePacks, "No starter packs.",
+                state.madePacks, "No starter packs yet.",
                 if ((state.profile?.basic?.did ?: state.actor) != account.did || account.isGuest) none else ({
                     NewRow("New starter pack") { makingPack = true }
                     Hairline()
@@ -894,7 +894,7 @@ private fun ProfileLinks(links: List<ProfileLink>) {
 private fun KnownFollowersLine(known: ProfileDetailed.KnownFollowers, open: () -> Unit) {
     val colors = Parfait.colors
     Row(
-        Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show them", onClick = open).padding(vertical = 2.dp),
+        Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show followers you know", onClick = open).padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
@@ -934,7 +934,7 @@ private fun BlockNote(viewer: ProfileBasic.Viewer?) {
         Text(
             when {
                 viewer?.blockedBy == true -> "This account has blocked you"
-                viewer?.blockingByList != null -> "You've blocked this account through your list \u201c${viewer.blockingByList}\u201d"
+                viewer?.blockingByList != null -> "You've blocked this account through the list “${viewer.blockingByList}”"
                 else -> "You've blocked this account"
             },
             style = MaterialTheme.typography.titleMedium, color = colors.ink, textAlign = TextAlign.Center,
@@ -1038,7 +1038,7 @@ private fun ProfileHeader(
                     who.avatar, 88, moderation.hidesPictures,
                     Modifier.border(3.dp, colors.paper, CircleShape).then(
                         if (picture == null) Modifier
-                        else Modifier.clip(CircleShape).semantics { contentDescription = "Profile picture" }.clickable(onClickLabel = "View picture") { view(picture, Embed.AspectRatio(1.0, 1.0)) }.picturePlace(stage, picture),
+                        else Modifier.clip(CircleShape).semantics { contentDescription = "Avatar" }.clickable(onClickLabel = "View avatar") { view(picture, Embed.AspectRatio(1.0, 1.0)) }.picturePlace(stage, picture),
                     ),
                     live = who.liveNow() != null, name = who.name,
                 )

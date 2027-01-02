@@ -131,7 +131,7 @@ class PickedVideo(val width: Int, val height: Int, val mime: String)
  * one, so it moves. It carries nothing of where it was made to take out. Its size is its first frame's.
  */
 fun Context.keepGif(uri: Uri, into: File): PickedVideo {
-    contentResolver.openInputStream(uri)?.use { input -> into.outputStream().use { input.copyTo(it) } } ?: error("That GIF couldn't be read.")
+    contentResolver.openInputStream(uri)?.use { input -> into.outputStream().use { input.copyTo(it) } } ?: error("Couldn't read that GIF.")
     return gifIn(into)
 }
 
@@ -139,7 +139,7 @@ fun Context.keepGif(uri: Uri, into: File): PickedVideo {
 fun gifIn(file: File): PickedVideo {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("That GIF couldn't be read.")
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) error("Couldn't read that GIF.")
     return PickedVideo(bounds.outWidth, bounds.outHeight, "image/gif")
 }
 
@@ -148,7 +148,7 @@ fun gifIn(file: File): PickedVideo {
  * reads its size.
  */
 fun Context.keepVideo(uri: Uri, into: File): PickedVideo {
-    contentResolver.openInputStream(uri)?.use { input -> into.outputStream().use { input.copyTo(it) } } ?: error("Couldn't read the video.")
+    contentResolver.openInputStream(uri)?.use { input -> into.outputStream().use { input.copyTo(it) } } ?: error("Couldn't read that video.")
     VideoTraces.remove(into)
     val mime = contentResolver.getType(uri) ?: "video/mp4"
     val reader = MediaMetadataRetriever()

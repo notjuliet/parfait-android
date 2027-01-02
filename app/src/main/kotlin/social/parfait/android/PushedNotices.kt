@@ -41,7 +41,7 @@ class PushedNotices(private val context: Context) {
             PushKind.LIKE -> "like" to "Likes"
             PushKind.REPOST -> "repost" to "Reposts"
             PushKind.FOLLOW -> "follow" to "New followers"
-            null -> "other" to "Others"
+            null -> "other" to "Other"
         }
         val importance = if (kind?.isTalking == true) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT
         manager.createNotificationChannel(NotificationChannel(id, name, importance))

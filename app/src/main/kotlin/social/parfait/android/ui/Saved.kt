@@ -73,7 +73,7 @@ import social.parfait.kit.unsave
  */
 class SavedState {
     enum class Section(val title: String) {
-        BOOKMARKS("Saved"), LIKES("Likes"), FEEDS("Feeds"), LISTS("Lists"), PACKS("Packs");
+        BOOKMARKS("Posts"), LIKES("Likes"), FEEDS("Feeds"), LISTS("Lists"), PACKS("Starter packs");
 
         val icon: ImageVector
             get() = when (this) {
@@ -236,7 +236,7 @@ private fun SavedRow(
     var holding by remember { mutableStateOf(false) }
     Box {
         Row(
-            Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Options", onLongClick = { if (remove != null) holding = true }, onClick = open)
+            Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Show options", onLongClick = { if (remove != null) holding = true }, onClick = open)
                 .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -249,12 +249,12 @@ private fun SavedRow(
             if (pinned != null && togglePin != null) {
                 val felt = LocalHapticFeedback.current
                 IconButton({ felt.performHapticFeedback(HapticFeedbackType.SegmentTick); togglePin() }) {
-                    Icon(if (pinned) Icons.PinFilled else Icons.Pin, if (pinned) "Unpin" else "Pin to tabs", Modifier.size(20.dp), tint = if (pinned) colors.gold else colors.faint)
+                    Icon(if (pinned) Icons.PinFilled else Icons.Pin, if (pinned) "Unpin" else "Pin tab", Modifier.size(20.dp), tint = if (pinned) colors.gold else colors.faint)
                 }
             }
         }
         Menu(holding, { holding = false }) {
-            DropdownMenuItem({ MenuText("Remove from saved", color = colors.liveInk) }, { holding = false; remove?.invoke() })
+            DropdownMenuItem({ MenuText("Remove from Saved", color = colors.liveInk) }, { holding = false; remove?.invoke() })
         }
     }
 }
@@ -365,7 +365,7 @@ private fun OwnPacks(state: SavedState, actions: PostActions, bottom: Int, make:
         if (!actions.account.isGuest) item("new") { NewRow("New starter pack", make) }
         when {
             packs == null -> item("waiting") { NotYet(state.packs.failed, actions, state::loadPacks) }
-            packs.isEmpty() -> item("none") { Nothing("You haven't made a starter pack.") }
+            packs.isEmpty() -> item("none") { Nothing("No starter packs yet.") }
         }
         items(packs.orEmpty(), key = { it.uri }) { pack ->
             SavedRow(
@@ -445,7 +445,7 @@ fun StarterPackScreen(state: StarterPackState, page: String, actions: PostAction
         Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
             when {
                 !state.failed -> Waiting()
-                state.missing -> Text("This starter pack can't be found.", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
+                state.missing -> Text("Starter pack not found.", style = MaterialTheme.typography.bodyMedium, color = colors.muted)
                 else -> TryAgain("Couldn't load this starter pack") { again.launch { state.load(account) } }
             }
         }
@@ -528,7 +528,7 @@ private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostA
                 if (done && !wasDone) felt.performHapticFeedback(HapticFeedbackType.Confirm)
                 wasDone = done
             }
-            PageButton(if (done) "Following all" else if (following) "Looking…" else "Follow all", done = done, enabled = !following && !done) {
+            PageButton(if (done) "Following all" else if (following) "Following…" else "Follow all", done = done, enabled = !following && !done) {
                 val list = pack.info.list ?: return@PageButton
                 following = true
                 actions.model.act {
@@ -536,7 +536,7 @@ private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostA
                     val everyone = quietly { account.client.everyone(list) }
                     following = false
                     if (everyone == null) {
-                        actions.say("Couldn't read who's in it")
+                        actions.say("Couldn't load the people in this starter pack")
                         return@act
                     }
                     asking = everyone.filter { it.did != account.did && it.viewer?.following == null && it.viewer?.blocking == null && it.viewer?.blockedBy != true }
@@ -546,8 +546,8 @@ private fun PackAbout(pack: StarterPack, state: StarterPackState, actions: PostA
     }
     asking?.let { left ->
         AskDialog(
-            if (left.isEmpty()) "You follow everyone in it" else "Follow ${left.size} ${if (left.size == 1) "person" else "people"}?", { asking = null },
-            text = if (left.isEmpty()) null else ({ Text("Everyone in “${pack.info.name}” you don't follow yet.") }),
+            if (left.isEmpty()) "You already follow everyone in this starter pack" else "Follow ${left.size} ${if (left.size == 1) "person" else "people"}?", { asking = null },
+            text = if (left.isEmpty()) null else ({ Text("You can unfollow any of them later.") }),
             confirm = {
                 TextButton({
                     asking = null

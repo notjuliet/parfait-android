@@ -148,7 +148,7 @@ fun DraftCropper(file: File, picture: Draft.Attached, cancel: () -> Unit, done: 
                 when {
                     // Shown smaller, it keeps its shape: its pixels' shape is the picture's.
                     shown != null -> CropCanvas(shown, crop, shape.ratio(shown.width, shown.height)) { crop = it }
-                    failed -> Text("Couldn't read that picture.", color = Color.White.copy(alpha = 0.7f))
+                    failed -> Text("Couldn't read that image.", color = Color.White.copy(alpha = 0.7f))
                     else -> CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
                 }
             }

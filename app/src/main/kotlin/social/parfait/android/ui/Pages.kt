@@ -156,7 +156,7 @@ class PeopleState(
             if (people.isEmpty()) started = false
             throw cancelled
         } catch (error: Exception) {
-            if (mine == reading) failure = trouble(error, "Couldn't load this.")
+            if (mine == reading) failure = trouble(error, "Couldn't load people.")
         } finally {
             if (mine == reading) {
                 loading = false
@@ -494,7 +494,7 @@ private fun FeedAbout(state: FeedPageState, actions: PostActions, line: Boolean 
         note = info.likeCount?.takeIf { it > 0 }?.let { "Liked by ${compact(it)} ${if (it == 1) "person" else "people"}" }, line = line,
     ) {
         if (!actions.account.isGuest) {
-            PageButton(if (isPinned) "Unpin" else "Pin to tabs", done = isPinned) {
+            PageButton(if (isPinned) "Unpin" else "Pin tab", done = isPinned) {
                 pinnedHere = !isPinned
                 pin(actions, "feed", state.uri, !isPinned) { pinnedHere = it }
             }
@@ -636,7 +636,7 @@ fun takeOff(people: PeopleState, who: ProfileBasic, actions: PostActions) {
             throw cancelled
         } catch (_: Exception) {
             people.added(who, item)
-            actions.say("Couldn't take them off the list")
+            actions.say("Couldn't remove them")
         }
     }
 }
@@ -656,7 +656,7 @@ private fun ListAbout(state: ListPageState, actions: PostActions, line: Boolean 
         info.avatar, info.name, if (info.isModeration) "Moderation list" else "List", info.creator, info.description, info.descriptionFacets, actions,
         note = when {
             block != null -> "You're blocking everyone on this list."
-            muted -> "You've muted everyone on this list."
+            muted -> "You're muting everyone on this list."
             else -> null
         },
         line = line,
@@ -667,7 +667,7 @@ private fun ListAbout(state: ListPageState, actions: PostActions, line: Boolean 
             PageButton("Add people", done = true) { state.adding = true }
         }
         if (!info.isModeration) {
-            PageButton(if (isPinned) "Unpin" else "Pin to tabs", done = isPinned) {
+            PageButton(if (isPinned) "Unpin" else "Pin tab", done = isPinned) {
                 pinnedHere = !isPinned
                 pin(actions, "list", state.uri, !isPinned) { pinnedHere = it }
             }
@@ -678,7 +678,7 @@ private fun ListAbout(state: ListPageState, actions: PostActions, line: Boolean 
                 actions.model.act {
                     try {
                         account.client.setListMuted(!muted, state.uri)
-                        actions.say(if (muted) "Unmuted the list" else "Muted everyone on the list")
+                        actions.say(if (muted) "List unmuted" else "List muted")
                         actions.model.feedsChanged(account)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -701,29 +701,29 @@ private fun ListAbout(state: ListPageState, actions: PostActions, line: Boolean 
                     try {
                         account.client.deleteRecord(block)
                         state.blocked = null
-                        actions.say("Unblocked the list")
+                        actions.say("List unblocked")
                         actions.model.feedsChanged(account)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
                         state.unblocked = false
-                        actions.say("Couldn't unblock it")
+                        actions.say("Couldn't unblock the list")
                     }
                 }
             }
             if (asking) {
                 Confirm(
                     "Block everyone on this list?",
-                    "You and anyone on it, now or later, won't see each other's posts or be able to reply. Blocks are public.",
+                    "People on this list, now or added later, won't see your posts, and you won't see theirs. They won't be able to follow, mention, or reply to you. Blocks are public.",
                     "Block", dismiss = { asking = false },
                 ) {
                     val did = account.viewer ?: return@Confirm
                     actions.model.act {
                         val made = quietly { account.client.blockList(state.uri, did) }
-                        if (made == null) return@act actions.say("Couldn't block it")
+                        if (made == null) return@act actions.say("Couldn't block the list")
                         state.unblocked = false
                         state.blocked = made
-                        actions.say("Blocked everyone on the list")
+                        actions.say("List blocked")
                         actions.model.feedsChanged(account)
                     }
                 }

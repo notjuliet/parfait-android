@@ -1,6 +1,6 @@
 # parfait on Google Play
 
-What the store page says, its pictures, and the answers written for Play Console's declarations.
+Store listing copy, images, and answers for Play Console's declarations.
 
 ## Store listing
 
@@ -16,15 +16,15 @@ What the store page says, its pictures, and the answers written for Play Console
 
 > A native Bluesky app, with all your accounts in one place and everything within reach of your thumb.
 >
-> • Tabs, chats, lists, custom feeds and saved posts
-> • Formatting, post editing and synced drafts
+> • Tabs, chats, lists, custom feeds, and saved posts
+> • Formatting, post editing, and synced drafts
 > • Translations and suggested alt text
 > • Push notifications
-> • Light, dark, your own accent colour and a left-handed layout
+> • Light and dark themes, your own accent colour, and a left-handed layout
 >
 > parfait isn't made by Bluesky.
 
-**Pictures**, all in this folder: `icon.png`, `feature.png`, and the phone screenshots `1-accounts.png` to `4-formatting.png`.
+**Images**, all in this folder: `icon.png`, `feature.png`, and the phone screenshots `1-accounts.png` to `4-formatting.png`.
 
 **Category**: Social. **Email**: salut@juliet.paris. **Website**: https://parfait.social
 
@@ -42,16 +42,16 @@ What the store page says, its pictures, and the answers written for Play Console
 
 ### Sign in details
 
-All of the app past its first feed needs a Bluesky account. Give a new account made for reviewers, with nothing private in it and no emailed codes.
+Everything in the app past its first feed requires a Bluesky account. Give Google a new account made for reviewers, with nothing private in it and no sign-in codes sent by email.
 
-> Open parfait, tap Sign in and enter the handle below. A Bluesky page opens: enter the password there and approve. No code is needed.
+> Open parfait and tap Sign in. In the Handle field, enter the handle given as the username and tap the Sign in button under it. A Bluesky page will open. Sign in there with the password, then give parfait access when the page asks.
 
 ### Content rating
 
-Category: social or communication. What its questions come down to:
+Category: social or communication. Answers:
 
-- People can post, reply and send each other messages. Posts can have words, pictures and video.
-- What people post isn't checked first. It can be reported, and its author muted or blocked, in the app.
+- People can post, reply, and send each other messages. Posts can have text, images, and video.
+- Posts aren't moderated before they're shared. People can report posts and mute or block authors in the app.
 - Adult content exists on Bluesky. It's hidden until someone turns it on in settings.
 - The app doesn't share anyone's location, sell anything, or have gambling.
 
@@ -59,13 +59,13 @@ Category: social or communication. What its questions come down to:
 
 - Published standards: https://parfait.social/terms#child-safety
 - Reporting inside the app: yes, from any post's or account's menu
-- Contact, for Google to reach: salut@juliet.paris
+- Contact for Google: salut@juliet.paris
 
-Confirmed child abuse material is reported to the authorities. In France that's PHAROS, https://www.internet-signalement.gouv.fr.
+Confirmed child abuse material is reported to PHAROS, https://www.internet-signalement.gouv.fr.
 
 ### Data safety
 
-Google counts anything the app sends off the phone as collected, even to someone's own Bluesky server. So this errs on the side of saying more.
+Google counts anything the app sends off the phone as collected, even to the account's own PDS. So these answers err on the side of saying more.
 
 - Collects or shares data: **yes**
 - Encrypted in transit: **yes**

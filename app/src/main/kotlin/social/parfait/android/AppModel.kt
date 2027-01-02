@@ -256,7 +256,7 @@ class AccountContext(
 }
 
 /** How the app looks: as the phone does, or always light, or always dark. */
-enum class Theme(val title: String) { SYSTEM("As the phone is"), LIGHT("Light"), DARK("Dark") }
+enum class Theme(val title: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
 
 /** What's come to the app from outside it, to open once it's ready: a link, words shared with it, or a notification tapped. */
 sealed interface Arrival {
@@ -1110,7 +1110,7 @@ class AppModel(private val context: Context) {
                 pages.emit(SignInPage(pending.url))
             } catch (error: Exception) {
                 Log.w(TAG, "sign-in: $error", error)
-                signInError = trouble(error, "Couldn't sign in.")
+                signInError = trouble(error, "Couldn't sign in. Try again in a moment.")
                 signingIn = false
             }
         }
@@ -1123,7 +1123,7 @@ class AppModel(private val context: Context) {
             try {
                 val pending = withContext(Dispatchers.IO) { sealed.read(PENDING) }
                     ?.let { ParfaitJson.decodeFromString(PendingAuthorization.serializer(), it.decodeToString()) }
-                    ?: throw IllegalStateException("No sign-in was under way.")
+                    ?: throw IllegalStateException("Couldn't finish signing in. Try again.")
                 val data = flow.finish(pending, callback)
                 withContext(Dispatchers.IO) { sealed.delete(PENDING) }
                 // The app may have been closed meanwhile, and only be starting again.
@@ -1155,7 +1155,7 @@ class AppModel(private val context: Context) {
                 refresh(account)
             } catch (error: Exception) {
                 Log.w(TAG, "sign-in: $error", error)
-                signInError = trouble(error, "Couldn't sign in.")
+                signInError = trouble(error, "Couldn't sign in. Try again in a moment.")
                 // Refused, or untrustworthy: that sign-in's over, and its key goes. An answer to another sign-in, or
                 // one lost on the way, leaves it to be finished still.
                 if (error is OAuthError && error !is OAuthError.OtherSignIn) withContext(NonCancellable + Dispatchers.IO) { dropPending() }

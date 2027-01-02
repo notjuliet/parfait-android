@@ -621,7 +621,7 @@ private fun PostItself(
                 }
             }
             .lit(light)
-            .combinedClickable(onLongClickLabel = "More", onLongClick = { actions.onMenu(post, tell, light) }) { actions.openThread(post, answers) }
+            .combinedClickable(onLongClickLabel = "Show options", onLongClick = { actions.onMenu(post, tell, light) }) { actions.openThread(post, answers) }
             .drawBehind {
                 val x = (16 + picture / 2).dp.toPx()
                 val top = 12.dp.toPx() + if (note != null) noteHeight + 6.dp.toPx() else 0f
@@ -751,7 +751,7 @@ fun OpenPost(
             // Edited, its versions a tap away, as on the web and the iOS app.
             if (post.editedAt != null) {
                 Row(
-                    Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show its versions") { actions.openEditHistory(post) }.padding(vertical = 4.dp),
+                    Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Open the edit history") { actions.openEditHistory(post) }.padding(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Edit, null, Modifier.size(15.dp), tint = colors.faint)
@@ -802,7 +802,7 @@ private fun InteractionLine(post: PostView, gates: PostView?, actions: PostActio
     Box {
         Row(
             Modifier.clip(RoundedCornerShape(8.dp))
-                .clickable(onClickLabel = if (own) "Change who can reply or quote" else "Why") {
+                .clickable(onClickLabel = if (own) "Change who can reply or quote" else "Show who can reply or quote") {
                     if (own) actions.model.act { interactions.askGates(post, account, actions.say) } else explaining = true
                 }
                 .padding(vertical = 4.dp),
@@ -811,7 +811,7 @@ private fun InteractionLine(post: PostView, gates: PostView?, actions: PostActio
             // Only quoting off: the quote marks, the words saying it's off.
             Icon(if (replies == null) Icons.Quote else if (replies.second) Icons.Nobody else Icons.People, null, Modifier.size(14.dp), tint = colors.faint)
             Text(
-                replies?.let { (words) -> words + if (noQuotes) ", no quotes" else "" } ?: "No quotes",
+                replies?.let { (words) -> words + if (noQuotes) ", quotes are off" else "" } ?: "Quotes are off",
                 Modifier.padding(start = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (own) Icon(Icons.Expand, null, Modifier.padding(start = 4.dp).size(12.dp), tint = colors.faint)
@@ -964,7 +964,7 @@ internal fun Byline(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (edited != null) {
                     Icon(
-                        Icons.Edit, "Edited", Modifier.clip(CircleShape).clickable(onClickLabel = "Show its versions", onClick = edited).padding(4.dp).size(12.dp),
+                        Icons.Edit, "Edited", Modifier.clip(CircleShape).clickable(onClickLabel = "Open the edit history", onClick = edited).padding(4.dp).size(12.dp),
                         tint = colors.faint,
                     )
                     Spacer(Modifier.width(2.dp))
@@ -1047,7 +1047,7 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
                         leadingIcon = { Icon(Icons.Repost, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
                     )
                     DropdownMenuItem(
-                        { MenuText(if (post.viewer?.embeddingDisabled == true) "Quotes are off for this post" else "Quote post") },
+                        { MenuText(if (post.viewer?.embeddingDisabled == true) "Quotes are off" else "Quote") },
                         { choosing = false; actions.onQuote(post) },
                         enabled = post.viewer?.embeddingDisabled != true,
                         leadingIcon = { Icon(Icons.Quote, null, Modifier.size(20.dp), tint = Parfait.colors.muted) },
@@ -1090,13 +1090,13 @@ private fun Counts(post: PostView, actions: PostActions, interactions: Interacti
             // Filled from its top as it's saved, its ribbon tugged and swinging, as the iOS app and the web have it.
             val saved = done.bookmarked
             Box(
-                Modifier.clip(CircleShape).clickable(onClickLabel = if (saved) "Remove bookmark" else "Save for later") {
+                Modifier.clip(CircleShape).clickable(onClickLabel = if (saved) "Remove from Saved" else "Save post") {
                     felt(!saved)
                     actions.model.act { interactions.toggleBookmark(post, account, actions.say) }
                 }.padding(8.dp),
             ) {
                 PouredSign(
-                    Icons.Bookmark, Icons.BookmarkFilled, saved, if (saved) "Saved" else "Save for later", tint = if (saved) colors.gold else colors.faint,
+                    Icons.Bookmark, Icons.BookmarkFilled, saved, if (saved) "Saved" else "Save post", tint = if (saved) colors.gold else colors.faint,
                     modifier = Modifier.size(18.dp).flourish(Flourish.BOOKMARK, saved), fromTop = true,
                 )
             }

@@ -346,14 +346,14 @@ class Interactions {
     /** Asks who may reply to one of the account's posts and quote it, once how it is now is read. */
     suspend fun askGates(post: PostView, account: AccountContext, say: (String) -> Unit) {
         val did = account.viewer ?: return
-        trying({}, say, "read who can reply") { gating = post to account.repo.interaction(post.uri, did) }
+        trying({}, say, "load who can reply or quote") { gating = post to account.repo.interaction(post.uri, did) }
     }
 
     suspend fun setGates(post: PostView, chosen: PostInteraction, account: AccountContext, say: (String) -> Unit) {
         val did = account.viewer ?: return
         val was = gates[post.uri]
         gates[post.uri] = chosen
-        trying({ if (was == null) gates.remove(post.uri) else gates[post.uri] = was }, say, "change who can reply") {
+        trying({ if (was == null) gates.remove(post.uri) else gates[post.uri] = was }, say, "change who can reply or quote") {
             account.repo.setInteraction(chosen, post.uri, did)
             say(chosen.label)
         }
@@ -410,7 +410,7 @@ class Interactions {
             if (wasHere == null) hiddenHere.remove(post.uri) else hiddenHere[post.uri] = wasHere
             if (hidden) gone.remove(post.uri) else gone[post.uri] = Gone.HIDDEN
             account.moderation = wasModeration
-        }, say, if (hidden) "hide the post" else "show the post") {
+        }, say, if (hidden) "hide the post" else "show the post again") {
             account.pds!!.hidePost(post.uri, hidden)
         }
         if (!hidden && !failed) say("Post shown again")
@@ -502,10 +502,10 @@ class Interactions {
         val root = post.record.reply?.root?.uri ?: return
         val hiding = !isReplyHidden(post)
         hiddenReplies[post.uri] = hiding
-        trying({ hiddenReplies[post.uri] = !hiding }, say, if (hiding) "hide the reply" else "show the reply") {
+        trying({ hiddenReplies[post.uri] = !hiding }, say, if (hiding) "hide the reply" else "unhide the reply") {
             account.repo.hideReply(post.uri, root, hiding, did)
         }
-        if (hiddenReplies[post.uri] == hiding) say(if (hiding) "Reply hidden for everyone" else "Reply shown again")
+        if (hiddenReplies[post.uri] == hiding) say(if (hiding) "Reply hidden for everyone" else "Reply unhidden")
     }
 
     suspend fun toggleDetached(post: PostView, account: AccountContext, say: (String) -> Unit) {
@@ -513,10 +513,10 @@ class Interactions {
         val quoted = ownQuoted(post, account) ?: return
         val detaching = !isDetached(post)
         detached[post.uri] = detaching
-        trying({ detached[post.uri] = !detaching }, say, if (detaching) "detach your post" else "reattach your post") {
+        trying({ detached[post.uri] = !detaching }, say, if (detaching) "detach the quote" else "reattach the quote") {
             account.repo.detach(post.uri, quoted, detaching, did)
         }
-        if (detached[post.uri] == detaching) say(if (detaching) "Your post was taken out of this quote" else "Your post is back in this quote")
+        if (detached[post.uri] == detaching) say(if (detaching) "Quote detached" else "Quote reattached")
     }
 
     /** Their reposts alone kept out of feeds, or let back in: a mute of their reposts, not of them. */
@@ -527,7 +527,7 @@ class Interactions {
         trying({ people[who.did] = now }, say, if (hiding) "hide their reposts" else "show their reposts") {
             account.client.setMute(hiding, who.did, onlyReposts = true)
         }
-        if (people[who.did]?.mutedOnlyReposts == hiding) say(if (hiding) "@${who.handle}'s reposts are hidden from your feeds" else "@${who.handle}'s reposts show again")
+        if (people[who.did]?.mutedOnlyReposts == hiding) say(if (hiding) "Hiding @${who.handle}'s reposts" else "Showing @${who.handle}'s reposts")
     }
 
     suspend fun toggleBlock(who: ProfileBasic, account: AccountContext, say: (String) -> Unit) {
@@ -574,7 +574,7 @@ class Interactions {
         val was = of(post).bookmarked
         bookmarks[post.uri] = !was
         if (!was) bookmarkedHere = bookmarkedHere.with(post)
-        trying({ bookmarks[post.uri] = was }, say, if (was) "remove the bookmark" else "save the post") { account.client.setBookmark(!was, post) }
+        trying({ bookmarks[post.uri] = was }, say, if (was) "remove the post from Saved" else "save the post") { account.client.setBookmark(!was, post) }
     }
 
     companion object {

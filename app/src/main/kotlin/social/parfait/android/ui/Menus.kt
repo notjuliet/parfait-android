@@ -133,7 +133,7 @@ fun PostMenu(post: PostView, actions: PostActions, interactions: Interactions, t
             val video = (post.embed?.media as? Embed.Video)?.video
             QuickRow {
                 if (post.record.text.isNotEmpty()) {
-                    Quick(Icons.Copy, "Copy text") {
+                    Quick(Icons.Copy, "Copy post") {
                         close()
                         copy(context, "Post", post.record.text, actions.say, "Text copied")
                     }
@@ -157,11 +157,11 @@ fun PostMenu(post: PostView, actions: PostActions, interactions: Interactions, t
                                 try {
                                     XrpcClient.feedService(tell.service, session)
                                         .sendInteractions(listOf(FeedInteraction(post.uri, event.rawValue, tell.feedContext, tell.reqId)))
-                                    actions.say(if (more) "The feed will show more like this" else "The feed will show less like this")
+                                    actions.say(if (more) "Feedback sent" else "Feedback sent")
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
-                                    actions.say("Couldn't tell the feed")
+                                    actions.say("Couldn't send feedback")
                                 }
                             }
                         }
@@ -183,7 +183,7 @@ fun PostMenu(post: PostView, actions: PostActions, interactions: Interactions, t
                 }
                 if (interactions.ownQuoted(post, account) != null) {
                     val detached = interactions.isDetached(post)
-                    MenuRow(if (detached) Icons.Link else Icons.Detach, if (detached) "Reattach my post" else "Detach my post") {
+                    MenuRow(if (detached) Icons.Link else Icons.Detach, if (detached) "Reattach quote" else "Detach quote") {
                         later { interactions.toggleDetached(post, account, actions.say) }
                     }
                 }
@@ -220,7 +220,7 @@ fun PostMenu(post: PostView, actions: PostActions, interactions: Interactions, t
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
-                                    actions.say("Couldn't find the rest of the thread")
+                                    actions.say("Couldn't load the rest of the thread")
                                 }
                             }
                         }
@@ -251,14 +251,14 @@ fun PostMenu(post: PostView, actions: PostActions, interactions: Interactions, t
         ) { later { interactions.delete(ask.post, account, actions.say) } }
         is Asking.DeleteThread -> Confirm(
             "Delete ${ask.posts.size} posts?",
-            if (ask.posts.first().record.reply == null) "Your posts in this thread will be deleted. This can't be undone."
-            else "Your posts from here down will be deleted. This can't be undone.",
+            if (ask.posts.first().record.reply == null) "Other people's replies will remain. This can't be undone."
+            else "Other people's replies will remain. This can't be undone.",
             "Delete ${ask.posts.size} posts",
             dismiss = { asking = null; close() },
         ) { later { interactions.deleteThread(ask.posts, account, actions.say) } }
         is Asking.Block -> Confirm(
             "Block @${ask.who.handle}?",
-            "Neither of you will see the other's posts or be able to reply. Blocks are public.",
+            "Neither of you will see the other's posts, and they won't be able to follow, mention, or reply to you. Blocks are public.",
             "Block", dismiss = { asking = null; close() },
         ) { later { interactions.toggleBlock(ask.who, account, actions.say) } }
         null -> Unit
@@ -353,7 +353,7 @@ private fun OpenAsRows(others: List<AccountContext>, open: (AccountContext) -> U
             DropdownMenuItem(
                 {
                     Text(
-                        if (other.isGuest) "Signed out" else other.called, style = MaterialTheme.typography.bodyLarge, color = colors.ink,
+                        if (other.isGuest) "Guest" else other.called, style = MaterialTheme.typography.bodyLarge, color = colors.ink,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 },
@@ -426,7 +426,7 @@ fun ReportSheet(subject: Reporting.Subject, actions: PostActions, close: () -> U
             val chosenReason = reason
             when {
                 chosenGroup == null -> {
-                    Text("What's wrong with it?", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = type.bodyMedium, color = colors.faint)
+                    Text("What's the problem?", Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = type.bodyMedium, color = colors.faint)
                     LazyColumn {
                         items(Reporting.groups, key = { it.id }) { each ->
                             Column(Modifier.fillMaxWidth().clickable { group = each }.padding(horizontal = 20.dp, vertical = 12.dp)) {
@@ -473,12 +473,12 @@ fun ReportSheet(subject: Reporting.Subject, actions: PostActions, close: () -> U
                             }
                             OutlinedTextField(
                                 note, { if (it.length <= Reporting.MAX_NOTE) note = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp),
-                                placeholder = { Text("Anything they should know (optional)") }, enabled = !sending,
+                                placeholder = { Text("Anything moderators should know (optional)") }, enabled = !sending,
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                             )
                         }
                         Text(
-                            if (chosen == null || chosen.did == Bluesky.LABELER) "Sent to Bluesky's moderators." else "Sent to ${chosen.name}'s moderators.",
+                            if (chosen == null || chosen.did == Bluesky.LABELER) "Your report will be sent to Bluesky's moderators." else "Your report will be sent to ${chosen.name}.",
                             style = type.bodyMedium, color = colors.faint,
                         )
                         error?.let { Text(it, style = type.bodyMedium, color = colors.liveInk) }
@@ -491,16 +491,16 @@ fun ReportSheet(subject: Reporting.Subject, actions: PostActions, close: () -> U
                                         val other = chosen?.takeIf { it.did != Bluesky.LABELER }
                                         if (other != null) {
                                             XrpcClient.reporting(session, other.did).report(subject, other.reasonType, note)
-                                            actions.say("Reported to ${other.name}. Thanks.")
+                                            actions.say("Reported to ${other.name}.")
                                         } else {
                                             XrpcClient.reporting(session).report(subject, chosenReason.value, note)
-                                            actions.say("Thanks, your report was sent")
+                                            actions.say("Reported to Bluesky's moderators.")
                                         }
                                         close()
                                     } catch (cancelled: CancellationException) {
                                         throw cancelled
                                     } catch (failure: Exception) {
-                                        error = trouble(failure, "Couldn't send the report.")
+                                        error = trouble(failure, "Couldn't send your report.")
                                     } finally {
                                         sending = false
                                     }

@@ -61,7 +61,7 @@ fun SubscribeButton(labeler: String, actions: PostActions) {
         // As many as Bluesky's app allows besides its own.
         val others = account.preferences?.labelers?.count { it != Bluesky.LABELER } ?: 0
         if (!subscribed && others >= Labelers.MOST) {
-            actions.say("You can subscribe to ${Labelers.MOST} labelers at most")
+            actions.say("You can't subscribe to more than ${Labelers.MOST} labelers")
             return@PageButton
         }
         busy = true
@@ -142,7 +142,7 @@ fun LabelerLabels(labeler: String, actions: PostActions, header: @Composable () 
         val shown = details
         when {
             shown == null && failed -> item("failed") {
-                TryAgain("Couldn't load its labels.", Modifier.fillMaxWidth().padding(24.dp)) { tries++ }
+                TryAgain("Couldn't load labels.", Modifier.fillMaxWidth().padding(24.dp)) { tries++ }
             }
             shown == null -> item("loading") {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -152,7 +152,7 @@ fun LabelerLabels(labeler: String, actions: PostActions, header: @Composable () 
             else -> {
                 if (!account.isGuest && !subscribed) item("subscribe") {
                     Text(
-                        "Subscribe to use its labels and choose how each is shown.", Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp),
+                        "Subscribe to use its labels.", Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp),
                         style = MaterialTheme.typography.bodyMedium, color = colors.faint,
                     )
                 }

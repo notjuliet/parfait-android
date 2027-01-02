@@ -213,7 +213,7 @@ object ModInbox {
         val words: String?
             get() {
                 val said = when (state) {
-                    "labeled" -> "Labeled" + if (!labels.isNullOrEmpty()) ": " + labels.joinToString(", ") else ""
+                    "labeled" -> "Labelled" + if (!labels.isNullOrEmpty()) ": " + labels.joinToString(", ") else ""
                     "removed" -> "Removed"
                     "suspended" -> "Suspended"
                     "takendown" -> "Taken down"
@@ -402,8 +402,8 @@ suspend fun XrpcClient.markInboxSeen(sections: List<ModInbox.Section>) {
 
 /** Appeals what was done to something of the account's, with a note if there's one. */
 suspend fun XrpcClient.appeal(item: ModInbox.Actioned, reason: String) {
-    val action = item.action ?: throw IllegalArgumentException("nothing to appeal")
-    val subject = item.subject.stored ?: throw IllegalArgumentException("nothing to appeal")
+    val action = item.action ?: throw IllegalArgumentException("This can't be appealed from parfait.")
+    val subject = item.subject.stored ?: throw IllegalArgumentException("This can't be appealed from parfait.")
     procedure(
         "tools.ozone.inbox.appealActionedSubject",
         json(

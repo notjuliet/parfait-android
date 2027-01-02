@@ -417,7 +417,7 @@ data class MutedWord(
 /** The preferences as they are, read only. */
 suspend fun XrpcClient.readPreferences(): List<JsonObject> =
     query("app.bsky.actor.getPreferences").arr("preferences")?.mapNotNull { it.asObject() }
-        ?: throw XrpcError(200, null, "Couldn't read your settings.")
+        ?: throw XrpcError(200, null, "Couldn't load your settings from your hosting provider.")
 
 /** The account's muted words, read fresh from its preferences, as kept. */
 suspend fun XrpcClient.mutedWords(): List<MutedWord> =

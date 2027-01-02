@@ -507,13 +507,13 @@ data class Threadgate(
     val label: String
         get() {
             val allow = allow ?: return "Anyone can reply"
-            if (allow.isEmpty()) return "Nobody can reply"
-            if (allow.size > 1) return "Some can reply"
+            if (allow.isEmpty()) return "No one can reply"
+            if (allow.size > 1) return "Some people can reply"
             return when (allow[0].type) {
-                MENTION -> "Mentioned can reply"
-                FOLLOWING -> "Followed can reply"
+                MENTION -> "People mentioned can reply"
+                FOLLOWING -> "Followed people can reply"
                 FOLLOWER -> "Followers can reply"
-                else -> "A list can reply"
+                else -> "People on a list can reply"
             }
         }
 
@@ -535,7 +535,7 @@ data class Threadgate(
             phrases += if (name != null) "people on $name" else "people on a list"
         }
         val last = phrases.lastOrNull() ?: return null
-        val joined = if (phrases.size < 3) phrases.joinToString(" or ") else phrases.dropLast(1).joinToString(", ") + ", or " + last
+        val joined = if (phrases.size < 3) phrases.joinToString(" or ") else phrases.dropLast(1).joinToString(", ") + " or " + last
         return "Only $joined can reply."
     }
 

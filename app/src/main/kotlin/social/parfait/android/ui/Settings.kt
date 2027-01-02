@@ -169,7 +169,7 @@ fun SettingsScreen(actions: PostActions, bottom: Int) {
             for (section in SettingsSection.listed) SettingsRow(section.title) { actions.openSettings(section) }
             // Bluesky's word on your reports and what's yours: where the sign-in can read it.
             if (canReadInbox(actions)) SettingsRow(SettingsSection.REPORTS.title, dot = news) { actions.openSettings(SettingsSection.REPORTS) }
-            if (!opensLinks) SettingsRow("Open Bluesky links here") { context.openLinkSettings() }
+            if (!opensLinks) SettingsRow("Open Bluesky links in parfait") { context.openLinkSettings() }
         }
         // Apart from the rest, as the iOS app has it: asked about first.
         Box(Modifier.padding(top = 36.dp)) { WideButton("Sign out", color = colors.liveInk) { leaving = true } }
@@ -182,7 +182,7 @@ fun SettingsScreen(actions: PostActions, bottom: Int) {
         }
     }
     if (leaving) {
-        Confirm("Sign out of ${account.called}?", "Its drafts stay on this phone. Any other accounts stay signed in.", "Sign out", { leaving = false }) {
+        Confirm("Sign out of ${account.called}?", "Your other accounts will remain signed in.", "Sign out", { leaving = false }) {
             actions.model.signOut(account)
         }
     }
@@ -423,7 +423,7 @@ fun <T> MenuRow(
                 for ((value, word) in choices) {
                     DropdownMenuItem(
                         { MenuText(word) }, { open = false; if (value != picked) pick(value) },
-                        trailingIcon = { if (value == picked) Tick("Chosen") },
+                        trailingIcon = { if (value == picked) Tick("Selected") },
                     )
                 }
                 if (more != null) {
@@ -685,7 +685,7 @@ private fun ChatSettings(actions: PostActions) {
     val choices = listOf(Incoming.ALL to "Everyone", Incoming.FOLLOWING to "Following", Incoming.NONE to "No one")
     declaration.Shown("Couldn't load your chat settings.") { now ->
         SettingsGroup {
-            SegmentedChoice("Who can message you", "Chats you already have stay open.", choices, now.messages) { change(now.copy(messages = it)) { copy(messages = now.messages) } }
+            SegmentedChoice("Who can message you", "This only applies to new chats.", choices, now.messages) { change(now.copy(messages = it)) { copy(messages = now.messages) } }
             SegmentedChoice("Who can add you to group chats", null, choices, now.groups) { change(now.copy(groups = it)) { copy(groups = now.groups) } }
         }
     }
@@ -748,7 +748,7 @@ private fun ContentFilters(actions: PostActions) = OnceRead(actions) {
         }
     }
     // Each a choice of three side by side, as the iOS app has them.
-    Heading("How each is shown")
+    Heading("Content labels")
     SettingsGroup {
         for ((label, name, adults) in filtered) {
             // Those for adults hidden while adult content is off, and not to be changed.
@@ -808,16 +808,16 @@ private fun MutedWords(actions: PostActions) {
     }
     // What to mute, as the iOS app asks it: the word, where it's looked for, for how long, and whether from people you
     // follow too; then muting it.
-    SettingsField(field, "Word, phrase or #tag") { mute() }
+    SettingsField(field, "Word, phrase, or #tag") { mute() }
     SettingsGroup {
-        SegmentedChoice("Look in", null, listOf(false to "Text and tags", true to "Tags only"), tagsOnly) { tagsOnly = it }
-        SegmentedChoice("For", null, durations.map { it to it.first }, lasting) { lasting = it }
-        Toggle("From people you follow too", !notFollowing) { notFollowing = !it }
+        SegmentedChoice("Mute in", null, listOf(false to "Text and tags", true to "Tags only"), tagsOnly) { tagsOnly = it }
+        SegmentedChoice("Duration", null, durations.map { it to it.first }, lasting) { lasting = it }
+        Toggle("Include people you follow", !notFollowing) { notFollowing = !it }
     }
     Box(Modifier.padding(top = 4.dp)) { WideButton("Mute", enabled = typed.isNotBlank() && muted.value != null) { mute() } }
     Heading("Muted")
     muted.Shown("Couldn't load your muted words.") { words ->
-        if (words.isEmpty()) Note("Nothing muted yet.")
+        if (words.isEmpty()) Note("No muted words yet.")
         SettingsGroup {
             for (word in words) key(word.id) {
                 Row(Modifier.fillMaxWidth().padding(start = SETTINGS_INSET.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -894,7 +894,7 @@ private fun Labelers(actions: PostActions) = OnceRead(actions) {
 @Composable
 private fun ModerationLists(actions: PostActions) {
     val account = actions.account
-    for ((title, blocking) in listOf("Muting everyone on" to false, "Blocking everyone on" to true)) {
+    for ((title, blocking) in listOf("Lists you mute" to false, "Lists you block" to true)) {
         Heading(title)
         rememberFetched(account.did, blocking) { account.client.moderationLists(blocking).first }.Shown("Couldn't load your lists.") { lists ->
             if (lists.isEmpty()) Note("No lists.")

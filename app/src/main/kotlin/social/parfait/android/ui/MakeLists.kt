@@ -198,7 +198,7 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             cropping = quietly { decode(context, uri) }
-            if (cropping == null) error = "Couldn't read that picture."
+            if (cropping == null) error = "Couldn't read that image."
         }
     }
 
@@ -214,7 +214,7 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
                     arrived { account.client.listInfo(made) }
                     close(true)
                     actions.model.pushAs(account, Route.FeedList(made), name.trim())
-                    actions.say(if (left == null) "List made" else "List made, but @${left.handle} couldn't be put on it")
+                    actions.say(if (left == null) "List created" else "List created, but couldn't add @${left.handle}")
                 } else {
                     client.updateList(list.uri, draft, did)
                     close(true)
@@ -233,7 +233,7 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
     // Saved only once something's changed.
     val changed = name != list?.name.orEmpty() || description != list?.description.orEmpty() || picture != null || removed
     EditorSheet(
-        if (list == null) "New list" else "Edit list", if (list == null) "Make" else "Save", draft.fits && changed, busy, { close(false) }, ::save, changed = changed,
+        if (list == null) "New list" else "Edit list", if (list == null) "Create" else "Save", draft.fits && changed, busy, { close(false) }, ::save, changed = changed,
     ) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             error?.let { Text(it, color = colors.liveInk, style = MaterialTheme.typography.bodyMedium) }
@@ -247,14 +247,14 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
                     when {
                         shown != null -> Image(shown.second.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         !removed && list?.avatar != null -> AsyncImage(list.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        else -> Icon(Icons.Picture, "Choose a picture", Modifier.size(26.dp), tint = colors.muted)
+                        else -> Icon(Icons.Picture, "Choose an avatar", Modifier.size(26.dp), tint = colors.muted)
                     }
                 }
                 Spacer(Modifier.width(12.dp))
                 if (picture != null || (!removed && list?.avatar != null)) {
-                    TextButton({ picture = null; removed = true }) { Text("Remove picture") }
+                    TextButton({ picture = null; removed = true }) { Text("Remove avatar") }
                 } else {
-                    Text("A picture, if you like", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+                    Text("Avatar (optional)", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
                 }
             }
             OutlinedTextField(
@@ -267,16 +267,16 @@ fun ListEditor(list: ListInfo?, actions: PostActions, adding: ProfileBasic? = nu
             )
             if (!draft.fits && name.isNotBlank()) {
                 Text(
-                    if (!ListLimits.takes(name)) "That name's too long." else "What it's for takes ${ListLimits.DESCRIPTION} characters.",
+                    if (!ListLimits.takes(name)) "That name's too long." else "A description can be up to ${ListLimits.DESCRIPTION} characters.",
                     style = MaterialTheme.typography.bodyMedium, color = colors.goldInk,
                 )
             }
             // Its kind, for a new one: a list's kind is kept once it's made.
             if (list == null) {
-                Text("Kind", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = colors.faint)
+                Text("Kind of list", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = colors.faint)
                 for ((value, word, about) in listOf(
-                    Triple(false, "To read", "Its posts can be read as a feed."),
-                    Triple(true, "To mute or block", "Everyone on it can be muted or blocked at once."),
+                    Triple(false, "User list", "Anyone can read posts from people on this list as a feed."),
+                    Triple(true, "Moderation list", "Anyone can mute or block everyone on this list at once."),
                 )) {
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(moderation == value, role = Role.RadioButton) { moderation = value },
@@ -360,12 +360,12 @@ fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActi
     EditorSheet("Add people to $name", "Done", true, false, close, close, cancellable = false) {
         FindField(field, "Search people", Modifier.padding(horizontal = 16.dp, vertical = 12.dp).typedInAtOnce())
         refused?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium, color = colors.liveInk) }
-        if (known.value == null) return@EditorSheet known.Shown("Couldn't load who's on it") {}
+        if (known.value == null) return@EditorSheet known.Shown("Couldn't load people") {}
         most?.let { Text("${people.places.size} of $it", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = colors.faint) }
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (failed || found?.isEmpty() == true) item("none") {
                 Text(
-                    if (failed) "Couldn't look for them." else "No one found.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    if (failed) "Couldn't search people." else "No one found.", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     style = MaterialTheme.typography.bodyLarge, color = colors.faint,
                 )
             }
@@ -388,7 +388,7 @@ fun AddPeople(list: String, name: String, people: PeopleState, actions: PostActi
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
-                                refused = if (on) "Couldn't take ${who.name} off" else "Couldn't add ${who.name}"
+                                refused = if (on) "Couldn't remove ${who.name}" else "Couldn't add ${who.name}"
                             } finally {
                                 pending.remove(who.did)
                             }
@@ -448,7 +448,7 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
                     client.updateStarterPack(pack.info.uri, draft, did)
                     close(true)
                 }
-                actions.say(if (pack == null) "Starter pack made" else "Starter pack saved")
+                actions.say(if (pack == null) "Starter pack created" else "Starter pack saved")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -461,7 +461,7 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
 
     val changed = name != pack?.info?.name.orEmpty() || description != pack?.info?.description.orEmpty() || feeds != pack?.feeds?.map { it.uri }.orEmpty()
     EditorSheet(
-        if (pack == null) "New starter pack" else "Edit starter pack", if (pack == null) "Make" else "Save", draft.fits && changed, busy, { close(false) }, ::save,
+        if (pack == null) "New starter pack" else "Edit starter pack", if (pack == null) "Create" else "Save", draft.fits && changed, busy, { close(false) }, ::save,
         changed = changed,
     ) {
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -476,13 +476,13 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             )
             if (!draft.fits && name.isNotBlank() && feeds.size <= PackLimits.FEEDS) {
-                Text("Too long: a name takes ${PackLimits.NAME} characters, its words ${PackLimits.DESCRIPTION}.", style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
+                Text("Too long. A name can be up to ${PackLimits.NAME} characters, and a description can be up to ${PackLimits.DESCRIPTION}.", style = MaterialTheme.typography.bodyMedium, color = colors.goldInk)
             }
             Row {
                 Text("Feeds", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = colors.faint)
                 Text("${feeds.size} of ${PackLimits.FEEDS}", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
             }
-            if (choices.isEmpty()) Text("Feeds you save can be added here.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
+            if (choices.isEmpty()) Text("Save feeds to add them here.", style = MaterialTheme.typography.bodyMedium, color = colors.faint)
             for (feed in choices) {
                 val on = feed.uri in feeds
                 Row(
@@ -502,7 +502,7 @@ fun PackEditor(pack: StarterPack?, actions: PostActions, close: (changed: Boolea
         }
     }
     if (deleting && pack != null) {
-        AskToDelete("this starter pack", "Its people are taken out of it too. This can't be undone.", { deleting = false }) {
+        AskToDelete("this starter pack", "It will be deleted for everyone, but existing follows will remain. This can't be undone.", { deleting = false }) {
             deleting = false
             busy = true
             actions.model.act {

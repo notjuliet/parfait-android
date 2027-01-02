@@ -110,7 +110,7 @@ data class ChatMessage(
     /** In a line, for a list: its words, or what stands in for them. */
     val line: String
         get() {
-            if (isDeleted) return "Message deleted"
+            if (isDeleted) return "Deleted message"
             val words = text.replace(Regex("\\s+"), " ").trim()
             if (words.isNotEmpty()) return words
             return if (embed == null) "" else "Shared a post"

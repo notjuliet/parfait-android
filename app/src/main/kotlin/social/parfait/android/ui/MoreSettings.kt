@@ -80,7 +80,7 @@ private val NotificationPreferences.Kind.title: String
         NotificationPreferences.Kind.LIKE_VIA_REPOST -> "Likes on your reposts"
         NotificationPreferences.Kind.REPOST_VIA_REPOST -> "Reposts of your reposts"
         NotificationPreferences.Kind.FOLLOW -> "New followers"
-        NotificationPreferences.Kind.STARTERPACK_JOINED -> "Joined from your starter pack"
+        NotificationPreferences.Kind.STARTERPACK_JOINED -> "Signed up with your starter pack"
         NotificationPreferences.Kind.SUBSCRIBED_POST -> "Posts from people you're notified about"
         NotificationPreferences.Kind.VERIFIED -> "Verified"
         NotificationPreferences.Kind.UNVERIFIED -> "Verification removed"
@@ -108,8 +108,8 @@ private fun PushStanding(standing: Pushing.Standing, actions: PostActions) {
         Pushing.Standing.SIGN_IN_AGAIN ->
             SettingsRow("Sign in again to get push notifications") { actions.model.signInAgain = actions.account }
         Pushing.Standing.NO_CARRIER ->
-            SettingsRow("Push notifications need a UnifiedPush app") { context.openInBrowser("https://unifiedpush.org/users/distributors/") }
-        Pushing.Standing.TURNED_OFF -> SettingsRow("Notifications are off for parfait") { context.openNotificationSettings() }
+            SettingsRow("Install a UnifiedPush app to get push notifications") { context.openInBrowser("https://unifiedpush.org/users/distributors/") }
+        Pushing.Standing.TURNED_OFF -> SettingsRow("Notifications are off for parfait in Settings") { context.openNotificationSettings() }
         Pushing.Standing.UNKNOWN, Pushing.Standing.READY -> {}
     }
 }
@@ -151,7 +151,7 @@ fun NotificationSettings(actions: PostActions) {
                     MenuRow(
                         kind.title,
                         listOf(
-                            NotificationPreferences.From.EVERYONE to "Everyone", NotificationPreferences.From.FOLLOWS to "Following",
+                            NotificationPreferences.From.EVERYONE to "Everyone", NotificationPreferences.From.FOLLOWS to "People you follow",
                             NotificationPreferences.From.OFF to "Off",
                         ),
                         setting.from,
@@ -180,7 +180,7 @@ fun NotificationSettings(actions: PostActions) {
     // Being told when people post, both ways, as the iOS app has it: who may be told of yours, and whose you're told of.
     Heading("When people post")
     SettingsGroup {
-        notices.Shown("Couldn't load who can be told.") { now ->
+        notices.Shown("Couldn't load who can get notified when you post.") { now ->
             SegmentedChoice(
                 "Who can get notified when you post", null,
                 listOf(PostNotices.FOLLOWERS to "Followers", PostNotices.MUTUALS to "Mutuals", PostNotices.NONE to "No one"), now,
@@ -200,8 +200,8 @@ fun PostSubscriptions(actions: PostActions) {
     val account = actions.account
     val colors = Parfait.colors
     val subscribed = rememberFetched(account.did) { account.client.postSubscriptions().first }
-    subscribed.Shown("Couldn't load who you're told about.") { people ->
-        if (people.isEmpty()) Note("No one yet.")
+    subscribed.Shown("Couldn't load the people you're notified about.") { people ->
+        if (people.isEmpty()) Note("You can get notified when people post from the Following button on their profile.")
         SettingsGroup { for (who in people) {
             Row(Modifier.fillMaxWidth().clickable { actions.openProfile(who) }.padding(start = SETTINGS_INSET.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PersonPicture(who, PostSize.AVATAR)
@@ -264,7 +264,7 @@ fun ReportsAndAppeals(actions: PostActions) {
 
     Heading("Your reports")
     reports.Shown("Couldn't load your reports.") { made ->
-        if (made.items.isEmpty()) Note("No reports")
+        if (made.items.isEmpty()) Note("No reports yet.")
         for (report in made.items) InboxRow(
             new = !report.isRead,
             title = Reporting.name(report.reasonType),
@@ -280,7 +280,7 @@ fun ReportsAndAppeals(actions: PostActions) {
 
     Heading("Your content")
     actioned.Shown("Couldn't load what's been moderated.") { done ->
-        if (done.items.isEmpty()) Note("Nothing moderated")
+        if (done.items.isEmpty()) Note("None of your content has been moderated.")
         for (item in done.items) key(item.id) {
             Column {
                 InboxRow(
@@ -288,7 +288,7 @@ fun ReportsAndAppeals(actions: PostActions) {
                     title = "Your ${item.subject.what}",
                     time = Ago.short(item.updatedAt),
                     // What was done, and whether it's been taken back since.
-                    about = item.done + if (item.action?.reversedAt != null) " · reversed" else "",
+                    about = item.done + if (item.action?.reversedAt != null) ", then reversed" else "",
                     note = item.appeal?.words,
                     // The post itself, to tell which it is: a tap opens it.
                     post = (item.subject as? ModInbox.Subject.Post)?.let { posts[it.uri] }, open = actions::openThread,
@@ -318,9 +318,9 @@ fun ReportsAndAppeals(actions: PostActions) {
             stays = reason.isNotBlank(),
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Bluesky's moderators look at it again, with what you say.")
+                    Text("Bluesky's moderators will review this again, along with anything you add.")
                     OutlinedTextField(
-                        reason, { reason = it }, Modifier.weight(1f, fill = false).fillMaxWidth(), minLines = 3, placeholder = { Text("Why it should be looked at again") },
+                        reason, { reason = it }, Modifier.weight(1f, fill = false).fillMaxWidth(), minLines = 3, placeholder = { Text("Reason (optional)") },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     )
                     failure?.let { Text(it, color = colors.liveInk) }

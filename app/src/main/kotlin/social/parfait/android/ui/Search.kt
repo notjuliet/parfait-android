@@ -358,7 +358,7 @@ fun SearchCard(
                 }
                 // In a date: the spans looked back over most.
                 date != null -> {
-                    for ((name, days) in listOf("The past week" to 7L, "The past month" to 30L, "The past year" to 365L)) {
+                    for ((name, days) in listOf("A week ago" to 7L, "A month ago" to 30L, "A year ago" to 365L)) {
                         val day = LocalDate.now().minusDays(days).toString()
                         FillRow(Icons.Date, name, day) { fill(date + day) }
                     }
@@ -500,7 +500,7 @@ private fun RecentPersonTile(person: RecentPerson, open: () -> Unit, forget: () 
             )
         }
         Box(
-            Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).size(28.dp).clip(CircleShape).clickable(onClickLabel = "Forget ${person.name}", onClick = forget),
+            Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).size(28.dp).clip(CircleShape).clickable(onClickLabel = "Remove ${person.name}", onClick = forget),
             contentAlignment = Alignment.Center,
         ) {
             Box(Modifier.size(20.dp).clip(CircleShape).background(colors.raised).border(1.5.dp, colors.paper, CircleShape), contentAlignment = Alignment.Center) {
@@ -611,7 +611,7 @@ fun SearchBar(
                 IconButton({
                     state.box.clearText()
                     focus.requestFocus()
-                }) { Icon(Icons.Clear, "Clear", Modifier.size(20.dp), tint = colors.muted) }
+                }) { Icon(Icons.Clear, "Clear text", Modifier.size(20.dp), tint = colors.muted) }
             } else {
                 Spacer(Modifier.width(14.dp))
             }

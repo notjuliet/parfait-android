@@ -333,7 +333,7 @@ class ConversationState(val id: String, private val account: AccountContext) {
             throw cancelled
         } catch (error: Exception) {
             Log.w("parfait", "conversation not loaded", error)
-            if (!quietly) failure = trouble(error, "Couldn't load this conversation.")
+            if (!quietly) failure = trouble(error, "Couldn't load this chat.")
         }
     }
 
@@ -425,7 +425,7 @@ class ConversationState(val id: String, private val account: AccountContext) {
             if (error !is XrpcError || error.status !in 400..499) unanswered += message
             if (typed.isBlank() && answering == null) answering = answered
             box.setTextAndPlaceCursorAtEnd(returned.into(typed, words))
-            failure = trouble(error, "Couldn't send that.")
+            failure = trouble(error, "Couldn't send the message.")
             // Come in by the log meanwhile, after all.
             noticeArrived()
         } finally {
@@ -482,7 +482,7 @@ class ConversationState(val id: String, private val account: AccountContext) {
     val muted: Boolean get() = chats?.listed(id)?.muted ?: (convo?.muted == true)
 
     suspend fun accept(say: (String) -> Unit) {
-        if (chats?.accept(id) == true) convo = convo?.copy(isRequest = false) else say("Couldn't accept it")
+        if (chats?.accept(id) == true) convo = convo?.copy(isRequest = false) else say("Couldn't accept the request")
     }
 
     suspend fun setMuted(on: Boolean, say: (String) -> Unit) {

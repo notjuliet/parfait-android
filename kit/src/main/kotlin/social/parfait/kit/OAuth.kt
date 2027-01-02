@@ -141,15 +141,15 @@ sealed class OAuthError(message: String) : Exception(message) {
     class Denied(val description: String?) : OAuthError("Sign-in wasn't approved.")
 
     /** Something came back that shouldn't have: a step answered for another, or by another. */
-    open class Mismatch(what: String) : OAuthError("Sign-in couldn't be trusted: $what.")
+    open class Mismatch(what: String) : OAuthError("Sign-in security check failed: $what.")
 
     /** An answer to a sign-in other than the one under way: that one's still to be finished. */
-    class OtherSignIn : Mismatch("an answer to another sign-in")
+    class OtherSignIn : Mismatch("the response was for another sign-in")
 
-    class Unsupported(what: String) : OAuthError("This server can't sign parfait in: $what.")
+    class Unsupported(what: String) : OAuthError("Couldn't sign in with your hosting provider: $what.")
 
     /** The sign-in has run out and can't be renewed: signing in again is the way back. */
-    class Expired : OAuthError("Your sign-in has run out. Sign in again to carry on.")
+    class Expired : OAuthError("Your sign-in has expired. Sign in again to continue.")
 }
 
 /**
@@ -221,8 +221,8 @@ class OAuthFlow(
             if (error == "access_denied") throw OAuthError.Denied(value["error_description"])
             throw OAuthError.Server(error, value["error_description"])
         }
-        if (value["iss"] != pending.server.issuer) throw OAuthError.Mismatch("answered by another server")
-        val code = value["code"] ?: throw OAuthError.Mismatch("no code came back")
+        if (value["iss"] != pending.server.issuer) throw OAuthError.Mismatch("the response came from another server")
+        val code = value["code"] ?: throw OAuthError.Mismatch("the response had no authorization code")
 
         val token = TokenResponse.read(
             ask(
@@ -248,7 +248,7 @@ class OAuthFlow(
         val own = authServer(identity.pds.toHttpUrl())
         if (own.issuer != pending.server.issuer) {
             revoke(token, pending)
-            throw OAuthError.Mismatch("${token.sub} isn't that server's to sign in")
+            throw OAuthError.Mismatch("${token.sub}'s PDS uses a different authorization server")
         }
         return OAuthSessionData(
             did = token.sub,
@@ -282,7 +282,7 @@ class OAuthFlow(
             throw error
         }
         token.check()
-        if (token.sub != session.did) throw OAuthError.Mismatch("renewed as another account")
+        if (token.sub != session.did) throw OAuthError.Mismatch("the renewed sign-in was for another account")
         return session.copy(
             accessToken = token.accessToken,
             // Only replaced when a new one is issued.
@@ -322,9 +322,9 @@ class OAuthFlow(
         val expiry: Instant? = expiresIn?.let { Instant.now().plusMillis((it * 1000).toLong()) }
 
         fun check() {
-            if (tokenType != "DPoP") throw OAuthError.Mismatch("a token not bound to this sign-in")
+            if (tokenType != "DPoP") throw OAuthError.Mismatch("the token isn't DPoP-bound")
             // An atproto sign-in, as asked: one granted without it isn't one.
-            if ("atproto" !in scope.split(" ")) throw OAuthError.Mismatch("access granted without atproto")
+            if ("atproto" !in scope.split(" ")) throw OAuthError.Mismatch("the granted scope doesn't include atproto")
         }
 
         companion object {
@@ -362,20 +362,20 @@ class OAuthFlow(
     /** The server that signs people in for an account's own server, as each says of the other. */
     suspend fun authServer(pds: HttpUrl): AuthServerMetadata {
         val resource = wellKnown("oauth-protected-resource", pds)
-        if (resource.str("resource") != pds.origin) throw OAuthError.Mismatch("${pds.host} describes another")
+        if (resource.str("resource") != pds.origin) throw OAuthError.Mismatch("${pds.host}'s OAuth metadata points to another server")
         val servers = resource.strings("authorization_servers")
         val issuer = servers?.singleOrNull()?.toHttpUrlOrNull()
-        if (issuer == null || issuer.scheme != "https") throw OAuthError.Unsupported("it doesn't name one secure place to sign in")
+        if (issuer == null || issuer.scheme != "https") throw OAuthError.Unsupported("it doesn't list exactly one HTTPS authorization server")
 
         val described = wellKnown("oauth-authorization-server", issuer)
         val metadata = try {
             ParfaitJson.decodeFromJsonElement(AuthServerMetadata.serializer(), described)
         } catch (_: Exception) {
-            throw OAuthError.Unsupported("it doesn't describe itself")
+            throw OAuthError.Unsupported("its authorization server metadata couldn't be read")
         }
-        if (metadata.issuer != issuer.origin) throw OAuthError.Mismatch("${issuer.host} describes another")
+        if (metadata.issuer != issuer.origin) throw OAuthError.Mismatch("${issuer.host}'s OAuth metadata points to another server")
         if (described.bool("client_id_metadata_document_supported") != true) {
-            throw OAuthError.Unsupported("it doesn't take apps like parfait")
+            throw OAuthError.Unsupported("it doesn't support client ID metadata documents")
         }
         // What atproto has every sign-in server do, which a sign-in here relies on: pushed requests, PKCE by
         // hash, ES256 proofs, and saying who answered.
@@ -383,16 +383,16 @@ class OAuthFlow(
             described.bool("authorization_response_iss_parameter_supported") != true ||
             described.strings("code_challenge_methods_supported")?.contains("S256") != true ||
             described.strings("dpop_signing_alg_values_supported")?.contains("ES256") != true
-        ) throw OAuthError.Unsupported("it doesn't sign in as atproto has it")
+        ) throw OAuthError.Unsupported("it doesn't meet atproto's OAuth requirements")
         // Tokens and codes go only over https.
         val endpoints = listOfNotNull(
             metadata.authorizationEndpoint, metadata.tokenEndpoint, metadata.pushedAuthorizationRequestEndpoint,
             metadata.revocationEndpoint,
         )
-        if (!endpoints.all { it.toHttpUrlOrNull()?.scheme == "https" }) throw OAuthError.Unsupported("it doesn't sign in securely")
+        if (!endpoints.all { it.toHttpUrlOrNull()?.scheme == "https" }) throw OAuthError.Unsupported("its OAuth endpoints don't all use HTTPS")
         val theirs = described.strings("protected_resources")
         if (theirs != null && resource.str("resource") !in theirs) {
-            throw OAuthError.Mismatch("${pds.host} isn't one it signs in for")
+            throw OAuthError.Mismatch("${pds.host} isn't listed by its authorization server")
         }
         return metadata
     }

@@ -55,7 +55,7 @@ fun Badges(badges: List<LabelBadge>, actions: PostActions, top: Int = 4, onPost:
     var explaining by remember { mutableStateOf(false) }
     Box(Modifier.padding(top = top.dp)) {
         FlowRow(
-            Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "What these labels are") { explaining = true },
+            Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "See what these labels are") { explaining = true },
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             for (group in byLabeler(badges)) {
@@ -86,7 +86,7 @@ fun LabelMark(badges: List<LabelBadge>, actions: PostActions, modifier: Modifier
     val colors = Parfait.colors
     var explaining by remember { mutableStateOf(false) }
     Box(
-        modifier.size(28.dp).clip(CircleShape).clickable(onClickLabel = "What these labels are") { explaining = true }
+        modifier.size(28.dp).clip(CircleShape).clickable(onClickLabel = "See what these labels are") { explaining = true }
             .semantics { contentDescription = "Labels: " + badges.joinToString { it.name } },
         contentAlignment = Alignment.Center,
     ) {
@@ -151,7 +151,7 @@ private fun LabelDetails(open: Boolean, badges: List<LabelBadge>, onPost: Boolea
                         Column(
                             Modifier.fillMaxWidth().then(
                                 if (!opens) Modifier
-                                else Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = if (folds) "Read all of it" else "Fold it") {
+                                else Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = if (folds) "Show the full description" else "Show less") {
                                     unfolded = if (badge.id in unfolded) unfolded - badge.id else unfolded + badge.id
                                 },
                             ).padding(start = 26.dp).animateContentSize(),

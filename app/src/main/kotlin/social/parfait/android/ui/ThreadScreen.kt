@@ -493,7 +493,7 @@ fun ThreadScreen(state: ThreadState, actions: PostActions, interactions: Interac
                             val why = (shape.focus?.content as? ThreadItem.Content.Unavailable)?.why
                             Text(
                                 when (why) {
-                                    "blocked" -> "Post blocked"
+                                    "blocked" -> "Blocked post"
                                     "only shown to people signed in" -> "Post only shown to people signed in"
                                     // Bluesky says the same of one deleted as of one never there.
                                     else -> "Post not found"
@@ -688,7 +688,7 @@ private fun ThreadOrder(section: ThreadState.Section, actions: PostActions) {
                     open = false
                     pick()
                 },
-                trailingIcon = { if (on) Tick("Chosen") },
+                trailingIcon = { if (on) Tick("Selected") },
             )
             if (replies) {
                 DropdownMenuItem(
@@ -704,7 +704,7 @@ private fun ThreadOrder(section: ThreadState.Section, actions: PostActions) {
             Text(label, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.faint)
             if (replies) {
                 for ((sort, name) in listOf(ReplySort.TOP to "Top", ReplySort.NEWEST to "Newest", ReplySort.OLDEST to "Oldest")) {
-                    choice(name, account.replySort == sort) { model.chooseReplySort(account, sort) { actions.say("Couldn't change the order") } }
+                    choice(name, account.replySort == sort) { model.chooseReplySort(account, sort) { actions.say("Couldn't change the reply order") } }
                 }
             } else {
                 for ((top, name) in listOf(true to "Top", false to "Newest")) {

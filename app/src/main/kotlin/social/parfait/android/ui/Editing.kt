@@ -166,7 +166,7 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
             ) {
                 tooNew?.let { days ->
                     Text(
-                        "Bluesky lets accounts edit their posts once they're a week old: ${if (days == 1) "1 day" else "$days days"} to go.",
+                        "You'll be able to edit posts in ${if (days == 1) "1 day" else "$days days"}, once your account is a week old.",
                         style = type.bodyMedium, color = colors.muted,
                     )
                 }
@@ -198,7 +198,7 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
                         AsyncImage(picture.thumb, null, Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
                         OutlinedTextField(
                             alts[index], { alts[index] = it.take(ImageLimits.MAX_ALT) }, Modifier.weight(1f), enabled = !saving, minLines = 2,
-                            placeholder = { Text("Description") },
+                            placeholder = { Text("Alt text") },
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         )
                     }
@@ -217,7 +217,7 @@ fun EditPostSheet(post: PostView, actions: PostActions, interactions: Interactio
                     // What it's written in, as in the writing card: in a small popup at its button.
                     Box {
                         Row(
-                            Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !saving, onClickLabel = "Choose its languages") { choosingLangs = true }
+                            Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = !saving, onClickLabel = "Choose the post's languages") { choosingLangs = true }
                                 .heightIn(min = 44.dp).padding(horizontal = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -254,7 +254,7 @@ fun EditHistoryScreen(uri: String, page: String, actions: PostActions, bottom: I
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: Exception) {
-            if (versions == null) failure = trouble(failed, "Couldn't load this post's versions.")
+            if (versions == null) failure = trouble(failed, "Couldn't load the edit history.")
         }
     }
     LaunchedEffect(uri) { load() }
@@ -315,7 +315,7 @@ private fun PostVersion(post: PostView, before: PostView?, actions: PostActions)
             }
         }
         if (before != null && PostEditing.pictures(post).map { it.alt } != PostEditing.pictures(before).map { it.alt }) {
-            Text("Picture descriptions changed", Modifier.padding(top = 8.dp), style = type.bodyMedium, color = colors.faint)
+            Text("Alt text changed", Modifier.padding(top = 8.dp), style = type.bodyMedium, color = colors.faint)
         }
     }
 }

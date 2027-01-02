@@ -121,13 +121,13 @@ data class PostInteraction(
     val label: String
         get() {
             val allow = allow ?: return "Anyone can reply"
-            if (allow.isEmpty()) return "Nobody can reply"
-            if (allow.size > 1) return "Some can reply"
+            if (allow.isEmpty()) return "No one can reply"
+            if (allow.size > 1) return "Some people can reply"
             return when (allow[0]) {
-                ReplyRule.Mention -> "Mentioned can reply"
-                ReplyRule.Following -> "Followed can reply"
+                ReplyRule.Mention -> "People mentioned can reply"
+                ReplyRule.Following -> "Followed people can reply"
                 ReplyRule.Follower -> "Followers can reply"
-                is ReplyRule.OnList -> "A list can reply"
+                is ReplyRule.OnList -> "People on a list can reply"
             }
         }
 

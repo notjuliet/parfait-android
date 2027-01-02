@@ -137,14 +137,14 @@ suspend fun XrpcClient.uploadVideo(
         if (limits?.bool("canUpload") == false) throw VideoError(limits.str("message") ?: "You can't upload a video right now.")
     }
     // The video service stores the result in the account's own repository, as the account.
-    val host = runCatching { pds.toHttpUrl().host }.getOrNull() ?: throw VideoError("Couldn't tell where your account is kept.")
+    val host = runCatching { pds.toHttpUrl().host }.getOrNull() ?: throw VideoError("Couldn't find your hosting provider's address.")
     val pass = serviceAuth("did:web:$host", "com.atproto.repo.uploadBlob")
     val address = "${VideoService.URL}/xrpc/app.bsky.video.uploadVideo".toHttpUrl().newBuilder()
         .addQueryParameter("did", did).addQueryParameter("name", VideoService.fileName(mime)).build()
     val sent = http.send(
         Request.Builder().url(address).header("authorization", "Bearer $pass").post(Watched(file, mime.toMediaType(), progress)).build()
     )
-    var job = VideoJob.read(sent.text) ?: throw VideoError(VideoService.words(sent.text, "The upload failed (${sent.status})."))
+    var job = VideoJob.read(sent.text) ?: throw VideoError(VideoService.words(sent.text, "Couldn't upload the video. Bluesky's video service returned ${sent.status}."))
 
     // Converted on Bluesky's side: asked after every second or so until it's done, a few answers lost in a row let pass, as
     // the whole of it would have to be sent again.
@@ -163,7 +163,7 @@ suspend fun XrpcClient.uploadVideo(
             continue
         }
         val now = VideoJob.read(answer.text)
-        if (now == null && ++lost > MOST_LOST) throw VideoError(VideoService.words(answer.text, "Lost track of the video while it was processed."))
+        if (now == null && ++lost > MOST_LOST) throw VideoError(VideoService.words(answer.text, "Couldn't upload the video. Bluesky's video service didn't return its processing status."))
         if (now != null) {
             job = now
             lost = 0

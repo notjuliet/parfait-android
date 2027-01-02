@@ -290,7 +290,7 @@ fun ParfaitRoot(model: AppModel) {
     fun writeFrom(thread: PostView?) {
         when {
             thread == null -> write(Writing())
-            thread.viewer?.replyDisabled == true -> tell("Replies are limited on this post")
+            thread.viewer?.replyDisabled == true -> tell("Replies to this post are limited")
             else -> replying = thread
         }
     }
@@ -371,7 +371,7 @@ fun ParfaitRoot(model: AppModel) {
             is Arrival.Link -> {
                 val host = Uri.parse(arrival.url).host?.lowercase()?.removePrefix("www.")
                 // parfait.social's own, leading to nothing here: said, as the iOS app says it, rather than opened elsewhere.
-                if (host == "parfait.social" && Links.target(arrival.url) == null) tell("Couldn't find what that link leads to")
+                if (host == "parfait.social" && Links.target(arrival.url) == null) tell("Couldn't open that link")
                 else actions.open(arrival.url) { context.openInBrowser(it) }
             }
             // As the account it's for: someone talking opens their post; a like, a repost or a follow, its notifications.
@@ -791,7 +791,7 @@ fun ParfaitRoot(model: AppModel) {
                         AnimatedVisibility(up, enter = fadeIn(tween(200)), exit = fadeOut(tween(160))) {
                             Box(
                                 Modifier.fillMaxSize().background(Color.Black.copy(alpha = ACCOUNTS_DIM))
-                                    .clickable(interactionSource = null, indication = null, onClickLabel = "Close accounts") { accountsUp = false },
+                                    .clickable(interactionSource = null, indication = null, onClickLabel = "Hide accounts") { accountsUp = false },
                             )
                         }
                         // A new post, over the bar's end, in reach; on a thread, a reply to the post it's open on, and held, a new post.
@@ -1102,7 +1102,7 @@ private fun PageView(model: AppModel, page: Page, actions: PostActions, bottom: 
         Route.Notifications -> NotificationsScreen(model.pageStates.getOrPut(key) { NotificationsState() } as NotificationsState, actions, interactions, bottom)
         is Route.Search -> SearchScreen(model.pageStates.getOrPut(key) { SearchState(route.query) } as SearchState, page, model, actions, interactions, bottom)
         else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("${page.title} isn't here yet.", style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.faint)
+            Text("${page.title} isn't available on Android yet.", style = MaterialTheme.typography.bodyLarge, color = Parfait.colors.faint)
         }
     }
 }
@@ -1529,7 +1529,7 @@ private fun Bar(
             val others = model.withNews(account.did)
             if (others.isNotEmpty()) {
                 Box(Modifier.padding(end = 8.dp).semantics(mergeDescendants = true) {
-                    contentDescription = "Something new for " + others.joinToString(" and ") { it.name }
+                    contentDescription = "Unread notifications or messages for " + others.joinToString(" and ") { it.name }
                 }) {
                     Avatar(others[0].profile?.avatar, 22, modifier = Modifier.border(1.5.dp, colors.gold, CircleShape))
                     if (others.size == 2) {
@@ -1677,7 +1677,7 @@ private fun SignInSheet(model: AppModel, again: AccountContext?, close: () -> Un
             Text(if (again != null) "Sign in again" else "Sign in", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = colors.ink)
             Text(
                 when {
-                    again == null -> "You'll approve it on your account's server."
+                    again == null -> "You'll be redirected to your hosting provider to sign in."
                     again.expired -> "Your sign-in to ${again.name} has run out."
                     again.settingsRefused -> "Signing in again lets parfait read your saved feeds and settings."
                     else -> "Signing in again lets parfait send notifications to this phone."

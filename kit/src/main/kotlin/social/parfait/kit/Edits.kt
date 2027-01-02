@@ -93,13 +93,13 @@ object PostEditing {
 }
 
 /** Your post changed elsewhere since it was loaded here: an edit would overwrite that. */
-class PostChangedElsewhere : Exception("This post changed elsewhere. Open it again to edit it.")
+class PostChangedElsewhere : Exception("This post was already edited elsewhere.")
 
 /** Your server took the edit, but Bluesky didn't show it in time: it may have refused it, or may still take it; it can be some time. */
 class EditNotTaken(
     /** The version your server now has. */
     val cid: String,
-) : Exception("Bluesky hasn't shown your edit yet. It may still.")
+) : Exception("Your edit was sent, but Bluesky hasn't shown it yet. It may appear later, or it may not have been accepted.")
 
 /**
  * Edits a post of the account's: its words written again (or left as they were, with `null`), its languages (the same with

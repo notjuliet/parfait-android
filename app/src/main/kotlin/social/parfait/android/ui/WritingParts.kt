@@ -195,11 +195,11 @@ internal fun LanguageMenu(
                 { MenuText(PostLanguages.name(code), color = colors.ink) },
                 { choose(if (on) chosen - code else chosen + code) },
                 enabled = !(on && chosen.size == 1) && (on || chosen.size < PostLanguages.MOST),
-                trailingIcon = { if (on) Tick("Chosen") },
+                trailingIcon = { if (on) Tick("Selected") },
             )
         }
         // Why the rest can't be, once they can't.
-        if (chosen.size >= PostLanguages.MOST) MenuHeading("Up to ${PostLanguages.MOST}")
+        if (chosen.size >= PostLanguages.MOST) MenuHeading("Up to ${PostLanguages.MOST} languages")
         // These, every post's from now on, rather than the last post's, as the iOS app has it.
         if (setDefault != null) {
             MenuLine(Modifier.padding(horizontal = 12.dp))
@@ -245,7 +245,7 @@ fun GatesMenu(
     MenuOverKeyboard(open, close, Modifier.widthIn(min = 240.dp).heightIn(max = 480.dp)) {
         MenuHeading("Who can reply")
         tick("Anyone", chosen.allow == null) { allowing(null) }
-        tick("Nobody", chosen.allow?.isEmpty() == true) { allowing(emptyList()) }
+        tick("No one", chosen.allow?.isEmpty() == true) { allowing(emptyList()) }
         for ((rule, words) in listOf(
             PostInteraction.ReplyRule.Mention to "People you mention",
             PostInteraction.ReplyRule.Following to "People you follow",
@@ -266,7 +266,7 @@ fun GatesMenu(
         val standing = account.preferences?.defaultInteraction ?: PostInteraction.ANYONE
         if (!account.isGuest && !chosen.same(standing)) {
             MenuLine()
-            MenuRow(Icons.MakeDefault, "Make default") {
+            MenuRow(Icons.MakeDefault, "Use as default") {
                 close()
                 saveDefault(chosen)
             }
@@ -291,7 +291,7 @@ fun GatesPicker(chosen: PostInteraction, account: AccountContext, close: () -> U
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 Choice("Anyone", allow == null) { allow = null }
-                Choice("Nobody", allow?.isEmpty() == true) { allow = emptyList() }
+                Choice("No one", allow?.isEmpty() == true) { allow = emptyList() }
                 val kinds = listOf(
                     PostInteraction.ReplyRule.Mention to "People you mention",
                     PostInteraction.ReplyRule.Following to "People you follow",
@@ -331,7 +331,7 @@ private fun Choice(name: String, on: Boolean, pick: () -> Unit) {
 }
 /** A draft as the list of them calls it, as the web and the iOS app do: its words, on a line, or that it has none yet. */
 private fun draftTitle(draft: Draft): String = draft.text.replace(Regex("\\s+"), " ").trim().ifEmpty {
-    if (draft.hasMedia || draft.elsewhere != null) "No words yet, only media" else if (draft.keptLink != null) "No words yet, only a link" else "No words yet"
+    if (draft.hasMedia || draft.elsewhere != null) "Media-only post" else if (draft.keptLink != null) "No content yet" else "No content yet"
 }
 
 /**
@@ -350,11 +350,11 @@ private fun DraftLine(draft: Draft, posts: Int) {
             dot()
         }
         if (posts > 1) {
-            Text("Thread of $posts", style = style, color = colors.faint, maxLines = 1)
+            Text("$posts posts", style = style, color = colors.faint, maxLines = 1)
             dot()
         }
         if (draft.images.isNotEmpty()) {
-            Icon(Icons.Picture, "Pictures", Modifier.size(18.dp), tint = colors.faint)
+            Icon(Icons.Picture, "Images", Modifier.size(18.dp), tint = colors.faint)
             Text("${draft.images.size}", style = style, color = colors.faint)
             dot()
         }
@@ -366,7 +366,7 @@ private fun DraftLine(draft: Draft, posts: Int) {
         // Written elsewhere with pictures, which stayed on that device.
         if (draft.leavesPictures) {
             dot()
-            Text("Pictures on another device", Modifier.weight(1f, fill = false), style = style, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Media on another device", Modifier.weight(1f, fill = false), style = style, color = colors.faint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -440,7 +440,7 @@ internal fun DraftsSheet(model: AppModel, account: AccountContext, current: Stri
                             val parts = model.drafts.parts(draft.id)
                             thrown = thrown + listOf(parts)
                             model.changeDrafts { discard(draft.id) }
-                        }) { Icon(Icons.Delete, "Throw away", tint = colors.faint) }
+                        }) { Icon(Icons.Delete, "Discard draft", tint = colors.faint) }
                     }
                 }
             }

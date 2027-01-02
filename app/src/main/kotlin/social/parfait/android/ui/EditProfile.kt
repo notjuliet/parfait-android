@@ -188,7 +188,7 @@ fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: P
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) scope.launch {
             val bitmap = quietly { decode(context, uri) }
-            if (bitmap == null) error = "Couldn't read that picture." else cropping = picking to bitmap
+            if (bitmap == null) error = "Couldn't read that image." else cropping = picking to bitmap
         }
     }
     fun choose(kind: ProfilePicture.Kind) {
@@ -221,7 +221,7 @@ fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: P
         if (read == null) {
             Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 if (!failed) Waiting()
-                else TryAgain("Couldn't read your profile") { scope.launch { load() } }
+                else TryAgain("Couldn't load your profile") { scope.launch { load() } }
             }
             return@EditorSheet
         }
@@ -248,15 +248,15 @@ fun EditProfile(profile: ProfileDetailed, actions: PostActions, close: (saved: P
                         Changing.Same -> profile.basic.avatar?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
                         Changing.Gone -> Unit
                     }
-                    PictureSign(Icons.Camera, "Change picture", Modifier.align(Alignment.Center))
+                    PictureSign(Icons.Camera, "Change avatar", Modifier.align(Alignment.Center))
                 }
                 val hasAvatar = avatar is Changing.New || (avatar == Changing.Same && profile.basic.avatar != null)
                 if (hasAvatar) {
-                    PictureSign(Icons.Close, "Remove picture", Modifier.padding(start = 84.dp, top = 80.dp)) { avatar = Changing.Gone }
+                    PictureSign(Icons.Close, "Remove avatar", Modifier.padding(start = 84.dp, top = 80.dp)) { avatar = Changing.Gone }
                 }
             }
             Spacer(Modifier.size(12.dp))
-            Field("Display name", name, ProfileLimits.NAME) { name = it }
+            Field("Name", name, ProfileLimits.NAME) { name = it }
             Field("Pronouns", pronouns, ProfileLimits.PRONOUNS) { pronouns = it }
             Field("Bio", bio, ProfileLimits.BIO, lines = 5) { bio = it }
             LinksEditor(links, did) { links = it }
@@ -316,7 +316,7 @@ private fun LinksEditor(rows: List<LinkRow>, did: String, change: (List<LinkRow>
         if (uri != null) scope.launch {
             failed = null
             val icon = runCatching { prepareIcon(decode(context, uri)) }.getOrNull()
-            if (icon == null) failed = id to "That picture couldn't be made into an icon"
+            if (icon == null) failed = id to "Couldn't use that image as an icon"
             else change(rowsNow.map { if (it.id == id) it.copy(icon = LinkRow.LinkIcon.Own(icon)) else it })
         }
     }
@@ -378,7 +378,7 @@ private fun LinksEditor(rows: List<LinkRow>, did: String, change: (List<LinkRow>
                             }
                         }
                     }
-                }.semantics { contentDescription = "Drag to move" },
+                }.semantics { contentDescription = "Reorder link" },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Reorder, null, Modifier.size(18.dp), tint = colors.faint) }
             LinkIconButton(row, did, choose = {
@@ -444,8 +444,8 @@ private fun LinkIconButton(row: LinkRow, did: String, choose: () -> Unit, useSit
             contentAlignment = Alignment.Center,
         ) {
             when (shown) {
-                is ImageBitmap -> Image(shown, "Icon", Modifier.size(24.dp).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.Crop)
-                is String -> AsyncImage(shown, "Icon", Modifier.size(24.dp).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.Crop)
+                is ImageBitmap -> Image(shown, "Link icon", Modifier.size(24.dp).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.Crop)
+                is String -> AsyncImage(shown, "Link icon", Modifier.size(24.dp).clip(RoundedCornerShape(4.dp)), contentScale = ContentScale.Crop)
                 else -> Icon(Icons.Link, "Choose an icon", Modifier.size(20.dp), tint = colors.faint)
             }
         }
@@ -579,7 +579,7 @@ internal fun PictureCropper(bitmap: Bitmap, kind: ProfilePicture.Kind, cancel: (
             ) {
                 TextButton(cancel) { Text("Cancel", color = Color.White) }
                 Spacer(Modifier.weight(1f))
-                Text(if (kind == ProfilePicture.Kind.AVATAR) "Move and pinch your picture" else "Move and pinch your banner", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
+                Text(if (kind == ProfilePicture.Kind.AVATAR) "Move and scale your avatar" else "Move and scale your banner", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.weight(1f))
                 TextButton({
                     if (working) return@TextButton

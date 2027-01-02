@@ -11,8 +11,8 @@ import social.parfait.kit.XrpcError
  * `otherwise`, where there's nothing better to say.
  */
 fun trouble(error: Throwable, otherwise: String): String = when (error) {
-    is SocketTimeoutException -> "The server took too long to answer. Try again."
-    is IOException -> "Couldn't reach the server. Check the connection and try again."
+    is SocketTimeoutException -> "The server took too long to respond. Try again."
+    is IOException -> "Couldn't reach the server. Check your connection and try again."
     is Malformed -> otherwise
     is XrpcError -> error.message ?: if (error.status >= 500) "The server behind this isn't answering. That's usually brief." else otherwise
     else -> error.message ?: otherwise

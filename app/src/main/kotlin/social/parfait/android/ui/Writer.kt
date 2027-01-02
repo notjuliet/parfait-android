@@ -274,14 +274,14 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
             // A GIF goes as a video, as Bluesky's own app sends one, so it moves.
             val gif = isGif(moves)
             // Picked with others, or put beside some: the pictures go in, or the first of several.
-            if (!bare || picked.size > 1) error = if (gif) "A post can have one GIF, or pictures, not both." else "A post has pictures or one video, not both."
+            if (!bare || picked.size > 1) error = if (gif) "A post can contain images, one video, or one GIF." else "A post can contain images, one video, or one GIF."
             if (pictures.isEmpty()) {
                 if (bare) addVideo(part, gif) { into -> if (gif) context.keepGif(moves, into) else context.keepVideo(moves, into) }
                 return
             }
         }
         val room = maxOf(0, draft.roomForImages - preparing(part))
-        if (pictures.size > room) error = "A post takes up to ${ImageLimits.MAX_COUNT} pictures."
+        if (pictures.size > room) error = "A post can have up to ${ImageLimits.MAX_COUNT} images."
         // One at a time: each is held whole while it's made ready.
         for (uri in pictures.take(room)) readying(part) {
             try {
@@ -290,7 +290,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
                 throw cancelled
             } catch (failure: Exception) {
                 Log.w("parfait", "picture not made ready", failure)
-                error = "One of those couldn't be read as a picture."
+                error = "Couldn't read one of those files as an image."
             }
         }
     }
@@ -376,7 +376,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
                 throw cancelled
             } catch (failure: Exception) {
                 model.draftFiles.delete(file)
-                error = trouble(failure, if (gif) "That GIF couldn't be read." else "Couldn't add the video.")
+                error = trouble(failure, if (gif) "Couldn't read that GIF." else "Couldn't add the video.")
                 return null
             }
         }
@@ -392,9 +392,9 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
 
     /** A post's video on its way to Bluesky, started if it isn't yet: what sending waits on. */
     private fun upload(part: String): Deferred<BlobRef> = uploads[part]?.takeIf { !it.isCancelled } ?: model.later {
-        val video = draft(part)?.video ?: error("There's no video to send.")
+        val video = draft(part)?.video ?: error("There's no video to upload.")
         video.stored(account.did)?.let { return@later it }
-        val pds = account.session?.data?.pds ?: error("Sign in again to send a video.")
+        val pds = account.session?.data?.pds ?: error("Sign in again to upload a video.")
         uploading[part] = 0f
         try {
             val blob = account.client.uploadVideo(model.draftFiles.file(video.id), video.mime, account.did, pds) { progress ->
@@ -404,7 +404,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
             blob
         } catch (failure: Exception) {
             uploads.remove(part)
-            if (failure !is CancellationException) error = trouble(failure, "Couldn't send the video.")
+            if (failure !is CancellationException) error = trouble(failure, "Couldn't upload the video.")
             throw failure
         } finally {
             uploading.remove(part)
@@ -492,7 +492,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                error = "Couldn't crop that picture."
+                error = "Couldn't crop that image."
             }
         }
     }
@@ -543,7 +543,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
                 }.getOrNull()
             }
             if (bytes == null) {
-                error = "That captions file couldn't be read."
+                error = "Couldn't read that captions file."
                 continue
             }
             if (bytes.size > VideoCaptions.MAX_BYTES) {

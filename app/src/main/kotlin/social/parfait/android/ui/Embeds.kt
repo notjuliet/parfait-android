@@ -360,7 +360,7 @@ private fun StripPills(count: Int, at: Int, go: (Int) -> Unit) {
     val colors = Parfait.colors
     Row(Modifier.overhang(2.dp, 6.dp)) {
         repeat(count) { index ->
-            Pill(index == at, colors.gold, colors.faint.copy(alpha = 0.4f), "Picture ${index + 1} of $count") { go(index) }
+            Pill(index == at, colors.gold, colors.faint.copy(alpha = 0.4f), "Image ${index + 1} of $count") { go(index) }
         }
     }
 }
@@ -400,10 +400,10 @@ private fun Tile(url: String?, alt: String, modifier: Modifier, badge: String? =
         modifier
             .then(if (place != null) Modifier.picturePlace(stage, place) else Modifier)
             .clip(PostSize.corner).then(if (arrived) Modifier else Modifier.background(colors.raised)).border(1.dp, colors.edge, PostSize.corner)
-            .then(if (open != null && !veiled) Modifier.clickable(onClickLabel = "Open picture", onClick = open) else Modifier),
+            .then(if (open != null && !veiled) Modifier.clickable(onClickLabel = "Open image", onClick = open) else Modifier),
     ) {
         AsyncImage(
-            url, if (veiled) null else alt.ifBlank { if (open != null) "Picture" else null }, Modifier.matchParentSize().then(if (veiled) Modifier.unseen(28.dp) else Modifier),
+            url, if (veiled) null else alt.ifBlank { if (open != null) "Image" else null }, Modifier.matchParentSize().then(if (veiled) Modifier.unseen(28.dp) else Modifier),
             contentScale = ContentScale.Crop,
             onSuccess = { arrived = true },
         )
@@ -416,7 +416,7 @@ private fun Tile(url: String?, alt: String, modifier: Modifier, badge: String? =
             Box(Modifier.align(Alignment.BottomStart)) {
                 Text(
                     mark,
-                    Modifier.then(if (readable) Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Read the description") { reading = true } else Modifier)
+                    Modifier.then(if (readable) Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Read the alt text") { reading = true } else Modifier)
                         .padding(8.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(5.dp))
                         .padding(horizontal = 5.dp, vertical = 1.dp),
                     style = MaterialTheme.typography.labelSmall, color = Color.White,
@@ -431,7 +431,7 @@ private fun Tile(url: String?, alt: String, modifier: Modifier, badge: String? =
                         val copied = {
                             felt.performHapticFeedback(HapticFeedbackType.LongPress)
                             reading = false
-                            copy(context, "Description", alt, { notices.say(Notice(it)) }, "Description copied")
+                            copy(context, "Alt text", alt, { notices.say(Notice(it)) }, "Alt text copied")
                         }
                         Text(
                             alt,
@@ -526,7 +526,7 @@ fun QuoteCard(quote: Embed.Quote, actions: PostActions) {
                 }
             }
         }
-        is Embed.Quote.Blocked -> Note(frame, "Post blocked")
+        is Embed.Quote.Blocked -> Note(frame, "Blocked post")
         is Embed.Quote.Unavailable -> Note(frame, "Post ${quote.why}")
         is Embed.Quote.Feed -> Shared(frame, quote.feed.avatar, Icons.Feed, quote.feed.displayName, "Feed by @${quote.feed.creator.handle}") {
             actions.model.openFeed(Route.Feed(quote.feed.uri), quote.feed.displayName, quote.feed.avatar)
@@ -538,7 +538,7 @@ fun QuoteCard(quote: Embed.Quote, actions: PostActions) {
             frame, null, Icons.StarterPack, quote.pack.name,
             listOfNotNull("Starter pack by @${quote.pack.creator.handle}", quote.pack.people?.let { if (it == 1) "1 person" else "${NumberFormat.getIntegerInstance().format(it)} people" }).joinToString(" · "),
         ) { actions.model.push(Route.StarterPack(quote.pack.uri), quote.pack.name) }
-        is Embed.Quote.Other -> Note(frame, "Something this version can't show yet")
+        is Embed.Quote.Other -> Note(frame, "Unsupported attachment")
     }
 }
 
