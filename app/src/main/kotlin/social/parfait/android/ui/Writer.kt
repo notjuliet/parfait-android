@@ -274,7 +274,7 @@ class Writer(val model: AppModel, val account: AccountContext, val id: String, v
             // A GIF goes as a video, as Bluesky's own app sends one, so it moves.
             val gif = isGif(moves)
             // Picked with others, or put beside some: the pictures go in, or the first of several.
-            if (!bare || picked.size > 1) error = if (gif) "A post can contain images, one video, or one GIF." else "A post can contain images, one video, or one GIF."
+            if (!bare || picked.size > 1) error = "A post can contain images, one video, or one GIF."
             if (pictures.isEmpty()) {
                 if (bare) addVideo(part, gif) { into -> if (gif) context.keepGif(moves, into) else context.keepVideo(moves, into) }
                 return

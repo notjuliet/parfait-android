@@ -331,7 +331,7 @@ private fun Choice(name: String, on: Boolean, pick: () -> Unit) {
 }
 /** A draft as the list of them calls it, as the web and the iOS app do: its words, on a line, or that it has none yet. */
 private fun draftTitle(draft: Draft): String = draft.text.replace(Regex("\\s+"), " ").trim().ifEmpty {
-    if (draft.hasMedia || draft.elsewhere != null) "Media-only post" else if (draft.keptLink != null) "No content yet" else "No content yet"
+    if (draft.hasMedia || draft.elsewhere != null) "Media-only post" else "No content yet"
 }
 
 /**

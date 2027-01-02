@@ -1283,7 +1283,7 @@ private fun Describe(writer: Writer, part: String, picture: String?, close: () -
     // Written for it meanwhile (see [Writer.generateAlt]), with nothing typed here: to check here.
     LaunchedEffect(was) { if (text.isBlank()) text = was ?: "" }
     AskDialog(
-        if (picture != null) "Alt text" else "Alt text", close,
+        "Alt text", close,
         // A tap beside it puts it away, but not what's been typed with it.
         stays = text != (was ?: ""),
         text = {

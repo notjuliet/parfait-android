@@ -157,7 +157,7 @@ fun PostMenu(post: PostView, actions: PostActions, interactions: Interactions, t
                                 try {
                                     XrpcClient.feedService(tell.service, session)
                                         .sendInteractions(listOf(FeedInteraction(post.uri, event.rawValue, tell.feedContext, tell.reqId)))
-                                    actions.say(if (more) "Feedback sent" else "Feedback sent")
+                                    actions.say("Feedback sent")
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
