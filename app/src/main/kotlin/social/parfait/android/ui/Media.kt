@@ -84,6 +84,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -182,6 +185,7 @@ import social.parfait.kit.Gif
 import social.parfait.kit.Http
 import social.parfait.kit.LinkCard
 import social.parfait.kit.PostView
+import social.parfait.kit.MediaTile
 import social.parfait.kit.ProfileBasic
 import social.parfait.kit.Route
 import social.parfait.kit.VideoTurns
@@ -207,6 +211,12 @@ class HeldPlayer(make: (LoadAhead) -> ExoPlayer) {
 
     fun letGo() {
         if (!inPost && !full && made.isInitialized()) player.release()
+    }
+
+    /** Full screen's done with it. */
+    fun putDown() {
+        full = false
+        letGo()
     }
 }
 
@@ -237,6 +247,50 @@ class Stage {
             val video: Embed.VideoView, val held: HeldPlayer, val place: String? = null,
             override val from: MediaPost? = null, override val cover: MediaCover? = null,
         ) : Opened
+
+        /**
+         * Someone's pictures and videos opened from their wall (see [MediaWall]), to go through one after another, as the web
+         * and the iOS app do: all of a post's, then the next tile's, in the wall's order. What may not be seen, and GIFs, which
+         * open their post, are passed over.
+         */
+        @Stable
+        class Gallery(first: List<Item>, start: Int) : Opened {
+            class Item(val shows: MediaTile.Shows, val from: MediaPost, val cover: MediaCover?) {
+                val id = "${from.uri} ${shows.index}"
+
+                /** Its tile's place on the wall, which shows the first of its post's: another of them is faded where it is. */
+                val place: String? = if (shows.index == 0) tilePlace(from.uri) else null
+                val isCovered: Boolean get() = cover?.shown?.value == false
+            }
+
+            val items = mutableStateListOf<Item>().apply { addAll(first) }
+
+            /** The one in front. */
+            var at by mutableIntStateOf(start)
+            val front: Item get() = items[at]
+            override val from: MediaPost get() = front.from
+            override val cover: MediaCover? get() = front.cover
+
+            /** Few are left after the one in front: time for more. */
+            val nearEnd: Boolean get() = items.size - at <= 6
+
+            /** The players of the video in front and of those either side of it. */
+            val players = mutableStateMapOf<String, HeldPlayer>()
+
+            /** Whether the sound's been turned off: for the videos after too. */
+            var silenced = false
+
+            /** More come to the wall while it's open. */
+            fun extend(more: List<Item>) {
+                val had = items.mapTo(mutableSetOf()) { it.from.uri }
+                items += more.filter { it.from.uri !in had }
+            }
+
+            companion object {
+                /** A post's tile by its place on the page (see [picturePlace]). */
+                fun tilePlace(post: String) = "tile $post"
+            }
+        }
     }
 
     var opened by mutableStateOf<Opened?>(null)
@@ -458,6 +512,7 @@ fun StageView(stage: Stage) {
         when (opened) {
             is Stage.Opened.Pictures -> PictureViewer(stage, opened)
             is Stage.Opened.Video -> VideoFull(stage, opened)
+            is Stage.Opened.Gallery -> GalleryViewer(stage, opened)
         }
     }
 }
@@ -511,6 +566,10 @@ private fun MediaViewer(
     below: @Composable () -> Unit,
     /** Which of several pictures this is, and how to go to another: in the bar at the top. */
     among: ViewerPlace? = null,
+    /** Why it's covered is said over each by `media` itself. */
+    veils: Boolean = false,
+    /** The post's conversation, brought up under it from its reply button. */
+    conversation: MutableState<ThreadState?> = remember { mutableStateOf(null) },
 ) {
     val from = opened.from
     val cover = opened.cover
@@ -522,8 +581,7 @@ private fun MediaViewer(
     // Gone somewhere else from it: faded where it is, rather than back into a page that's now under another.
     var fades by remember { mutableStateOf(false) }
     var chrome by remember { mutableStateOf(true) }
-    // The post's conversation, brought up under it from its reply button.
-    var thread by remember { mutableStateOf<ThreadState?>(null) }
+    var thread by conversation
     var holding by remember { mutableStateOf<Offset?>(null) }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -572,8 +630,11 @@ private fun MediaViewer(
             close()
         }
 
+        // Asked of what's in front as it is then: in a gallery, it's another from one swipe to the next.
+        fun isVeiled() = opened.cover?.shown?.value == false
+
         fun reveal(now: Boolean) {
-            cover?.shown?.value = now
+            opened.cover?.shown?.value = now
         }
 
         /** The conversation up: put away, what's open whole again. Otherwise, everything over it cleared, or back. */
@@ -582,12 +643,12 @@ private fun MediaViewer(
                 scope.launch { sheet.hide() }
                 return
             }
-            if (cover != null && !cover.shown.value) return reveal(true)
+            if (isVeiled()) return reveal(true)
             chrome = !chrome
         }
 
         fun held(at: Offset) {
-            if (holds.isEmpty() || (cover != null && !cover.shown.value)) return
+            if (holds.isEmpty() || isVeiled()) return
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             holding = at
         }
@@ -709,16 +770,7 @@ private fun MediaViewer(
                     }
                 }
                 // Blurred past making out, why over it, as a post covers it: a tap on what's open shows it.
-                if (veiled && !flying) {
-                    Row(
-                        Modifier.at(room).wrapContentSize().background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Hide, null, Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.8f))
-                        Text(cover.label, style = MaterialTheme.typography.bodyMedium, color = Color.White)
-                        Text("Show", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Color.White)
-                    }
-                }
+                if (veiled && !flying && !veils) Veil(cover.label, Modifier.at(room))
                 // Held: what can be done with it, by the finger.
                 holding?.let { spot ->
                     Box(Modifier.offset { (room.topLeft + spot).round() }.size(1.dp)) {
@@ -775,7 +827,8 @@ private fun MediaViewer(
                                 // Not while it's covered: what's said of it may say what's covered.
                                 // A tap on it is one on what's open: words that can be held to copy them would keep it.
                                 if (!veiled) Box(Modifier.pointerInput(Unit) { detectTapGestures(onTap = { tapped() }) }) { above() }
-                                if (from != null) {
+                                // Another post's, none of it taken for a change to the last one's.
+                                if (from != null) key(from.uri) {
                                     ViewerPost(
                                         from, Modifier.padding(top = 8.dp),
                                         // Opened from its own page: back to it.
@@ -804,6 +857,19 @@ private fun MediaViewer(
                 }
             }
         }
+    }
+}
+
+/** Why what's open is covered, in the middle of its room, and that a tap shows it. */
+@Composable
+private fun Veil(why: String, modifier: Modifier) {
+    Row(
+        modifier.wrapContentSize().background(Color.Black.copy(alpha = 0.55f), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Hide, null, Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.8f))
+        Text(why, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+        Text("Show", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), color = Color.White)
     }
 }
 
@@ -1319,12 +1385,33 @@ private fun VideoFull(stage: Stage, opened: Stage.Opened.Video) {
         player.sound(true)
         onDispose {
             player.sound(wasOn)
-            held.full = false
-            held.letGo()
+            held.putDown()
         }
     }
-    // Playing once it's shown: still under its cover, and while the app's away; come back to, on from there, unless it had
-    // been paused.
+    Watched(player, veiled)
+    val video = opened.video
+    fun save() = opened.act(scope) { saveVideo(context.applicationContext, video, stage.sayer(opened, told)) }
+    val ratio = video.aspectRatio?.ratio ?: player.videoSize.takeIf { it.height > 0 }?.let { it.width.toDouble() / it.height }
+    MediaViewer(
+        stage, opened, ratio, opened.place, pullable = true, told,
+        holds = listOf(Hold(Icons.Download, "Save video", ::save)),
+        media = { flight, room, tapped, hold ->
+            val rest = fitted(ratio, Rect(Offset.Zero, room.size)).translate(room.topLeft)
+            // The one frame, flying or at rest, so what plays in it never starts again.
+            VideoFrame(video, player, LocalMediaVeiled.current, (flight ?: Modifier.at(rest)).then(if (veiled) Modifier else Modifier.keepScreenOn()))
+            if (flight == null) Touched(Modifier.at(room), tapped, hold)
+        },
+        above = { video.alt?.trim()?.takeIf { it.isNotEmpty() }?.let { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Description(it) } } },
+        below = { VideoControls(player) },
+    )
+}
+
+/**
+ * Plays a video while it's looked at, full screen: still under its cover, and while the app's away; come back to, on from
+ * there, unless it had been paused.
+ */
+@Composable
+private fun Watched(player: Player, veiled: Boolean) {
     val resumed by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val here = resumed.isAtLeast(Lifecycle.State.RESUMED)
     var plays by remember { mutableStateOf(true) }
@@ -1338,33 +1425,174 @@ private fun VideoFull(stage: Stage, opened: Stage.Opened.Video) {
             }
         }
     }
-    val video = opened.video
-    fun save() = opened.act(scope) { saveVideo(context.applicationContext, video, stage.sayer(opened, told)) }
-    val ratio = video.aspectRatio?.ratio ?: player.videoSize.takeIf { it.height > 0 }?.let { it.width.toDouble() / it.height }
+}
+
+/** What a video shows, filling its frame: its still, until there's more of it; blurred past making out under its cover. */
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoFrame(video: Embed.VideoView, player: Player?, veiled: Boolean, modifier: Modifier) {
+    Box(modifier) {
+        if (veiled || player == null) {
+            AsyncImage(video.thumbnail, null, Modifier.fillMaxSize().then(if (veiled) Modifier.unseen(40.dp) else Modifier), contentScale = ContentScale.Crop)
+        } else {
+            ContentFrame(
+                player, Modifier.fillMaxSize(), surfaceType = SURFACE_TYPE_TEXTURE_VIEW, contentScale = ContentScale.Crop, keepContentOnReset = true,
+            ) { AsyncImage(video.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+    }
+}
+
+/** Where a tap or a hold on a video is taken, over the whole of its room. */
+@Composable
+private fun Touched(modifier: Modifier, tapped: () -> Unit, held: (Offset) -> Unit) {
+    val tap by rememberUpdatedState(tapped)
+    val press by rememberUpdatedState(held)
+    Box(modifier.pointerInput(Unit) { detectTapGestures(onTap = { tap() }, onLongPress = { press(it) }) })
+}
+
+/**
+ * What's open of a gallery (see [Stage.Opened.Gallery]): each as it opens from a post, swiped between, its post, its words
+ * and its controls changing with the one in front. A video plays once it's stayed on, not passed by; one looked at closer,
+ * or with its post's conversation up, isn't swiped from.
+ */
+@Composable
+private fun GalleryViewer(stage: Stage, opened: Stage.Opened.Gallery) {
+    val items = opened.items
+    val pager = rememberPagerState(initialPage = opened.at) { items.size }
+    val closeness = remember { mutableMapOf<String, Closeness>() }
+    fun near(item: Stage.Opened.Gallery.Item) = closeness.getOrPut(item.id) { Closeness() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val metered = remember { context.isMetered() }
+    val told = remember { Told() }
+    val say = remember(opened) { stage.sayer(opened, told) }
+    val conversation = remember { mutableStateOf<ThreadState?>(null) }
+    val front = opened.front
+    val shows = front.shows
+    val zoomed by remember { derivedStateOf { near(opened.front).isZoomed } }
+    val swipes = !zoomed && conversation.value == null && items.size > 1
+    LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { opened.at = it } }
+    LaunchedEffect(pager.settledPage) {
+        val at = pager.settledPage
+        // Gone from, one looked at closer is its own size again when it's next come to.
+        for ((id, it) in closeness) if (id != items[at].id) it.reset()
+        fun ready(index: Int) {
+            val item = items.getOrNull(index) ?: return
+            val video = (item.shows as? MediaTile.Shows.Video)?.video ?: return
+            opened.players.getOrPut(item.id) { viewerVideo(context, video).apply { full = true } }.player
+        }
+        // Those further off than either side of it let go of.
+        val beside = (at - 1..at + 1).mapNotNullTo(mutableSetOf()) { items.getOrNull(it)?.id }
+        for (id in opened.players.keys - beside) opened.players.remove(id)?.putDown()
+        ready(at)
+        // Those either side made ready after it, a few seconds of each: not where what's loaded is paid for.
+        if (metered) return@LaunchedEffect
+        delay(400)
+        ready(at + 1)
+        ready(at - 1)
+    }
+    DisposableEffect(Unit) { onDispose { opened.players.values.forEach { it.putDown() } } }
+    val held = opened.players[front.id]
+    if (held != null && pager.settledPage == opened.at) key(front.id) {
+        DisposableEffect(Unit) {
+            held.ahead.watched = true
+            held.player.sound(!opened.silenced)
+            onDispose {
+                opened.silenced = held.player.volume == 0f
+                held.ahead.watched = false
+                held.player.pause()
+            }
+        }
+        Watched(held.player, front.isCovered)
+    }
+    val images = (shows as? MediaTile.Shows.Picture)?.images
+    val video = (shows as? MediaTile.Shows.Video)?.video
     MediaViewer(
-        stage, opened, ratio, opened.place, pullable = true, told,
-        holds = listOf(Hold(Icons.Download, "Save video", ::save)),
+        stage, opened, shows.ratio(held), front.place, pullable = !zoomed, told,
+        holds = when (shows) {
+            is MediaTile.Shows.Picture -> listOf(
+                Hold(Icons.Download, "Save image") { opened.act(scope) { savePicture(context.applicationContext, shows.image.fullsize, say) } },
+                Hold(Icons.Share, "Share image") { scope.launch { sharePicture(context, shows.image.fullsize, say) } },
+            )
+            is MediaTile.Shows.Video -> listOf(Hold(Icons.Download, "Save video") { opened.act(scope) { saveVideo(context.applicationContext, shows.video, say) } })
+        },
         media = { flight, room, tapped, hold ->
-            val rest = fitted(ratio, Rect(Offset.Zero, room.size)).translate(room.topLeft)
-            // The one frame, flying or at rest, so what plays in it never starts again.
-            Box((flight ?: Modifier.at(rest)).then(if (veiled) Modifier else Modifier.keepScreenOn())) {
-                if (LocalMediaVeiled.current) {
-                    AsyncImage(video.thumbnail, null, Modifier.fillMaxSize().unseen(40.dp), contentScale = ContentScale.Crop)
-                } else {
-                    ContentFrame(
-                        player, Modifier.fillMaxSize(), surfaceType = SURFACE_TYPE_TEXTURE_VIEW, contentScale = ContentScale.Crop, keepContentOnReset = true,
-                    ) { AsyncImage(video.thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            val across = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+            // The videos, under what's swiped and moved along with it: each in its one frame, flying or at rest, so what
+            // plays in it never starts again.
+            for (index in pager.currentPage - 1..pager.currentPage + 1) {
+                val item = items.getOrNull(index) ?: continue
+                val shown = item.shows as? MediaTile.Shows.Video ?: continue
+                if (flight != null && index != opened.at) continue
+                key(item.id) {
+                    val player = opened.players[item.id]
+                    val rest = fitted(shown.ratio(player), Rect(Offset.Zero, room.size)).translate(room.topLeft)
+                    VideoFrame(
+                        shown.video, player?.player, item.isCovered,
+                        (flight ?: Modifier.at(rest).graphicsLayer {
+                            translationX = pager.getOffsetDistanceInPages(index) * room.width * across
+                            // None of it over the one beside it: a decoder's picture can be wider than what's to be seen of it.
+                            clip = true
+                        })
+                            .then(if (index == opened.at && !item.isCovered) Modifier.keepScreenOn() else Modifier),
+                    )
                 }
             }
-            if (flight == null) {
-                val tap by rememberUpdatedState(tapped)
-                val press by rememberUpdatedState(hold)
-                Box(Modifier.at(room).pointerInput(Unit) { detectTapGestures(onTap = { tap() }, onLongPress = { press(it) }) })
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.at(room).graphicsLayer { alpha = if (flight != null) 0f else 1f },
+                userScrollEnabled = swipes,
+                beyondViewportPageCount = 1,
+                key = { items[it].id },
+            ) { index ->
+                val item = items[index]
+                // Each under its own cover: one swiped to is never seen before it's asked for.
+                CompositionLocalProvider(LocalMediaVeiled provides item.isCovered) {
+                    Box(Modifier.fillMaxSize()) {
+                        when (val each = item.shows) {
+                            is MediaTile.Shows.Picture -> ZoomablePicture(each.image, near(item), room.size, onTap = tapped, onHold = hold)
+                            is MediaTile.Shows.Video -> Touched(Modifier.fillMaxSize(), tapped, hold)
+                        }
+                        if (item.isCovered) item.cover?.let { Veil(it.label, Modifier.fillMaxSize()) }
+                    }
+                }
+            }
+            if (flight != null && shows is MediaTile.Shows.Picture) {
+                AsyncImage(
+                    shows.image.thumb, null, flight.then(if (LocalMediaVeiled.current) Modifier.unseen(40.dp) else Modifier), contentScale = ContentScale.Crop,
+                )
             }
         },
-        above = { video.alt?.trim()?.takeIf { it.isNotEmpty() }?.let { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Description(it) } } },
-        below = { VideoControls(player) },
+        above = {
+            // Swiped between from here too, as over what's open itself.
+            Box(
+                Modifier.fillMaxWidth().scrollable(
+                    pager, Orientation.Horizontal, enabled = swipes,
+                    reverseDirection = LocalLayoutDirection.current == LayoutDirection.Ltr, flingBehavior = PagerDefaults.flingBehavior(pager),
+                ),
+            ) {
+                key(front.id) {
+                    if (images != null) PictureCaption(images, shows.index, front.from.uri, stage.generatedAlt) { work -> opened.act(scope, work) }
+                    video?.alt?.trim()?.takeIf { it.isNotEmpty() }?.let { Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Description(it) } }
+                }
+            }
+        },
+        below = { if (held != null) key(front.id) { VideoControls(held.player) } },
+        // Which of its post's this is, where it has several.
+        among = if (shows.count < 2) null else ViewerPlace(shows.index, shows.count) { to ->
+            val page = opened.at - shows.index + to
+            scope.launch { pager.animateScrollToPage(page, animationSpec = tween(340, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))) }
+        },
+        veils = true,
+        conversation = conversation,
     )
+}
+
+/** Its shape, width over height: a video that doesn't say, its own once it's known. */
+@OptIn(UnstableApi::class)
+private fun MediaTile.Shows.ratio(held: HeldPlayer?): Double? = when (this) {
+    is MediaTile.Shows.Picture -> image.aspectRatio?.ratio
+    is MediaTile.Shows.Video -> video.aspectRatio?.ratio ?: held?.player?.videoSize?.takeIf { it.height > 0 }?.let { it.width.toDouble() / it.height }
 }
 
 /**

@@ -25,6 +25,34 @@ data class MediaTile(
 
     val id: String get() = post.uri
 
+    /** One thing it opens: a picture, or a video. */
+    sealed interface Shows {
+        /** Which of its post's this is, and how many it has. */
+        val index: Int
+        val count: Int
+
+        data class Picture(val images: List<Embed.Image>, override val index: Int) : Shows {
+            override val count: Int get() = images.size
+            val image: Embed.Image get() = images[index]
+        }
+
+        data class Video(val video: Embed.VideoView) : Shows {
+            override val index: Int get() = 0
+            override val count: Int get() = 1
+        }
+    }
+
+    /** What it opens, in order: all of its post's pictures, or its video; nothing for a GIF, which opens its post. */
+    val shows: List<Shows>
+        get() {
+            val media = post.embed?.media
+            return when {
+                media is Embed.Images -> media.images.indices.map { Shows.Picture(media.images, it) }
+                media is Embed.Video && kind == Kind.VIDEO -> listOf(Shows.Video(media.video))
+                else -> emptyList()
+            }
+        }
+
     /**
      * Its height for a width of one: the picture's own shape, but no taller than twice its width and no shorter
      * than half; what's past that is cropped. Square, when the post doesn't say.

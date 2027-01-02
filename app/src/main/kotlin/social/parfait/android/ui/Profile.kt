@@ -51,12 +51,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -88,6 +91,7 @@ import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import social.parfait.android.AccountContext
@@ -454,8 +458,8 @@ fun <T : Any> MadeList(
 
 /**
  * Photos and videos from someone's posts, as a wall of thumbnails in their own shapes, three across, as the web and the
- * iOS app have it: pictures and videos opening to be looked at, their post under them, a GIF its post; a video, a GIF or
- * several pictures marked; one the account's settings cover, covered, saying why.
+ * iOS app have it: pictures and videos opening to be looked at, one after another, their post under them, a GIF its post; a
+ * video, a GIF or several pictures marked; one the account's settings cover, covered, saying why.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -474,6 +478,38 @@ fun MediaWall(
         if (state.slices.isEmpty()) state.refresh(account)
     }
     val tiles = remember(state.slices) { state.slices.mapNotNull { MediaTile.of(it.item.post) }.distinctBy { it.id } }
+    val stage = LocalStage.current
+    // Those shown from under their covers, here or opened: uncovered in both, until they're covered again.
+    val shown = remember(state) { mutableMapOf<String, MutableState<Boolean>>() }
+    fun shown(tile: MediaTile) = shown.getOrPut(tile.id) { mutableStateOf(false) }
+
+    /** What a tile opens, each with its post and why it's covered: nothing that may not be seen at all. */
+    fun opens(tile: MediaTile): List<Stage.Opened.Gallery.Item> {
+        val shows = tile.shows.ifEmpty { return emptyList() }
+        val moderation = PostModeration.of(interactions.asSeen(tile.post), account.moderation)
+        if (moderation.media?.canUncover == false) return emptyList()
+        val from = MediaPost.of(tile.post, moderation.hidesAvatar, actions, interactions)
+        val cover = moderation.media?.let { MediaCover(it.label, shown(tile)) }
+        return shows.map { Stage.Opened.Gallery.Item(it, from, cover) }
+    }
+
+    // Opened from here, and gone through: more of it as there is more, asked for as its end nears, and the tile of the one in
+    // front in sight, for it to go back into.
+    var opened by remember { mutableStateOf<Stage.Opened.Gallery?>(null) }
+    val gallery = opened?.takeIf { stage?.opened === it }
+    val tilesNow by rememberUpdatedState(tiles)
+    LaunchedEffect(gallery, tiles) { gallery?.extend(tiles.flatMap(::opens)) }
+    LaunchedEffect(gallery) {
+        if (gallery == null) return@LaunchedEffect
+        launch {
+            snapshotFlow { state.slices.size.takeIf { gallery.nearEnd && !state.loading && state.error == null } }.collect { if (it != null) state.more(account) }
+        }
+        snapshotFlow { gallery.front.from.uri }.drop(1).collect { post ->
+            // After the header.
+            val at = tilesNow.indexOfFirst { it.id == post } + 1
+            if (at > 0) grid.bringIntoSight(at)
+        }
+    }
     val scrolled = remember(grid) { Scrolled(grid) }
     ReadsOn(scrolled, 9, { state.slices.size.takeIf { !state.loading && state.error == null } }) { state.more(account) }
     Refreshing(state.refreshing, { together(alsoRefresh) { state.refresh(account) } }, scrolled = scrolled) {
@@ -484,7 +520,15 @@ fun MediaWall(
         ) {
             item("header", span = StaggeredGridItemSpan.FullLine) { header() }
             items(tiles.size, key = { tiles[it].id }) { index ->
-                MediaTileView(tiles[index], actions, interactions)
+                val tile = tiles[index]
+                MediaTileView(tile, actions, interactions, shown(tile)) {
+                    val items = tiles.flatMap(::opens)
+                    val at = items.indexOfFirst { it.from.uri == tile.id }
+                    // A GIF opens its post, and what may not be seen at all is left to it, to say why.
+                    if (at < 0) return@MediaTileView actions.openThread(tile.post)
+                    shown(tile).value = true
+                    opened = Stage.Opened.Gallery(items, at).also { stage?.opened = it }
+                }
             }
             if (tiles.isEmpty() || state.error != null) {
                 item("empty", span = StaggeredGridItemSpan.FullLine) {
@@ -501,6 +545,16 @@ fun MediaWall(
     }
 }
 
+/** Scrolls to one that isn't wholly in sight, a little down from the top. */
+private suspend fun LazyStaggeredGridState.bringIntoSight(index: Int) {
+    val now = layoutInfo
+    val seen = now.visibleItemsInfo.firstOrNull { it.index == index }
+    val top = now.viewportStartOffset + now.beforeContentPadding
+    val foot = now.viewportEndOffset - now.afterContentPadding
+    if (seen != null && seen.offset.y >= top && seen.offset.y + seen.size.height <= foot) return
+    scrollToItem(index, -(foot - top) / 3)
+}
+
 /** What a tile is, for TalkBack. */
 private val MediaTile.Kind.said: String
     get() = when (this) {
@@ -512,44 +566,20 @@ private val MediaTile.Kind.said: String
 
 /**
  * One of the wall's tiles. Pictures and videos open in the viewer, growing out of it, their post under them; a GIF opens
- * its post. Covered, it says why under its sign, so a tap on it, which shows it, is knowing what it shows: shown, here and
- * opened, with a way to cover it again there. What may not be seen at all is left to its post, to say why.
+ * its post. Covered, it says why under its sign, so a tap on it, which shows it, is knowing what it shows: `shown`, here
+ * and opened, with a way to cover it again there.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MediaTileView(tile: MediaTile, actions: PostActions, interactions: Interactions) {
+private fun MediaTileView(tile: MediaTile, actions: PostActions, interactions: Interactions, shown: State<Boolean>, open: () -> Unit) {
     val account = actions.account
     val colors = Parfait.colors
     val stage = LocalStage.current
-    val context = LocalContext.current
     val moderation = remember(tile.post, account.moderation) { PostModeration.of(interactions.asSeen(tile.post), account.moderation) }
-    val cover = moderation.media
-    // Shown from under its cover, here or in the viewer: uncovered here too, until it's covered again.
-    val shown = remember(tile.id) { mutableStateOf(false) }
-    val veil = cover.takeIf { !shown.value }
-    val place = "tile ${tile.id}"
+    val veil = moderation.media.takeIf { !shown.value }
+    val place = Stage.Opened.Gallery.tilePlace(tile.id)
     // Held, opened in a new tab instead, as the iOS app offers.
     var holding by remember { mutableStateOf(false) }
-
-    fun open() {
-        val media = if (cover?.canUncover == false) null else tile.post.embed?.media
-        val from = MediaPost.of(tile.post, moderation.hidesAvatar, actions, interactions)
-        val covering = cover?.let { MediaCover(it.label, shown) }
-        when {
-            media is Embed.Images && media.images.isNotEmpty() -> {
-                shown.value = true
-                // Back into the tile from the first picture, which it shows; from another, faded where it is.
-                stage?.opened = Stage.Opened.Pictures(
-                    media.images, 0, tile.post.uri, from = from, cover = covering, places = media.images.indices.map { if (it == 0) place else null },
-                )
-            }
-            media is Embed.Video && tile.kind == MediaTile.Kind.VIDEO -> {
-                shown.value = true
-                stage?.opened = Stage.Opened.Video(media.video, viewerVideo(context, media.video), place = place, from = from, cover = covering)
-            }
-            else -> actions.openThread(tile.post)
-        }
-    }
 
     Box(
         Modifier.fillMaxWidth().aspectRatio((1 / tile.height).toFloat()).picturePlace(stage, place).background(colors.raised)

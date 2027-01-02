@@ -339,4 +339,23 @@ class MediaTest {
         assertEquals("a cat waving", shown.alt)
         assertEquals(2.0, shown.ratio)
     }
+
+    @Test
+    fun aTileOpensAllItsPostsPicturesOrItsVideoButNotAGif() {
+        fun shows(embed: String) = assertNotNull(MediaTile.of(withEmbed(embed))).shows
+        val pictures = shows(
+            """{ "${'$'}type": "app.bsky.embed.images#view", "images": [
+                 { "thumb": "https://cdn.example/1t", "fullsize": "https://cdn.example/1", "alt": "one" },
+                 { "thumb": "https://cdn.example/2t", "fullsize": "https://cdn.example/2", "alt": "two" } ] }"""
+        )
+        assertEquals(listOf("one", "two"), pictures.map { (it as MediaTile.Shows.Picture).image.alt })
+        assertEquals(listOf(0 to 2, 1 to 2), pictures.map { it.index to it.count })
+        fun video(more: String = "") = shows(
+            """{ "${'$'}type": "app.bsky.embed.video#view", "cid": "v", "playlist": "https://video.example/p.m3u8", "thumbnail": "https://video.example/t.jpg"$more }"""
+        )
+        assertEquals(0 to 1, video().single().let { it.index to it.count })
+        assertTrue(video().single() is MediaTile.Shows.Video)
+        // A GIF's its post to open.
+        assertTrue(video(""", "presentation": "gif"""").isEmpty())
+    }
 }
